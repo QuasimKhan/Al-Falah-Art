@@ -1,12 +1,19 @@
 import { create } from 'zustand';
 
+export interface AuthUser {
+    id: string;
+    name: string;
+    email: string;
+    pictureUrl?: string;
+    role: 'customer' | 'admin';
+}
+
 interface AuthState {
-    user: any | null;
+    user: AuthUser | null;
     isAuthenticated: boolean;
     isLoading: boolean;
-    checkAuth: (apiClient: any) => Promise<void>;
-    login: (userData: any) => void;
-    logout: (apiClient: any) => Promise<void>;
+    checkAuth: (apiClient: { get: (url: string) => Promise<{ data: { data: AuthUser } }> }) => Promise<void>;
+    logout: (apiClient: { post: (url: string) => Promise<unknown> }) => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -21,9 +28,8 @@ export const useAuthStore = create<AuthState>((set) => ({
             set({ user: null, isAuthenticated: false, isLoading: false });
         }
     },
-    login: (userData) => set({ user: userData, isAuthenticated: true }),
     logout: async (apiClient) => {
         await apiClient.post('/v1/auth/logout');
-        set({ user: null, isAuthenticated: false });
+        set({ user: null, isAuthenticated: false, isLoading: false });
     },
 }));

@@ -1,12 +1,96 @@
 import { Request, Response, NextFunction } from 'express';
-import Category from '../models/Category';
-import DesignSample from '../models/DesignSample';
-import Product from '../models/Product';
+import mongoose from 'mongoose';
+import Category, { ICategory } from '../models/Category';
+import DesignSample, { IDesignSample } from '../models/DesignSample';
+import Product, { IProduct } from '../models/Product';
+import Offer from '../models/Offer';
+import Coupon from '../models/Coupon';
+import SiteSettings, { ISiteSettings } from '../models/SiteSettings';
+import { serverEnvironment } from '../config/env';
+import { AppError } from '../utils/AppError';
+import { buildPublicProductFilter, createCatalogMetadata, toPublicPricingSlabs } from '../services/catalogReadContract';
 
-export const getCategories = async (req: Request, res: Response, next: NextFunction) => {
+const canonicalUrl = (path: string) => new URL(path, serverEnvironment.CLIENT_URL).toString();
+
+function categoryData(category: ICategory) {
+    const title = category.seoTitle || category.localizedName?.en || category.name;
+    const description = category.seoDescription || category.localizedDescription?.en || category.description || '';
+    return {
+        id: category._id.toString(),
+        slug: category.slug,
+        name: category.name,
+        description: category.description || '',
+        localizedName: category.localizedName,
+        localizedDescription: category.localizedDescription,
+        formSchemaVersion: category.formSchemaVersion,
+        formSchema: category.formSchema,
+        metadata: createCatalogMetadata(title, description, canonicalUrl(`/categories/${category.slug}`)),
+    };
+}
+
+function productData(product: IProduct, category: ICategory) {
+    const title = product.seoTitle || product.localizedName?.en || product.name;
+    const description = product.seoDescription || product.localizedDescription?.en || product.description || '';
+    const slug = product.slug || product._id.toString();
+    return {
+        id: product._id.toString(),
+        slug,
+        name: product.name,
+        description: product.description || '',
+        sizeLabel: product.sizeLabel || '',
+        imageUrl: product.imageUrl,
+        localizedName: product.localizedName,
+        localizedDescription: product.localizedDescription,
+        shippingWeightGrams: product.shippingWeightGrams,
+        category: {
+            id: category._id.toString(),
+            slug: category.slug,
+            name: category.name,
+            formSchemaVersion: category.formSchemaVersion,
+            formSchema: category.formSchema,
+        },
+        pricingSlabs: toPublicPricingSlabs(product.pricingSlabs),
+        metadata: createCatalogMetadata(title, description, canonicalUrl(`/products/${slug}`)),
+    };
+}
+
+function sampleData(sample: IDesignSample, product?: IProduct, category?: ICategory) {
+    const slug = sample.slug || sample._id.toString();
+    return {
+        id: sample._id.toString(),
+        slug,
+        title: sample.title,
+        imageUrl: sample.imageUrl,
+        description: sample.description || '',
+        tags: sample.tags,
+        product: product ? { id: product._id.toString(), slug: product.slug, name: product.name } : undefined,
+        category: category ? { id: category._id.toString(), slug: category.slug, name: category.name } : undefined,
+        metadata: createCatalogMetadata(sample.title, sample.description || '', canonicalUrl(`/gallery/${slug}`)),
+    };
+}
+
+function activeBanner(
+    settings: Pick<ICatalogSiteSettings, 'offerBanner'> | null,
+    now: Date,
+) {
+    const banner = settings?.offerBanner;
+    if (!banner?.isEnabled) return undefined;
+    if (banner.startsAt && banner.startsAt > now) return undefined;
+    if (banner.endsAt && banner.endsAt < now) return undefined;
+    return {
+        text: banner.text || '',
+        startsAt: banner.startsAt,
+        endsAt: banner.endsAt,
+        couponCode: banner.couponCode,
+    };
+}
+
+type ICatalogSiteSettings = Pick<ISiteSettings, 'offerBanner' | 'heroTitle' | 'heroSummary'>;
+
+export const getCategories = async (_req: Request, res: Response, next: NextFunction) => {
     try {
-        const categories = await Category.find({ isActive: true }).sort({ name: 1 });
-        res.status(200).json({ success: true, data: categories });
+        const categories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
+        res.status(200).json({ success: true, data: (categories as unknown as ICategory[]).map(categoryData) });
     } catch (error) {
         next(error);
     }
@@ -14,15 +98,47 @@ export const getCategories = async (req: Request, res: Response, next: NextFunct
 
 export const getProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        // Optionally filter by category if passed in query
-        const filter: any = { isActive: true };
-        if (req.query.category) {
-            const cat = await Category.findOne({ slug: req.query.category });
-            if (cat) filter.categoryId = cat._id;
+        const activeCategories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
+        const categories = activeCategories as unknown as ICategory[];
+        const requestedSlug = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : undefined;
+        const selectedCategory = requestedSlug ? categories.find((category) => category.slug === requestedSlug) : undefined;
+        if (requestedSlug && !selectedCategory) {
+            return res.status(200).json({ success: true, data: [] });
         }
 
-        const products = await Product.find(filter).populate('categoryId', 'name').sort({ name: 1 });
-        res.status(200).json({ success: true, data: products });
+        const filter = buildPublicProductFilter(
+            categories.map((category) => category._id),
+            selectedCategory?._id,
+        );
+        const products = await Product.find(filter).sort({ name: 1 }).lean();
+        const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
+        const data = (products as unknown as IProduct[]).flatMap((product) => {
+            const category = categoryById.get(product.categoryId.toString());
+            return category ? [productData(product, category)] : [];
+        });
+
+        res.status(200).json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getProductBySlug = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const slug = typeof req.params.slug === 'string' ? req.params.slug : '';
+        const byStableSlug = await Product.findOne({ slug, isActive: true }).lean();
+        const product = byStableSlug || (mongoose.Types.ObjectId.isValid(slug)
+            ? await Product.findOne({ _id: slug, isActive: true }).lean()
+            : null);
+        if (!product) return next(new AppError('Product not found', 404));
+
+        const category = await Category.findOne({ _id: product.categoryId, isActive: true }).lean();
+        if (!category) return next(new AppError('Product not found', 404));
+
+        res.status(200).json({
+            success: true,
+            data: productData(product as unknown as IProduct, category as unknown as ICategory),
+        });
     } catch (error) {
         next(error);
     }
@@ -30,15 +146,128 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
 
 export const getSamples = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { product } = req.query;
-        const filter: any = { isActive: true };
+        const activeCategories = await Category.find({ isActive: true }).lean();
+        const categories = activeCategories as unknown as ICategory[];
+        const activeCategoryIds = categories.map((category) => category._id);
+        const products = await Product.find(buildPublicProductFilter(activeCategoryIds)).lean();
+        const activeProducts = products as unknown as IProduct[];
+        const productParam = typeof req.query.product === 'string' ? req.query.product.trim() : undefined;
+        const categoryParam = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : undefined;
+        let filter: Record<string, unknown>;
 
-        if (product) {
-            filter.productId = product;
+        if (productParam) {
+            const selectedProduct = activeProducts.find((product) =>
+                mongoose.Types.ObjectId.isValid(productParam)
+                    ? product._id.toString() === productParam
+                    : product.slug === productParam.toLowerCase(),
+            );
+            if (!selectedProduct) return res.status(200).json({ success: true, data: [] });
+            filter = {
+                isActive: true,
+                $or: [
+                    { productId: selectedProduct._id },
+                    { categoryId: selectedProduct.categoryId },
+                ],
+            };
+        } else if (categoryParam) {
+            const selectedCategory = categories.find((category) => category.slug === categoryParam);
+            if (!selectedCategory) return res.status(200).json({ success: true, data: [] });
+            const categoryProductIds = activeProducts
+                .filter((product) => product.categoryId.toString() === selectedCategory._id.toString())
+                .map((product) => product._id);
+            filter = {
+                isActive: true,
+                $or: [
+                    { categoryId: selectedCategory._id },
+                    { productId: { $in: categoryProductIds } },
+                ],
+            };
+        } else {
+            filter = {
+                isActive: true,
+                $or: [
+                    { categoryId: { $in: activeCategoryIds } },
+                    { productId: { $in: activeProducts.map((product) => product._id) } },
+                ],
+            };
         }
 
-        const samples = await DesignSample.find(filter).populate('productId', 'name').sort({ createdAt: -1 });
-        res.status(200).json({ success: true, data: samples });
+        const samples = await DesignSample.find(filter as never).sort({ createdAt: -1 }).limit(100).lean();
+        const productById = new Map(activeProducts.map((product) => [product._id.toString(), product]));
+        const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
+        const visibleSamples = (samples as unknown as IDesignSample[]).filter((sample) => {
+            const product = sample.productId ? productById.get(sample.productId.toString()) : undefined;
+            if (sample.productId && !product) return false;
+            if (product && sample.categoryId && product.categoryId.toString() !== sample.categoryId.toString()) return false;
+            const categoryId = sample.categoryId || product?.categoryId;
+            return Boolean(categoryId && categoryById.has(categoryId.toString()));
+        });
+        const data = visibleSamples.map((sample) => {
+            const product = sample.productId ? productById.get(sample.productId.toString()) : undefined;
+            const categoryId = sample.categoryId || product?.categoryId;
+            const category = categoryId ? categoryById.get(categoryId.toString()) : undefined;
+            return sampleData(sample, product, category);
+        });
+
+        res.status(200).json({ success: true, data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getOffers = async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+        const now = new Date();
+        const [legacyOffers, coupons, settings] = await Promise.all([
+            Offer.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gte: now } })
+                .select('code discountType discountValue validFrom validUntil').sort({ validUntil: 1 }).lean(),
+            Coupon.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gte: now } })
+                .select('code discountType discountValue minimumSubtotalPaise maximumDiscountPaise maxRedemptions redemptionCount validFrom validUntil')
+                .sort({ validUntil: 1 }).lean(),
+            SiteSettings.findOne({ key: 'global' }).lean(),
+        ]);
+
+        const legacyPromotions = legacyOffers.map((offer) => ({
+            code: offer.code,
+            discountType: offer.discountType,
+            discountPercent: offer.discountType === 'percentage' ? offer.discountValue : undefined,
+            discountPaise: offer.discountType === 'fixed' ? Math.round((offer.discountValue + Number.EPSILON) * 100) : undefined,
+            minimumSubtotalPaise: 0,
+            validFrom: offer.validFrom,
+            validUntil: offer.validUntil,
+        }));
+        const couponPromotions = coupons
+            .filter((coupon) => coupon.maxRedemptions === undefined || coupon.redemptionCount < coupon.maxRedemptions)
+            .map((coupon) => ({
+                code: coupon.code,
+                discountType: coupon.discountType,
+                discountPercent: coupon.discountType === 'percentage' ? coupon.discountValue : undefined,
+                discountPaise: coupon.discountType === 'fixed' ? coupon.discountValue : undefined,
+                maximumDiscountPaise: coupon.maximumDiscountPaise,
+                minimumSubtotalPaise: coupon.minimumSubtotalPaise,
+                validFrom: coupon.validFrom,
+                validUntil: coupon.validUntil,
+            }));
+        const banner = activeBanner(settings, now);
+        const site = settings as unknown as {
+            heroTitle?: string;
+            heroSummary?: string;
+            shopPhone?: string;
+            shopAddress?: string;
+        } | null;
+        const title = site?.heroTitle || 'Offers and promotions';
+        const description = site?.heroSummary || 'Current printing offers from Al-Falah Art.';
+
+        res.status(200).json({
+            success: true,
+            data: {
+                hero: { title: site?.heroTitle, summary: site?.heroSummary },
+                banner,
+                offers: [...legacyPromotions, ...couponPromotions],
+                shop: { phone: site?.shopPhone, address: site?.shopAddress },
+                metadata: createCatalogMetadata(title, description, canonicalUrl('/offers')),
+            },
+        });
     } catch (error) {
         next(error);
     }

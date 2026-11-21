@@ -1,0 +1,17 @@
+import { Router } from 'express';
+import { protectAdmin, requireCsrf } from '../middlewares/authMiddleware';
+import { changeAdminOrderState, completeOrder, dispatchCourierOrder, getReferenceAccessUrl, listAdminOrders } from '../controllers/orderController';
+import { getProofAccessUrl, uploadOrderProof } from '../controllers/proofController';
+import { recordOfflinePayment } from '../controllers/orderPaymentController';
+import { privateReferenceUpload } from '../config/cloudinary';
+const router = Router();
+router.use(protectAdmin);
+router.get('/', listAdminOrders);
+router.get('/:id/attachments/:index/url', getReferenceAccessUrl);
+router.post('/:id/proofs', requireCsrf, privateReferenceUpload.single('proof'), uploadOrderProof);
+router.get('/:id/proofs/:proofId/url', getProofAccessUrl);
+router.post('/:id/payments/offline', requireCsrf, recordOfflinePayment);
+router.post('/:id/dispatch', requireCsrf, dispatchCourierOrder);
+router.post('/:id/complete', requireCsrf, completeOrder);
+router.patch('/:id/state', requireCsrf, changeAdminOrderState);
+export default router;

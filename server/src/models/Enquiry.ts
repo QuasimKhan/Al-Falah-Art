@@ -24,6 +24,7 @@ export interface IEnquiry extends Document {
 
     // Content
     formData: any;
+    formSchemaSnapshot?: { version: number; fields: unknown[] };
     attachments: string[];
     adminNotes?: string;
     designProofUrl?: string; // Uploaded by admin for approval
@@ -53,6 +54,13 @@ const EnquirySchema = new Schema({
     },
 
     formData: { type: Schema.Types.Mixed, required: true },
+    formSchemaSnapshot: {
+        type: new Schema({
+            version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
+            fields: { type: [Schema.Types.Mixed], default: [], immutable: true },
+        }, { _id: false, id: false }),
+        immutable: true,
+    },
     attachments: [{ type: String }],
     adminNotes: { type: String },
     designProofUrl: { type: String },

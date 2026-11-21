@@ -1,0 +1,179 @@
+import { useRef, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, Check, Layers3, PackagePlus, Shapes } from "lucide-react";
+import { apiClient } from "../../lib/axios";
+import { availabilityAction } from "../../lib/catalogPresentation";
+import { PricingSlabEditor } from "../../components/admin/PricingSlabEditor";
+import { parsePricingSlabs, type PricingSlabInput } from "../../components/admin/pricingSlabs.js";
+import { ProductImage, ProductImageFilePreview } from "../../components/catalog/ProductImage";
+
+type Tab = "products" | "categories";
+interface FormField { key: string; label: string; type: "text" | "textarea" | "number" | "date" | "time" | "checkbox"; required?: boolean }
+interface RecordItem { _id: string; name?: string; slug?: string; isActive: boolean; imageUrl?: string; description?: string; sizeLabel?: string; shippingWeightGrams?: number; formSchemaVersion?: number; formSchema?: FormField[]; pricingSlabs?: Array<{ minQty: number; maxQty: number | null; unitPricePaise?: number; pricePerUnit?: number }> }
+
+const panelClass = "rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-6";
+const fieldClass = "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+
+export function AdminCatalog() {
+    const [tab, setTab] = useState<Tab>("products");
+    const [categoryName, setCategoryName] = useState("");
+    const [productName, setProductName] = useState("");
+    const [productImageFile, setProductImageFile] = useState<File | null>(null);
+    const productImageInputRef = useRef<HTMLInputElement>(null);
+    const [isUploadingProductImage, setIsUploadingProductImage] = useState(false);
+    const [categoryId, setCategoryId] = useState("");
+    const [createPricingSlabs, setCreatePricingSlabs] = useState<PricingSlabInput[]>([{ minQty: "100", maxQty: "", unitPriceRupees: "" }]);
+    const [sizeLabel, setSizeLabel] = useState("");
+    const [shippingWeight, setShippingWeight] = useState("");
+    const [editingId, setEditingId] = useState("");
+    const [editName, setEditName] = useState("");
+    const [editDescription, setEditDescription] = useState("");
+    const [editSize, setEditSize] = useState("");
+    const [editShippingWeight, setEditShippingWeight] = useState("");
+    const [editImageFile, setEditImageFile] = useState<File | null>(null);
+    const [isUploadingEditImage, setIsUploadingEditImage] = useState(false);
+    const [editPricingSlabs, setEditPricingSlabs] = useState<PricingSlabInput[]>([]);
+    const [editFields, setEditFields] = useState<FormField[]>([]);
+    const [editFormSchemaVersion, setEditFormSchemaVersion] = useState(1);
+    const [newFieldLabel, setNewFieldLabel] = useState("");
+    const [newFieldType, setNewFieldType] = useState<FormField["type"]>("text");
+    const [newFieldRequired, setNewFieldRequired] = useState(false);
+    const [notice, setNotice] = useState("");
+    const queryClient = useQueryClient();
+    const categories = useQuery({ queryKey: ["admin-categories"], queryFn: async () => (await apiClient.get("/v1/admin/catalog/categories")).data.data as RecordItem[] });
+    const products = useQuery({ queryKey: ["admin-products"], queryFn: async () => (await apiClient.get("/v1/admin/catalog/products")).data.data as RecordItem[] });
+    const uploadCatalogImage = async (file: File) => {
+        const form = new FormData();
+        form.append("image", file);
+        const uploaded = await apiClient.post("/v1/admin/catalog/uploads", form, { headers: { "Content-Type": "multipart/form-data" } });
+        return uploaded.data.data.imageUrl as string;
+    };
+    const saveMutation = useMutation({
+        mutationFn: async ({ method, path, body }: { method: "post" | "put"; path: string; body?: unknown }) => method === "post" ? apiClient.post(path, body) : apiClient.put(path, body),
+        onSuccess: async () => {
+            setNotice("Saved. The public catalog will reflect this change.");
+            await Promise.all(["admin-categories", "admin-products", "catalog-products", "catalog-categories"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+        },
+        onError: (error: any) => setNotice(error.response?.data?.message || "Could not save this change. Check the fields and try again."),
+    });
+
+    const createCategory = (event: FormEvent) => {
+        event.preventDefault();
+        setNotice("");
+        saveMutation.mutate({ method: "post", path: "/v1/admin/catalog/categories", body: { name: categoryName } });
+        setCategoryName("");
+    };
+    const createProduct = async (event: FormEvent) => {
+        event.preventDefault();
+        const pricingSlabs = parsePricingSlabs(createPricingSlabs);
+        const weight = shippingWeight.trim() ? Number(shippingWeight) : undefined;
+        if (!categoryId || !productName.trim() || !productImageFile || !pricingSlabs || (weight !== undefined && (!Number.isSafeInteger(weight) || weight < 1))) {
+            setNotice("Choose a category, add a product image, enter valid quantity tiers and prices, and use a whole-number shipping weight.");
+            return;
+        }
+        setNotice("");
+        setIsUploadingProductImage(Boolean(productImageFile));
+        try {
+            const imageUrl = productImageFile ? await uploadCatalogImage(productImageFile) : undefined;
+            await saveMutation.mutateAsync({
+                method: "post", path: "/v1/admin/catalog/products",
+                body: { categoryId, name: productName, sizeLabel, pricingSlabs, ...(imageUrl ? { imageUrl } : {}), ...(weight !== undefined ? { shippingWeightGrams: weight } : {}) },
+            });
+            setProductName(""); setProductImageFile(null); setSizeLabel(""); setShippingWeight("");
+            if (productImageInputRef.current) productImageInputRef.current.value = "";
+        } catch (error: any) {
+            setNotice(error.response?.data?.message || "The product image could not be uploaded. Choose a PNG or JPG and try again.");
+        } finally { setIsUploadingProductImage(false); }
+    };
+    const beginEdit = (item: RecordItem) => {
+        setEditingId(item._id);
+        setEditName(item.name || "");
+        setEditDescription(item.description || "");
+        setEditSize(item.sizeLabel || "");
+        setEditShippingWeight(item.shippingWeightGrams === undefined ? "" : String(item.shippingWeightGrams));
+        setEditImageFile(null);
+        setEditPricingSlabs((item.pricingSlabs || []).map((slab) => {
+            const pricePaise = slab.unitPricePaise ?? (slab.pricePerUnit !== undefined ? slab.pricePerUnit * 100 : undefined);
+            return { minQty: String(slab.minQty), maxQty: slab.maxQty == null ? "" : String(slab.maxQty), unitPriceRupees: pricePaise === undefined ? "" : (pricePaise / 100).toFixed(2) };
+        }));
+        setEditFields(item.formSchema || []);
+        setEditFormSchemaVersion(item.formSchemaVersion || 1);
+        setNewFieldLabel("");
+    };
+
+    const saveExisting = async (event: FormEvent, id: string) => {
+        event.preventDefault();
+        const path = `/v1/admin/catalog/${tab}/${id}`;
+        let body: Record<string, unknown> = {};
+        if (tab === "categories") {
+            body = { name: editName, description: editDescription, formSchema: editFields, formSchemaVersion: editFormSchemaVersion + 1 };
+        } else if (tab === "products") {
+            const pricingSlabs = parsePricingSlabs(editPricingSlabs);
+            const weight = editShippingWeight.trim() ? Number(editShippingWeight) : undefined;
+            const existingProduct = products.data?.find((product) => product._id === id);
+            if (!existingProduct?.imageUrl && !editImageFile) { setNotice("Add a product image before saving this product."); return; }
+            if (!pricingSlabs || (weight !== undefined && (!Number.isSafeInteger(weight) || weight < 1))) { setNotice("Enter valid, ordered quantity tiers, prices, and a whole-number shipping weight."); return; }
+            body = { name: editName, description: editDescription, sizeLabel: editSize, pricingSlabs, ...(weight !== undefined ? { shippingWeightGrams: weight } : {}) };
+        }
+        try {
+            if (tab === "products" && editImageFile) {
+                setIsUploadingEditImage(true);
+                body.imageUrl = await uploadCatalogImage(editImageFile);
+            }
+            saveMutation.mutate({ method: "put", path, body }, { onSuccess: () => { setEditingId(""); setEditImageFile(null); } });
+        } catch (error: any) {
+            setNotice(error.response?.data?.message || "The product image could not be uploaded. Choose a PNG or JPG and try again.");
+        } finally { setIsUploadingEditImage(false); }
+    };
+
+    const addFormField = () => {
+        const label = newFieldLabel.trim();
+        if (!label) return;
+        const baseKey = label.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+        const key = baseKey || `field_${editFields.length + 1}`;
+        if (editFields.some((field) => field.key === key)) {
+            setNotice("That field already exists. Choose a different label.");
+            return;
+        }
+        setEditFields((fields) => [...fields, { key, label, type: newFieldType, required: newFieldRequired }]);
+        setNewFieldLabel(""); setNewFieldRequired(false);
+    };
+
+    const recordList = tab === "products" ? products.data || [] : categories.data || [];
+    const loading = tab === "products" ? products.isLoading : categories.isLoading;
+    const listError = tab === "products" ? products.isError : categories.isError;
+
+    return (
+        <div className="mx-auto max-w-7xl space-y-6 text-[#29231f]">
+            <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">Storefront management</p><h1 className="mt-1 font-serif text-3xl sm:text-4xl">Products & categories</h1><p className="mt-2 text-sm text-[#766a5e]">Add print products with their images and manage what visitors can see.</p></div><span className="rounded-full bg-[#efe5d8] px-3 py-1.5 text-xs text-[#65574a]">{recordList.length} {tab}</span></div>
+            <div className="flex gap-2 overflow-x-auto border-b border-[#e5dace] pb-2">{([{ key: "products", label: "Products", icon: PackagePlus }, { key: "categories", label: "Categories", icon: Shapes }] as const).map(({ key, label, icon: Icon }) => <button key={key} onClick={() => { setTab(key); setNotice(""); }} className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium ${tab === key ? "bg-[#7c2638] text-white" : "bg-white text-[#625950] ring-1 ring-[#e5dace]"}`}><Icon className="h-4 w-4" />{label}</button>)}</div>
+            {notice && <p role="status" className="rounded-xl bg-[#f3eadc] px-4 py-3 text-sm text-[#5e4534]">{notice}</p>}
+
+            {tab === "categories" && <section className={panelClass}><h2 className="font-serif text-xl">Add a category</h2><form onSubmit={createCategory} className="mt-4 flex flex-col gap-3 sm:flex-row"><input className={fieldClass} aria-label="Category name" placeholder="e.g. Wedding invitations" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} required /><button disabled={saveMutation.isPending} className="shrink-0 rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">Add category</button></form></section>}
+
+            {tab === "products" && <section className={panelClass}><h2 className="font-serif text-xl">Add a print option</h2><form onSubmit={createProduct} className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-sm">Product name<input className={fieldClass} placeholder="Classic wedding card" value={productName} onChange={(event) => setProductName(event.target.value)} required /></label><label className="text-sm">Category<select className={fieldClass} value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required><option value="">Choose a category</option>{categories.data?.filter((category) => category.isActive).map((category) => <option key={category._id} value={category._id}>{category.name}</option>)}</select></label><label className="text-sm">Everyday size or format<input className={fieldClass} placeholder="Small handbill · Notebook size / A5" value={sizeLabel} onChange={(event) => setSizeLabel(event.target.value)} /></label><label className="text-sm">Product image (PNG or JPG)<input ref={productImageInputRef} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={(event) => setProductImageFile(event.target.files?.[0] ?? null)} required />{productImageFile && <ProductImageFilePreview file={productImageFile} alt={`${productName || "New product"} preview`} className="mt-2 rounded-lg" />}</label><label className="text-sm">Package weight per copy (grams)<input className={fieldClass} type="number" min="1" step="1" value={shippingWeight} onChange={(event) => setShippingWeight(event.target.value)} placeholder="Required for weight-based delivery" /></label><PricingSlabEditor rows={createPricingSlabs} onChange={setCreatePricingSlabs} /><button disabled={saveMutation.isPending || isUploadingProductImage} className="self-end rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{isUploadingProductImage ? "Uploading image…" : "Save product"}</button></form></section>}
+
+            <section className={panelClass}>
+                <div className="mb-4 flex items-center gap-2"><Layers3 className="h-5 w-5 text-[#7c2638]" /><h2 className="font-serif text-xl">Saved {tab}</h2></div>
+                {loading ? <p role="status" className="py-6 text-sm text-[#766a5e]">Loading content…</p> : listError ? <p role="alert" className="py-6 text-sm text-red-700">Saved content could not be loaded. Refresh to try again.</p> : recordList.length ? <div className="divide-y divide-[#eee6dc]">{recordList.map((item) => {
+                    const name = item.name || "Untitled";
+                    const id = item._id;
+                    const action = availabilityAction(item.isActive);
+                    const endpoint = `/v1/admin/catalog/${tab}/${id}`;
+                    return <div key={id} className="py-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex min-w-0 items-center gap-3">{tab === "products" && <ProductImage src={item.imageUrl} alt={name} className="h-16 w-16 rounded-lg" />}<div className="min-w-0"><div className="flex items-center gap-2"><h3 className="truncate font-medium">{name}</h3><span className={`rounded-full px-2 py-0.5 text-[11px] ${item.isActive ? "bg-[#e4f0e5] text-[#366340]" : "bg-[#eee9e2] text-[#766a5e]"}`}>{item.isActive ? "Visible" : "Hidden"}</span></div><p className="mt-1 text-xs text-[#8a7d70]">{item.slug || item.sizeLabel || item.description || "Catalog content"}</p></div></div><div className="flex gap-2 self-start sm:self-auto"><button onClick={() => editingId === id ? setEditingId("") : beginEdit(item)} className="rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42] hover:bg-[#f7f1e8]">{editingId === id ? "Close" : "Edit"}</button><button onClick={() => saveMutation.mutate({ method: "put", path: endpoint, body: { isActive: action.nextValue } })} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42] hover:bg-[#f7f1e8]">{item.isActive ? <Archive className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}{action.label}</button></div></div>
+                        {editingId === id && <form onSubmit={(event) => saveExisting(event, id)} className="mt-4 grid gap-3 rounded-xl bg-[#f7f2e9] p-4 sm:grid-cols-2">
+                            <label className="text-sm">{tab === "products" ? "Product name" : "Category name"}<input className={fieldClass} value={editName} onChange={(event) => setEditName(event.target.value)} required /></label>
+                            <label className="text-sm">Description<textarea className={fieldClass} rows={2} value={editDescription} onChange={(event) => setEditDescription(event.target.value)} /></label>
+                            {tab === "products" && <label className="text-sm">Everyday size<input className={fieldClass} value={editSize} onChange={(event) => setEditSize(event.target.value)} placeholder="Notebook size / A5" /></label>}
+                            {tab === "products" && <label className="text-sm">Product image (PNG or JPG)<input key={`${editingId}-product-image`} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={(event) => setEditImageFile(event.target.files?.[0] ?? null)} required={!item.imageUrl && !editImageFile} />{editImageFile && <span className="mt-1 block text-xs text-[#766a5e]">Selected: {editImageFile.name}</span>}{editImageFile ? <ProductImageFilePreview file={editImageFile} alt={`${name} new image preview`} className="mt-2 rounded-lg" /> : <img src={item.imageUrl} alt={name} className="mt-2 block h-auto max-h-80 w-auto max-w-full rounded-lg border border-[#e5dace] bg-[#eee5d9] object-contain" />}</label>}
+                            {tab === "products" && <PricingSlabEditor rows={editPricingSlabs} onChange={setEditPricingSlabs} />}
+                            {tab === "products" && <label className="text-sm">Package weight per copy (grams)<input className={fieldClass} type="number" min="1" step="1" value={editShippingWeight} onChange={(event) => setEditShippingWeight(event.target.value)} placeholder="Required for weight-based delivery" /></label>}
+                            {tab === "categories" && <div className="sm:col-span-2"><p className="text-sm font-medium">Custom order fields</p><div className="mt-2 flex flex-col gap-2 sm:flex-row"><input className={fieldClass} value={newFieldLabel} onChange={(event) => setNewFieldLabel(event.target.value)} placeholder="Field label, e.g. Event date" /><select className={fieldClass} value={newFieldType} onChange={(event) => setNewFieldType(event.target.value as FormField["type"])}><option value="text">Short answer</option><option value="textarea">Long answer</option><option value="date">Date</option><option value="time">Time</option><option value="number">Number</option><option value="checkbox">Yes / no</option></select><label className="flex shrink-0 items-center gap-2 text-sm"><input type="checkbox" checked={newFieldRequired} onChange={(event) => setNewFieldRequired(event.target.checked)} />Required</label><button type="button" onClick={addFormField} className="shrink-0 rounded-lg border border-[#cbbbaa] px-3 py-2 text-sm font-medium">Add field</button></div>{editFields.length > 0 && <ul className="mt-3 space-y-2">{editFields.map((field, index) => <li key={`${field.key}-${index}`} className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-sm"><span>{field.label} <span className="text-xs text-[#8a7d70]">· {field.type}{field.required ? " · required" : ""}</span></span><button type="button" onClick={() => setEditFields((fields) => fields.filter((_, fieldIndex) => fieldIndex !== index))} className="text-xs text-[#7c2638]">Remove</button></li>)}</ul>}<p className="mt-2 text-xs text-[#8a7d70]">These fields appear on the category’s custom order form.</p></div>}
+                            <button disabled={saveMutation.isPending || isUploadingEditImage} className="rounded-lg bg-[#7c2638] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 sm:justify-self-start">{isUploadingEditImage ? "Uploading image…" : "Save changes"}</button>
+                        </form>}
+                    </div>;
+                })}</div> : <div className="rounded-xl border border-dashed border-[#d5c7b8] px-5 py-10 text-center"><p className="font-serif text-lg">Nothing saved here yet</p><p className="mt-1 text-sm text-[#766a5e]">Add your first {tab === "products" ? "product" : "category"} above.</p></div>}
+            </section>
+        </div>
+    );
+}

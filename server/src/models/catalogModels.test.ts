@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import mongoose from 'mongoose';
+import Category from './Category';
+import Product from './Product';
+import DesignSample from './DesignSample';
+import Coupon from './Coupon';
+import SiteSettings, { getSiteSettingsSingleton, SITE_SETTINGS_KEY, SiteSettingsSchema } from './SiteSettings';
+
+const categoryId = new mongoose.Types.ObjectId();
+
+test('categories and products can be hidden while retaining valid slugs and pricing', async () => {
+    const category = new Category({ name: 'Wedding Cards', isActive: false });
+    await category.validate();
+    assert.equal(category.slug, 'wedding-cards');
+    assert.equal(category.isActive, false);
+
+    const product = new Product({
+        categoryId,
+        name: 'Classic Red Card',
+        isActive: false,
+        pricingSlabs: [
+            { minQty: 100, maxQty: 199, unitPricePaise: 2500 },
+            { minQty: 200, maxQty: null, unitPricePaise: 2200 },
+        ],
+    });
+    await product.validate();
+    assert.equal(product.slug, 'classic-red-card');
+    assert.equal(product.isActive, false);
+    assert.equal(product.pricingSlabs[0].unitPricePaise, 2500);
+});
+
+test('pricing slabs reject reversed and overlapping quantity ranges', async () => {
+    const reversed = new Product({
+        categoryId,
+        name: 'Bad Range',
+        pricingSlabs: [{ minQty: 200, maxQty: 100, pricePerUnit: 12 }],
+    });
+    await assert.rejects(reversed.validate());
+
+    const overlapping = new Product({
+        categoryId,
+        name: 'Overlap',
+        pricingSlabs: [
+            { minQty: 100, maxQty: 250, unitPricePaise: 1000 },
+            { minQty: 200, maxQty: null, unitPricePaise: 900 },
+        ],
+    });
+    await assert.rejects(overlapping.validate());
+});
+
+test('design samples require a product or category and support hidden state', async () => {
+    const sample = new DesignSample({
+        categoryId,
+        title: 'Nikah floral',
+        imageUrl: 'https://assets.example/nikah.png',
+        isActive: false,
+        tags: ['nikah', 'floral'],
+    });
+    await sample.validate();
+    assert.equal(sample.slug, 'nikah-floral');
+    assert.equal(sample.isActive, false);
+
+    const unassigned = new DesignSample({ title: 'Orphan', imageUrl: 'https://assets.example/orphan.png' });
+    await assert.rejects(unassigned.validate());
+});
+
+test('coupons validate percentage, paise amount, minimum and validity constraints', async () => {
+    const valid = new Coupon({
+        code: 'EID-15',
+        discountType: 'percentage',
+        discountValue: 15,
+        minimumSubtotalPaise: 10000,
+        maximumDiscountPaise: 5000,
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        validUntil: new Date('2026-12-31T00:00:00Z'),
+        maxRedemptions: 20,
+    });
+    await valid.validate();
+    assert.equal(valid.code, 'EID-15');
+    assert.equal(valid.isActive, true);
+
+    const invalidPercentage = new Coupon({
+        code: 'TOO-MUCH',
+        discountType: 'percentage',
+        discountValue: 101,
+        validFrom: new Date('2026-01-02T00:00:00Z'),
+        validUntil: new Date('2026-01-01T00:00:00Z'),
+    });
+    await assert.rejects(invalidPercentage.validate());
+
+    const invalidFixed = new Coupon({
+        code: 'FRACTIONAL',
+        discountType: 'fixed',
+        discountValue: 10.5,
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        validUntil: new Date('2026-01-02T00:00:00Z'),
+    });
+    await assert.rejects(invalidFixed.validate());
+});
+
+test('site settings validate flat and weight delivery and expose a unique singleton upsert', async () => {
+    const flat = new SiteSettings({
+        deliveryChargeMode: 'flat',
+        flatDeliveryChargePaise: 2500,
+        minimumDeliveryChargePaise: 2500,
+        maximumDeliveryChargePaise: 5000,
+    });
+    await flat.validate();
+    assert.equal(flat.key, SITE_SETTINGS_KEY);
+
+    const missingWeightRate = new SiteSettings({ deliveryChargeMode: 'weight' });
+    await assert.rejects(missingWeightRate.validate());
+
+    const weight = new SiteSettings({
+        deliveryChargeMode: 'weight',
+        weightRatePaisePerKg: 1200,
+    });
+    await weight.validate();
+    assert.equal(weight.weightRatePaisePerKg, 1200);
+
+    const singletonIndex = SiteSettingsSchema.indexes().some(([fields, options]) =>
+        fields.key === 1 && options?.unique === true,
+    );
+    assert.equal(singletonIndex, true);
+    const singletonQuery = getSiteSettingsSingleton();
+    assert.equal(singletonQuery.getFilter().key, SITE_SETTINGS_KEY);
+    assert.equal(singletonQuery.getOptions().upsert, true);
+});

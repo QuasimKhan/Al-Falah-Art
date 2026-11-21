@@ -17,6 +17,20 @@
     }
 }
 
+input[dir="rtl"], textarea[dir="rtl"], [dir="rtl"].localized-copy {
+    font-family: "Noto Nastaliq Urdu", serif;
+    line-height: 2.15;
+}
+input[lang="hi"], textarea[lang="hi"], [lang="hi"] {
+    font-family: "Noto Sans Devanagari", sans-serif;
+}
+input[type="text"], input[type="date"], input[type="time"], textarea {
+    font-family: "Geist Variable", "Noto Nastaliq Urdu", "Noto Sans Devanagari", sans-serif;
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
 @theme inline {
 
     --font-heading: var(--font-sans);
@@ -102,11 +116,11 @@
 
 :root {
 
-    --background: oklch(1 0 0);
+    --background: #fbf8f2;
 
     --foreground: oklch(0.145 0 0);
 
-    --card: oklch(1 0 0);
+    --card: #fffdf9;
 
     --card-foreground: oklch(0.145 0 0);
 
@@ -114,13 +128,13 @@
 
     --popover-foreground: oklch(0.145 0 0);
 
-    --primary: oklch(0.205 0 0);
+    --primary: #7c2638;
 
-    --primary-foreground: oklch(0.985 0 0);
+    --primary-foreground: #fff9ef;
 
-    --secondary: oklch(0.97 0 0);
+    --secondary: #efe5d8;
 
-    --secondary-foreground: oklch(0.205 0 0);
+    --secondary-foreground: #45382f;
 
     --muted: oklch(0.97 0 0);
 

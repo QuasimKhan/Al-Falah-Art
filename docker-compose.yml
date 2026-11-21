@@ -1,0 +1,50 @@
+services:
+  mongo:
+    image: mongo:8
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongo-init:
+    image: mongo:8
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint: ["mongosh", "mongodb://mongo:27017/admin", "--quiet", "--eval", "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) }" ]
+    restart: "no"
+
+  api:
+    build: ./server
+    env_file: .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017/al-falah-art?replicaSet=rs0
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:4173}
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    ports:
+      - "5000:5000"
+
+  web:
+    build:
+      context: ./client
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000/api}
+        VITE_SHOP_WHATSAPP: ${VITE_SHOP_WHATSAPP:-}
+    environment:
+      PORT: 4173
+      INTERNAL_API_URL: http://api:5000
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:4173}
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "4173:4173"
+
+volumes:
+  mongo_data:

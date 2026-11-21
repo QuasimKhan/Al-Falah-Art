@@ -1,0 +1,103 @@
+name: Validate and deploy Al-Falah Art
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Server tests and production build
+        working-directory: server
+        run: npm ci && npm test && npm run build
+      - name: Client tests and production build
+        working-directory: client
+        run: npm ci && npm test && npm run build
+
+  build-images:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      image_prefix: ${{ steps.names.outputs.image_prefix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: names
+        shell: bash
+        run: echo "image_prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.names.outputs.image_prefix }}-api:${{ github.sha }}
+            ${{ steps.names.outputs.image_prefix }}-api:latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./client
+          file: ./client/Dockerfile
+          push: true
+          build-args: |
+            VITE_API_URL=/api
+          tags: |
+            ${{ steps.names.outputs.image_prefix }}-web:${{ github.sha }}
+            ${{ steps.names.outputs.image_prefix }}-web:latest
+
+  deploy:
+    needs: build-images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: appleboy/ssh-action@v1.2.0
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          AL_FALAH_IMAGE_PREFIX: ${{ needs.build-images.outputs.image_prefix }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          envs: IMAGE_TAG,AL_FALAH_IMAGE_PREFIX,GHCR_USERNAME,GHCR_TOKEN
+          script: |
+            set -eu
+            cd /opt/al-falah-art
+            DOMAIN="$(awk -F= '$1 == "DOMAIN" { print substr($0, index($0, "=") + 1); exit }' .env.prod)"
+            if [ -z "$DOMAIN" ]; then echo "DOMAIN is missing from .env.prod" >&2; exit 1; fi
+            PREVIOUS_TAG="$(cat .last-good-tag 2>/dev/null || true)"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+            export IMAGE_TAG AL_FALAH_IMAGE_PREFIX
+            docker compose -f docker-compose.prod.yml --env-file .env.prod pull api web
+            docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps api web
+            healthy=0
+            for attempt in $(seq 1 24); do
+              if curl --fail --silent --show-error "https://${DOMAIN}/api/v1/health" >/dev/null; then healthy=1; break; fi
+              sleep 5
+            done
+            if [ "$healthy" -eq 1 ]; then
+              printf '%s\n' "$IMAGE_TAG" > .last-good-tag
+              docker image prune -f
+            else
+              if [ -n "$PREVIOUS_TAG" ]; then
+                export IMAGE_TAG="$PREVIOUS_TAG"
+                docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps api web
+              fi
+              exit 1
+            fi

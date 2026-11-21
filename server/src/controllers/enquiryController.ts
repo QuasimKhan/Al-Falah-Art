@@ -4,8 +4,11 @@ import Enquiry from '../models/Enquiry';
 import Product from '../models/Product';
 import Settings from '../models/Settings';
 import Offer from '../models/Offer';
+import Category from '../models/Category';
 import { AppError } from '../utils/AppError';
 import mongoose from 'mongoose';
+import { createFormSnapshot, validateCustomFormData } from '../services/customFormSchema';
+import { validatePosterForm, validateWeddingForm } from '../services/curatedPrintForms';
 
 // Internal helper to calculate price authoritatively 
 const calculateExactPrice = async (productId: string, quantity: number, deliveryMode: string, offerCode?: string) => {
@@ -26,7 +29,12 @@ const calculateExactPrice = async (productId: string, quantity: number, delivery
         throw new AppError(`No pricing configured for quantity: ${quantity}`, 400);
     }
 
-    const unitPrice = applicableSlab.pricePerUnit;
+    const unitPrice = applicableSlab.unitPricePaise !== undefined
+        ? applicableSlab.unitPricePaise / 100
+        : applicableSlab.pricePerUnit;
+    if (unitPrice === undefined) {
+        throw new AppError('Pricing slab is missing a unit price', 500);
+    }
     const subtotal = unitPrice * quantity;
 
     let settings = await Settings.findOne();
@@ -115,19 +123,50 @@ export const submitEnquiry = async (req: Request, res: Response, next: NextFunct
         // 1. Authoritative Backend Recalculation (Ignores frontend price completely)
         const pricingSnapshot = await calculateExactPrice(productId, Number(quantity), deliveryMode, offerCode);
 
-        // 2. Find or create customer
-        let customer = await Customer.findOne({ phone });
-        if (!customer) {
-            customer = await Customer.create({ name, phone, email });
+        let parsedFormData: any;
+        try {
+            parsedFormData = typeof formData === 'string' ? JSON.parse(formData) : formData;
+        } catch {
+            throw new AppError('Order form data must be valid JSON', 400);
         }
+        const submittedSchemaVersion = Number(req.body.formSchemaVersion ?? parsedFormData?.formSchemaVersion ?? 1);
+        const product = await Product.findById(productId).select('categoryId');
+        if (!product) throw new AppError('Product not found', 404);
+        const category = await Category.findById(product.categoryId).select('formSchemaVersion formSchema');
+        if (!category) throw new AppError('Product category not found', 404);
+        const currentVersion = category.formSchemaVersion || 1;
+        const currentFields = category.formSchema || [];
+        let categoryFields: Record<string, unknown> = parsedFormData?.categoryFields ?? {};
+        if (type === 'Wedding Card') {
+            const wedding = validateWeddingForm(parsedFormData);
+            if (!wedding.valid) throw new AppError(`Please correct the wedding details: ${wedding.errors.join(' ')}`, 400);
+            parsedFormData = { ...wedding.data, categoryFields };
+        } else if (type === 'Poster/Banner') {
+            const poster = validatePosterForm(parsedFormData);
+            if (!poster.valid) throw new AppError(`Please correct the poster details: ${poster.errors.join(' ')}`, 400);
+            parsedFormData = { ...poster.data, categoryFields };
+        }
+        if (currentFields.length > 0) {
+            if (!Number.isSafeInteger(submittedSchemaVersion) || submittedSchemaVersion !== currentVersion) {
+                throw new AppError('This order form has changed. Refresh the product form and try again.', 409);
+            }
+            const validation = validateCustomFormData(currentFields, categoryFields);
+            if (!validation.valid) {
+                throw new AppError(`Please correct the custom form fields: ${Object.values(validation.errors).join(' ')}`, 400);
+            }
+            categoryFields = validation.data;
+        } else if (Object.keys(categoryFields).length > 0) {
+            throw new AppError('This product has no configured custom fields', 400);
+        }
+        const formSchemaSnapshot = createFormSnapshot(currentVersion, currentFields);
+        if (parsedFormData && typeof parsedFormData === 'object') parsedFormData.categoryFields = categoryFields;
 
-        // 3. Process Cloudinary attachments if any
+        // Create or find the customer only after all configured form validation passes.
+        let customer = await Customer.findOne({ phone });
+        if (!customer) customer = await Customer.create({ name, phone, email });
         const attachments = req.files
             ? (req.files as Express.Multer.File[]).map(file => file.path)
             : [];
-
-        // 4. Parse dynamic form data safely
-        const parsedFormData = typeof formData === 'string' ? JSON.parse(formData) : formData;
 
         // 5. Create Enquiry with the financial snapshot securely attached
         const enquiry = await Enquiry.create({
@@ -139,6 +178,7 @@ export const submitEnquiry = async (req: Request, res: Response, next: NextFunct
             deliveryMode,
             pricingSnapshot,
             formData: parsedFormData,
+            formSchemaSnapshot,
             attachments,
             status: 'Submitted'
         });

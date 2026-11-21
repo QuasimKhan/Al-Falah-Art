@@ -1,11 +1,12 @@
 {
   "name": "client",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir dist/server",
+    "test": "node --test src/lib/access.test.js src/lib/orderDraft.test.js src/lib/catalogPresentation.test.js src/lib/productRendering.test.js src/lib/ssrDocument.test.js src/lib/whatsapp.test.js src/components/forms/FormSchemaRenderer.test.js src/components/forms/DirectionalInput.test.js src/components/admin/pricingSlabs.test.js",
     "lint": "eslint .",
     "preview": "vite preview"
   },

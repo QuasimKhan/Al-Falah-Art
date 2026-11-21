@@ -1,0 +1,113 @@
+import { apiClient } from "./axios";
+
+export interface CatalogMetadata {
+    title: string;
+    description: string;
+    canonicalUrl: string;
+}
+
+export interface CatalogCategory {
+    id: string;
+    slug: string;
+    name: string;
+    description?: string;
+    isActive?: boolean;
+    metadata: CatalogMetadata;
+}
+
+export interface PricingSlab {
+    minQty: number;
+    maxQty: number | null;
+    unitPricePaise: number;
+}
+
+export interface CatalogFormField {
+    key: string;
+    label: string | { en?: string; hi?: string; ur?: string };
+    type: "text" | "textarea" | "number" | "date" | "time" | "select" | "checkbox";
+    required?: boolean;
+    direction?: "auto" | "ltr" | "rtl";
+    options?: Array<{ value: string; label: string | { en?: string; hi?: string; ur?: string } }>;
+    minLength?: number;
+    maxLength?: number;
+    minimum?: number;
+    maximum?: number;
+}
+
+export interface CatalogProduct {
+    id: string;
+    slug: string;
+    name: string;
+    description: string;
+    sizeLabel?: string;
+    imageUrl?: string;
+    isActive?: boolean;
+    category: Pick<CatalogCategory, "id" | "slug" | "name"> & { formSchemaVersion: number; formSchema: CatalogFormField[] };
+    pricingSlabs: PricingSlab[];
+    metadata: CatalogMetadata;
+}
+
+export interface DesignSample {
+    id: string;
+    slug: string;
+    title: string;
+    imageUrl: string;
+    description?: string;
+    tags: string[];
+    product?: Pick<CatalogProduct, "id" | "slug" | "name">;
+    category?: Pick<CatalogCategory, "id" | "slug" | "name">;
+}
+
+export interface StorefrontContent {
+    hero?: { title?: string; summary?: string };
+    banner?: { text: string; startsAt?: string; endsAt?: string; couponCode?: string };
+    offers: Array<{
+        code: string;
+        discountType: "percentage" | "fixed";
+        discountPercent?: number;
+        discountPaise?: number;
+        minimumSubtotalPaise?: number;
+        validUntil: string;
+    }>;
+    shop?: { phone?: string; address?: string };
+    metadata?: CatalogMetadata;
+}
+
+interface ApiEnvelope<T> { data: T }
+
+export async function getCategories() {
+    const response = await apiClient.get<ApiEnvelope<CatalogCategory[]>>("/v1/catalog/categories");
+    return response.data.data;
+}
+
+export async function getProducts(category?: string) {
+    const response = await apiClient.get<ApiEnvelope<CatalogProduct[]>>("/v1/catalog/products", {
+        params: category ? { category } : undefined,
+    });
+    return response.data.data;
+}
+
+export async function getProduct(slug: string) {
+    const response = await apiClient.get<ApiEnvelope<CatalogProduct>>(`/v1/catalog/products/${encodeURIComponent(slug)}`);
+    return response.data.data;
+}
+
+export async function getSamples(category?: string) {
+    const response = await apiClient.get<ApiEnvelope<DesignSample[]>>("/v1/catalog/samples", {
+        params: category ? { category } : undefined,
+    });
+    return response.data.data;
+}
+
+export async function getStorefrontContent() {
+    const response = await apiClient.get<ApiEnvelope<StorefrontContent>>("/v1/catalog/offers");
+    return response.data.data;
+}
+
+export function formatRupees(paise: number) {
+    return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+        maximumFractionDigits: 2,
+    }).format(paise / 100);
+}

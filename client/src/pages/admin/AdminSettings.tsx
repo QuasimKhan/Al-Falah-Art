@@ -1,0 +1,119 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BadgePercent, Save, Settings2 } from "lucide-react";
+import { apiClient } from "../../lib/axios";
+
+interface SiteSettingsData {
+    advancePaymentPercent: number;
+    deliveryChargeMode: "flat" | "weight";
+    flatDeliveryChargePaise: number;
+    weightRatePaisePerKg?: number;
+    minimumDeliveryChargePaise: number;
+    maximumDeliveryChargePaise?: number;
+    heroTitle?: string;
+    heroSummary?: string;
+    shopPhone?: string;
+    shopAddress?: string;
+    offerBanner: { isEnabled: boolean; text?: string; startsAt?: string; endsAt?: string; couponCode?: string };
+}
+interface CouponData { _id: string; code: string; discountType: "percentage" | "fixed"; discountPercent?: number; discountPaise?: number; minimumSubtotalPaise: number; validUntil: string; isActive: boolean }
+
+const inputClass = "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+const today = () => new Date().toISOString().slice(0, 10);
+const toLocalInput = (date?: string) => date ? new Date(date).toISOString().slice(0, 16) : "";
+const toIso = (date: string) => date ? new Date(date).toISOString() : undefined;
+
+export function AdminSettings() {
+    const queryClient = useQueryClient();
+    const settingsQuery = useQuery({ queryKey: ["admin-site-settings"], queryFn: async () => (await apiClient.get("/v1/admin/site-settings")).data.data as SiteSettingsData });
+    const couponsQuery = useQuery({ queryKey: ["admin-coupons"], queryFn: async () => (await apiClient.get("/v1/admin/coupons")).data.data as CouponData[] });
+    const [settings, setSettings] = useState<SiteSettingsData | null>(null);
+    const [couponCode, setCouponCode] = useState("");
+    const [couponType, setCouponType] = useState<"percentage" | "fixed">("percentage");
+    const [couponAmount, setCouponAmount] = useState("");
+    const [couponMinimum, setCouponMinimum] = useState("0");
+    const [couponFrom, setCouponFrom] = useState(today());
+    const [couponUntil, setCouponUntil] = useState(`${new Date().getFullYear()}-12-31`);
+    const [notice, setNotice] = useState("");
+
+    useEffect(() => {
+        if (settingsQuery.data && !settings) setSettings(settingsQuery.data);
+    }, [settingsQuery.data, settings]);
+
+    const mutation = useMutation({
+        mutationFn: async ({ method, path, body }: { method: "put" | "post"; path: string; body: unknown }) => apiClient[method](path, body),
+        onSuccess: async () => {
+            setNotice("Changes saved successfully.");
+            await Promise.all(["admin-site-settings", "admin-coupons", "storefront-content"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+        },
+        onError: (error: any) => setNotice(error.response?.data?.message || "Could not save. Check the dates and values, then try again."),
+    });
+
+    const saveSettings = (event: FormEvent) => {
+        event.preventDefault();
+        if (!settings) return;
+        setNotice("");
+        mutation.mutate({ method: "put", path: "/v1/admin/site-settings", body: {
+            advancePaymentPercent: Number(settings.advancePaymentPercent),
+            deliveryChargeMode: settings.deliveryChargeMode,
+            flatDeliveryChargePaise: Math.round(Number(settings.flatDeliveryChargePaise)),
+            minimumDeliveryChargePaise: Math.round(Number(settings.minimumDeliveryChargePaise)),
+            ...(settings.weightRatePaisePerKg !== undefined ? { weightRatePaisePerKg: Math.round(Number(settings.weightRatePaisePerKg)) } : {}),
+            maximumDeliveryChargePaise: settings.maximumDeliveryChargePaise === undefined ? null : Math.round(Number(settings.maximumDeliveryChargePaise)),
+            heroTitle: settings.heroTitle || "",
+            heroSummary: settings.heroSummary || "",
+            shopPhone: settings.shopPhone || "",
+            shopAddress: settings.shopAddress || "",
+            offerBanner: {
+                isEnabled: settings.offerBanner.isEnabled,
+                text: settings.offerBanner.text || "",
+                couponCode: settings.offerBanner.couponCode || "",
+                ...(settings.offerBanner.startsAt ? { startsAt: toIso(settings.offerBanner.startsAt) } : {}),
+                ...(settings.offerBanner.endsAt ? { endsAt: toIso(settings.offerBanner.endsAt) } : {}),
+            },
+        } });
+    };
+
+    const createCoupon = (event: FormEvent) => {
+        event.preventDefault();
+        const amount = Number(couponAmount);
+        const minimumPaise = Math.round(Number(couponMinimum) * 100);
+        if (!couponCode.trim() || !Number.isFinite(amount) || amount <= 0 || !couponFrom || !couponUntil) {
+            setNotice("Enter a code, valid discount and date range.");
+            return;
+        }
+        const body = {
+            code: couponCode.trim().toUpperCase(),
+            discountType: couponType,
+            ...(couponType === "percentage" ? { discountPercent: amount } : { discountPaise: Math.round(amount * 100) }),
+            minimumSubtotalPaise: minimumPaise,
+            validFrom: new Date(`${couponFrom}T00:00:00`).toISOString(),
+            validUntil: new Date(`${couponUntil}T23:59:59`).toISOString(),
+        };
+        mutation.mutate({ method: "post", path: "/v1/admin/coupons", body });
+        setCouponCode(""); setCouponAmount("");
+    };
+
+    const updateSettings = (patch: Partial<SiteSettingsData>) => setSettings((current) => current ? { ...current, ...patch } : current);
+    const updateBanner = (patch: Partial<SiteSettingsData["offerBanner"]>) => setSettings((current) => current ? { ...current, offerBanner: { ...current.offerBanner, ...patch } } : current);
+
+    if (settingsQuery.isLoading) return <p className="py-16 text-center text-[#766a5e]">Loading shop settings…</p>;
+    if (!settings) return <div className="rounded-2xl border border-[#e5dace] bg-white p-8 text-center"><p className="font-serif text-2xl">Settings unavailable</p><p className="mt-2 text-sm text-[#766a5e]">Reload this page to try again.</p></div>;
+
+    return (
+        <div className="mx-auto max-w-5xl space-y-6 text-[#29231f]">
+            <div><p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">Shop website</p><h1 className="mt-1 font-serif text-3xl sm:text-4xl">Offers & settings</h1><p className="mt-2 text-sm text-[#766a5e]">Update homepage messaging, delivery rules and coupon codes.</p></div>
+            {notice && <p role="status" className="rounded-xl bg-[#f3eadc] px-4 py-3 text-sm text-[#5e4534]">{notice}</p>}
+            <form onSubmit={saveSettings} className="space-y-6">
+                <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7"><div className="mb-5 flex items-center gap-2"><Settings2 className="h-5 w-5 text-[#7c2638]" /><h2 className="font-serif text-xl">Homepage and shop details</h2></div><div className="grid gap-4 sm:grid-cols-2"><label className="text-sm sm:col-span-2">Hero heading<input className={inputClass} value={settings.heroTitle || ""} onChange={(event) => updateSettings({ heroTitle: event.target.value })} maxLength={160} /></label><label className="text-sm sm:col-span-2">Hero message<textarea className={inputClass} rows={3} value={settings.heroSummary || ""} onChange={(event) => updateSettings({ heroSummary: event.target.value })} maxLength={500} /></label><label className="text-sm">Shop phone<input className={inputClass} value={settings.shopPhone || ""} onChange={(event) => updateSettings({ shopPhone: event.target.value })} /></label><label className="text-sm">Shop address<input className={inputClass} value={settings.shopAddress || ""} onChange={(event) => updateSettings({ shopAddress: event.target.value })} /></label></div></section>
+                <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7"><div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="font-serif text-xl">Offer banner</h2><p className="mt-1 text-xs text-[#766a5e]">Turn the announcement strip on or off.</p></div><label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.offerBanner.isEnabled} onChange={(event) => updateBanner({ isEnabled: event.target.checked })} className="h-4 w-4 accent-[#7c2638]" />Enabled</label></div><div className="grid gap-4 sm:grid-cols-2"><label className="text-sm sm:col-span-2">Banner text<input className={inputClass} value={settings.offerBanner.text || ""} onChange={(event) => updateBanner({ text: event.target.value })} maxLength={300} /></label><label className="text-sm">Coupon code (optional)<input className={inputClass} value={settings.offerBanner.couponCode || ""} onChange={(event) => updateBanner({ couponCode: event.target.value.toUpperCase() })} /></label><div className="grid grid-cols-2 gap-3"><label className="text-sm">Starts<input className={inputClass} type="datetime-local" value={toLocalInput(settings.offerBanner.startsAt)} onChange={(event) => updateBanner({ startsAt: event.target.value })} /></label><label className="text-sm">Ends<input className={inputClass} type="datetime-local" value={toLocalInput(settings.offerBanner.endsAt)} onChange={(event) => updateBanner({ endsAt: event.target.value })} /></label></div></div></section>
+                <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7"><h2 className="font-serif text-xl">Payment & delivery defaults</h2><div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-sm">Advance payment (%)<input className={inputClass} type="number" min="1" max="100" value={settings.advancePaymentPercent} onChange={(event) => updateSettings({ advancePaymentPercent: Number(event.target.value) })} /></label><label className="text-sm">Delivery charge style<select className={inputClass} value={settings.deliveryChargeMode} onChange={(event) => updateSettings({ deliveryChargeMode: event.target.value as "flat" | "weight" })}><option value="flat">One flat charge</option><option value="weight">By package weight</option></select></label><label className="text-sm">Flat delivery charge (₹)<input className={inputClass} type="number" min="0" step="0.01" value={settings.flatDeliveryChargePaise / 100} onChange={(event) => updateSettings({ flatDeliveryChargePaise: Math.round(Number(event.target.value) * 100) })} /></label><label className="text-sm">Weight rate (₹ per kg)<input className={inputClass} type="number" min="0" step="0.01" value={(settings.weightRatePaisePerKg || 0) / 100} onChange={(event) => updateSettings({ weightRatePaisePerKg: Math.round(Number(event.target.value) * 100) })} /></label><label className="text-sm">Minimum delivery charge (₹)<input className={inputClass} type="number" min="0" step="0.01" value={settings.minimumDeliveryChargePaise / 100} onChange={(event) => updateSettings({ minimumDeliveryChargePaise: Math.round(Number(event.target.value) * 100) })} /></label><label className="text-sm">Maximum delivery charge (₹, optional)<input className={inputClass} type="number" min="0" step="0.01" value={settings.maximumDeliveryChargePaise === undefined ? "" : settings.maximumDeliveryChargePaise / 100} onChange={(event) => updateSettings({ maximumDeliveryChargePaise: event.target.value === "" ? undefined : Math.round(Number(event.target.value) * 100) })} /></label></div></section>
+                <button disabled={mutation.isPending} className="inline-flex h-11 items-center gap-2 rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white hover:bg-[#64202f] disabled:opacity-60"><Save className="h-4 w-4" />Save website settings</button>
+            </form>
+
+            <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7"><div className="mb-5 flex items-center gap-2"><BadgePercent className="h-5 w-5 text-[#7c2638]" /><div><h2 className="font-serif text-xl">Coupon codes</h2><p className="mt-1 text-xs text-[#766a5e]">Expired and inactive codes are omitted from the storefront.</p></div></div><form onSubmit={createCoupon} className="grid gap-4 rounded-xl bg-[#f7f2e9] p-4 sm:grid-cols-2 lg:grid-cols-3"><label className="text-sm">Code<input className={inputClass} value={couponCode} onChange={(event) => setCouponCode(event.target.value.toUpperCase())} placeholder="EID15" required /></label><label className="text-sm">Discount style<select className={inputClass} value={couponType} onChange={(event) => setCouponType(event.target.value as "percentage" | "fixed")}><option value="percentage">Percent off</option><option value="fixed">₹ off</option></select></label><label className="text-sm">{couponType === "percentage" ? "Percent" : "Amount in rupees"}<input className={inputClass} type="number" min="0.01" step={couponType === "percentage" ? "0.1" : "0.01"} max={couponType === "percentage" ? "100" : undefined} value={couponAmount} onChange={(event) => setCouponAmount(event.target.value)} required /></label><label className="text-sm">Minimum order (₹)<input className={inputClass} type="number" min="0" step="0.01" value={couponMinimum} onChange={(event) => setCouponMinimum(event.target.value)} /></label><label className="text-sm">Starts<input className={inputClass} type="date" value={couponFrom} onChange={(event) => setCouponFrom(event.target.value)} required /></label><label className="text-sm">Expires<input className={inputClass} type="date" value={couponUntil} onChange={(event) => setCouponUntil(event.target.value)} required /></label><button disabled={mutation.isPending} className="rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 lg:col-span-3 lg:justify-self-start">Create coupon</button></form>
+                {couponsQuery.data?.length ? <div className="mt-5 divide-y divide-[#eee6dc]">{couponsQuery.data.map((coupon) => <div key={coupon._id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div><p className="font-semibold">{coupon.code} <span className="ml-2 rounded-full bg-[#eee9e2] px-2 py-0.5 text-[11px] font-normal text-[#766a5e]">{coupon.isActive ? "Active" : "Inactive"}</span></p><p className="mt-1 text-xs text-[#766a5e]">{coupon.discountType === "percentage" ? `${coupon.discountPercent}% off` : `₹${((coupon.discountPaise || 0) / 100).toFixed(2)} off`} · expires {new Date(coupon.validUntil).toLocaleDateString("en-IN")}</p></div><button onClick={() => mutation.mutate({ method: "put", path: `/v1/admin/coupons/${coupon._id}`, body: { isActive: !coupon.isActive } })} className="rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42]">{coupon.isActive ? "Deactivate" : "Activate"}</button></div>)}</div> : <p className="mt-5 rounded-xl border border-dashed border-[#d5c7b8] px-4 py-6 text-center text-sm text-[#766a5e]">No coupon codes created yet.</p>}
+            </section>
+        </div>
+    );
+}

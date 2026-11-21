@@ -2,8 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import Enquiry from '../models/Enquiry';
 import Payment from '../models/Payment';
-import { razorpayInstance } from '../config/razorpay';
+import { getRazorpayInstance } from '../config/razorpay';
 import { AppError } from '../utils/AppError';
+import { serverEnvironment } from '../config/env';
 
 // Endpoint: POST /api/v1/payments/create-order
 // Called by the frontend to initialize payment
@@ -29,7 +30,7 @@ export const createOrder = async (req: Request, res: Response, next: NextFunctio
             receipt: `rcpt_${enquiry._id.toString().substring(0, 10)}`,
         };
 
-        const razorpayOrder = await razorpayInstance.orders.create(options);
+        const razorpayOrder = await getRazorpayInstance().orders.create(options);
 
         // Save pending payment record in our DB
         await Payment.create({
@@ -46,7 +47,7 @@ export const createOrder = async (req: Request, res: Response, next: NextFunctio
                 orderId: razorpayOrder.id,
                 amount: razorpayOrder.amount,
                 currency: razorpayOrder.currency,
-                keyId: process.env.RAZORPAY_KEY_ID
+                keyId: serverEnvironment.RAZORPAY_KEY_ID
             }
         });
     } catch (error) {
@@ -58,7 +59,10 @@ export const createOrder = async (req: Request, res: Response, next: NextFunctio
 // Called securely by Razorpay servers on success
 export const verifyWebhook = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET as string;
+        const webhookSecret = serverEnvironment.RAZORPAY_WEBHOOK_SECRET;
+        if (!webhookSecret) {
+            return res.status(503).json({ success: false, message: 'Payment webhook is not configured' });
+        }
         const signature = req.headers['x-razorpay-signature'] as string;
 
         // Verify webhook authenticity (req.body must be raw string here)
@@ -67,7 +71,7 @@ export const verifyWebhook = async (req: Request, res: Response, next: NextFunct
             .update(req.body.toString())
             .digest('hex');
 
-        if (expectedSignature !== signature) {
+        if (!signature || expectedSignature !== signature) {
             return res.status(400).json({ success: false, message: 'Invalid signature' });
         }
 

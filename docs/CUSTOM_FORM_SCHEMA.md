@@ -1,0 +1,5 @@
+# Category form schema
+
+Categories hold a positive integer `formSchemaVersion` and an ordered `formSchema` array. The public product response includes both values so the customer form can render the exact revision it loaded. Supported field types are `text`, `textarea`, `number`, `date`, `time`, `select`, and `checkbox`. Definitions may include a plain or English/Hindi/Urdu label, required flag, direction (`auto`, `ltr`, `rtl`), validation bounds, and select options. Keys must be unique and use lowercase letters, digits, and underscores.
+
+At submission, the client sends the displayed schema version and answers under `categoryFields`. The server rejects stale versions, unknown keys, missing required values, invalid field types/ranges, dates, times, or select options. Unicode text is validated without normalization or script conversion. A submitted enquiry stores a detached immutable schema snapshot and its version alongside the answers. Later CMS edits therefore apply to new submissions only.

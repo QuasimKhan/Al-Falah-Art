@@ -1,9 +1,30 @@
 import mongoose, { Schema, Document } from "mongoose";
 
+const localizedTextSchema = new Schema({
+    en: { type: String, trim: true },
+    hi: { type: String, trim: true },
+    ur: { type: String, trim: true },
+}, { _id: false });
+
+function slugify(value: string): string {
+    return value
+        .normalize('NFKD')
+        .toLowerCase()
+        .trim()
+        .replace(/[^\p{L}\p{N}]+/gu, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
 export interface ICategory extends Document {
     name: string;
     slug: string;
     description?: string;
+    localizedName?: { en?: string; hi?: string; ur?: string };
+    localizedDescription?: { en?: string; hi?: string; ur?: string };
+    seoTitle?: string;
+    seoDescription?: string;
+    formSchemaVersion: number;
+    formSchema: unknown[];
     isActive: boolean;
     createdAt: Date;
     updatedAt: Date
@@ -11,10 +32,21 @@ export interface ICategory extends Document {
 
 const CategorySchema = new Schema<ICategory>({
     name: { type: String, required: true, trim: true },
-    slug: { type: String, required: true, unique: true, lowercase: true },
+    slug: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
     description: { type: String },
+    localizedName: { type: localizedTextSchema, default: undefined },
+    localizedDescription: { type: localizedTextSchema, default: undefined },
+    seoTitle: { type: String, trim: true, maxlength: 160 },
+    seoDescription: { type: String, trim: true, maxlength: 320 },
+    formSchemaVersion: { type: Number, default: 1, min: 1, validate: Number.isInteger },
+    // The versioned allowlisted renderer validates these definitions in task 4.1.
+    formSchema: { type: Array, default: [] },
     isActive: { type: Boolean, default: true },
 }, { timestamps: true });
+
+CategorySchema.pre('validate', function (this: ICategory) {
+    if (this.isNew && !this.slug && this.name) this.slug = slugify(this.name);
+});
 
 
 const Category = mongoose.model<ICategory>("Category", CategorySchema);

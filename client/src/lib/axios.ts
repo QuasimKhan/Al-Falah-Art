@@ -8,3 +8,17 @@ export const apiClient = axios.create({
     }
 })
 
+apiClient.interceptors.request.use((config) => {
+    if (typeof document === 'undefined' || ['get', 'head', 'options'].includes(config.method?.toLowerCase() ?? 'get')) {
+        return config;
+    }
+
+    const csrfCookie = document.cookie
+        .split('; ')
+        .find((cookie) => cookie.startsWith('al-falah.csrf='))
+        ?.slice('al-falah.csrf='.length);
+
+    if (csrfCookie) config.headers.set('X-CSRF-Token', decodeURIComponent(csrfCookie));
+    return config;
+})
+
