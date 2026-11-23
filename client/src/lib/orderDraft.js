@@ -4,7 +4,9 @@ const DELIVERY_MODES = new Set(["Pickup", "Delivery"]);
 
 export function getOrderDraftStorage() {
     try {
-        return typeof window === "undefined" ? undefined : window.sessionStorage;
+        return typeof window === "undefined"
+            ? undefined
+            : window.sessionStorage;
     } catch {
         return undefined;
     }
@@ -21,8 +23,11 @@ export function createOrderDraft(values, resumeToDetails = false) {
         type: ORDER_TYPES.has(values.type) ? values.type : "Wedding Card",
         productId: cleanText(values.productId, 100),
         designId: cleanText(values.designId, 100),
-        quantity: Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 100,
-        deliveryMode: DELIVERY_MODES.has(values.deliveryMode) ? values.deliveryMode : "Pickup",
+        quantity:
+            Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 100,
+        deliveryMode: DELIVERY_MODES.has(values.deliveryMode)
+            ? values.deliveryMode
+            : "Pickup",
         offerCode: cleanText(values.offerCode, 32),
         resumeToDetails: Boolean(resumeToDetails),
     };
@@ -31,7 +36,10 @@ export function createOrderDraft(values, resumeToDetails = false) {
 export function saveOrderDraft(storage, values, resumeToDetails = false) {
     if (!storage) return false;
     try {
-        storage.setItem(DRAFT_KEY, JSON.stringify(createOrderDraft(values, resumeToDetails)));
+        storage.setItem(
+            DRAFT_KEY,
+            JSON.stringify(createOrderDraft(values, resumeToDetails)),
+        );
         return true;
     } catch {
         return false;
