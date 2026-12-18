@@ -1,29 +1,81 @@
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { SlidersHorizontal } from "lucide-react";
+import { Search, SlidersHorizontal } from "lucide-react";
 import { ProductCard } from "../components/catalog/ProductCard";
-import { getCategories, getProducts } from "../lib/catalog";
+import { getCategories, getProductPage, type CatalogProduct } from "../lib/catalog";
 import { collectionState } from "../lib/catalogPresentation";
 import { setPageMetadata } from "../lib/metadata";
+
+function CatalogSearch({ value, onSearch }: { value: string; onSearch: (query: string) => void }) {
+    const [draft, setDraft] = useState(value);
+    return (
+        <form
+            className="flex min-w-0 flex-1 gap-2"
+            onSubmit={(event) => {
+                event.preventDefault();
+                onSearch(draft.trim());
+            }}
+        >
+            <label className="sr-only" htmlFor="catalog-search">Search print products</label>
+            <input
+                id="catalog-search"
+                className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#d8cbbd] bg-white px-4 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Search products"
+            />
+            <button className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#7c2638] px-4 text-sm font-semibold text-white" type="submit">
+                <Search className="h-4 w-4" /> Search
+            </button>
+        </form>
+    );
+}
 
 export function Catalog() {
     const [searchParams, setSearchParams] = useSearchParams();
     const categorySlug = searchParams.get("category") || "";
+    const searchTerm = searchParams.get("q") || "";
+    const sort = (searchParams.get("sort") || "name_asc") as "name_asc" | "name_desc" | "newest";
+    const queryClient = useQueryClient();
+    const [loadedPage, setLoadedPage] = useState<{
+        filterKey: string;
+        items: CatalogProduct[];
+        nextCursor: string | null;
+        hasMore: boolean;
+    } | null>(null);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
+    const [loadMoreError, setLoadMoreError] = useState(false);
+    const filterKey = `${categorySlug}|${searchTerm}|${sort}`;
+    const extraProducts = loadedPage?.filterKey === filterKey ? loadedPage.items : [];
     const categories = useQuery({
         queryKey: ["catalog-categories"],
         queryFn: getCategories,
         staleTime: 60_000,
     });
     const products = useQuery({
-        queryKey: ["catalog-products", categorySlug],
-        queryFn: () => getProducts(categorySlug || undefined),
+        queryKey: !searchTerm && sort === "name_asc"
+            ? ["catalog-products", categorySlug]
+            : ["catalog-products", categorySlug, searchTerm, sort],
+        queryFn: () => getProductPage({
+            category: categorySlug || undefined,
+            search: searchTerm || undefined,
+            sort,
+            limit: 24,
+        }),
         staleTime: 60_000,
     });
+    const loadedProducts = [...(products.data?.items ?? []), ...extraProducts];
+    const nextCursor = loadedPage?.filterKey === filterKey
+        ? loadedPage.nextCursor
+        : products.data?.nextCursor ?? null;
+    const hasMore = loadedPage?.filterKey === filterKey
+        ? loadedPage.hasMore
+        : products.data?.hasMore ?? false;
     const productsState = collectionState(
-        products.data,
-        products.isLoading,
-        products.isError,
+        loadedProducts,
+        products.isLoading && !loadedProducts.length,
+        products.isError && !loadedProducts.length,
     );
     const selectedCategory = categories.data?.find(
         (category) => category.slug === categorySlug,
@@ -36,6 +88,18 @@ export function Catalog() {
                 "Browse print sizes, quantity pricing and design options.",
         });
     }, [selectedCategory]);
+
+    const updateFilters = (values: { category?: string; q?: string; sort?: string }) => {
+        const next: Record<string, string> = {};
+        const category = values.category ?? categorySlug;
+        const query = values.q ?? searchTerm;
+        const nextSort = values.sort ?? sort;
+        if (category) next.category = category;
+        if (query) next.q = query;
+        if (nextSort !== "name_asc") next.sort = nextSort;
+        setLoadMoreError(false);
+        setSearchParams(next);
+    };
 
     return (
         <main className="min-h-[70vh] bg-[#fbf8f2] text-[#29231f]">
@@ -61,7 +125,7 @@ export function Catalog() {
                     </div>
                     <nav className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible">
                         <button
-                            onClick={() => setSearchParams({})}
+                            onClick={() => updateFilters({ category: "" })}
                             className={`shrink-0 rounded-full px-4 py-2 text-left text-sm lg:rounded-lg ${!categorySlug ? "bg-[#7c2638] text-white" : "bg-white text-[#5f554b] hover:bg-[#efe5d8]"}`}
                         >
                             All print
@@ -69,9 +133,7 @@ export function Catalog() {
                         {categories.data?.map((category) => (
                             <button
                                 key={category.id}
-                                onClick={() =>
-                                    setSearchParams({ category: category.slug })
-                                }
+                                onClick={() => updateFilters({ category: category.slug })}
                                 className={`shrink-0 rounded-full px-4 py-2 text-left text-sm lg:rounded-lg ${categorySlug === category.slug ? "bg-[#7c2638] text-white" : "bg-white text-[#5f554b] hover:bg-[#efe5d8]"}`}
                             >
                                 {category.name}
@@ -80,6 +142,22 @@ export function Catalog() {
                     </nav>
                 </aside>
                 <section>
+                    <div className="mb-5 flex flex-col gap-3 sm:flex-row">
+                        <CatalogSearch key={searchTerm} value={searchTerm} onSearch={(query) => updateFilters({ q: query })} />
+                        <label className="flex items-center gap-2 text-sm text-[#5f554b]">
+                            Sort
+                            <select
+                                aria-label="Sort print products"
+                                className="min-h-11 rounded-xl border border-[#d8cbbd] bg-white px-3"
+                                value={sort}
+                                onChange={(event) => updateFilters({ sort: event.target.value })}
+                            >
+                                <option value="name_asc">Name A–Z</option>
+                                <option value="name_desc">Name Z–A</option>
+                                <option value="newest">Recently added</option>
+                            </select>
+                        </label>
+                    </div>
                     {productsState === "loading" ? (
                         <p className="py-12 text-[#766a5e]">
                             Loading available print options…
@@ -94,14 +172,57 @@ export function Catalog() {
                             </p>
                         </div>
                     ) : productsState === "items" ? (
+                        <>
                         <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                            {products.data?.map((product) => (
+                            {loadedProducts.map((product) => (
                                 <ProductCard
                                     key={product.id}
                                     product={product}
                                 />
                             ))}
                         </div>
+                        {loadMoreError && <p role="alert" className="mt-4 text-sm text-red-700">More products could not be loaded. Try again.</p>}
+                        {hasMore && (
+                            <button
+                                className="mx-auto mt-8 block min-h-11 rounded-full border border-[#cbbbaa] bg-white px-6 text-sm font-semibold text-[#5c4e42] disabled:opacity-60"
+                                disabled={isLoadingMore}
+                                onClick={async () => {
+                                    if (!nextCursor) return;
+                                    setIsLoadingMore(true);
+                                    setLoadMoreError(false);
+                                    try {
+                                        const page = await queryClient.fetchQuery({
+                                            queryKey: ["catalog-products", categorySlug, searchTerm, sort, nextCursor],
+                                            queryFn: () => getProductPage({
+                                                category: categorySlug || undefined,
+                                                search: searchTerm || undefined,
+                                                sort,
+                                                cursor: nextCursor,
+                                                limit: 24,
+                                            }),
+                                        });
+                                        setLoadedPage((previous) => ({
+                                            filterKey,
+                                            items: [
+                                                ...(previous?.filterKey === filterKey ? previous.items : []),
+                                                ...page.items.filter((item) =>
+                                                    !loadedProducts.some((existing) => existing.id === item.id),
+                                                ),
+                                            ],
+                                            nextCursor: page.nextCursor,
+                                            hasMore: page.hasMore,
+                                        }));
+                                    } catch {
+                                        setLoadMoreError(true);
+                                    } finally {
+                                        setIsLoadingMore(false);
+                                    }
+                                }}
+                            >
+                                {isLoadingMore ? "Loading…" : "Load more"}
+                            </button>
+                        )}
+                        </>
                     ) : (
                         <div className="rounded-2xl border border-dashed border-[#d5c7b8] bg-white/70 px-6 py-14 text-center">
                             <h2 className="font-serif text-2xl">

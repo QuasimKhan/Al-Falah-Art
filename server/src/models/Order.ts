@@ -3,13 +3,18 @@ import crypto from 'node:crypto';
 
 export const ORDER_STATES = [
     'PENDING_ADVANCE',
+    'ARTWORK_REVIEW',
     'DESIGNING',
     'PROOF_SHARED',
     'REVISION_REQUESTED',
     'APPROVED_FOR_PRINT',
     'PRINTING',
+    'QUALITY_CHECK',
+    'READY_FOR_PICKUP',
     'READY_FOR_DISPATCH',
+    'DISPATCHED',
     'COMPLETED',
+    'CANCELLED',
 ] as const;
 
 export type OrderState = typeof ORDER_STATES[number];
@@ -19,6 +24,8 @@ export interface IOrder extends Document {
     orderNumber: string;
     trackingToken: string;
     userId: mongoose.Types.ObjectId;
+    idempotencyKey?: string;
+    requestFingerprint?: string;
     customerId?: mongoose.Types.ObjectId;
     productSnapshot: {
         productId: mongoose.Types.ObjectId;
@@ -31,6 +38,23 @@ export interface IOrder extends Document {
         unitPricePaise: number;
     };
     designSampleSnapshot?: { sampleId: mongoose.Types.ObjectId; title: string; imageUrl: string };
+    designSourceSnapshot?: {
+        source: 'admin_template' | 'customer_artwork';
+        template?: {
+            templateId: mongoose.Types.ObjectId;
+            code: string;
+            version: number;
+            title: string;
+        };
+        personalizationData: Record<string, string>;
+    };
+    printSpecificationsSnapshot?: {
+        dimension?: { label: string; width: number; height: number; unit: 'mm' | 'cm' | 'in' };
+        paperGsm?: number;
+        finish?: string;
+        bleedMm?: number;
+        marginNotes?: string;
+    };
     formSnapshot: {
         categoryId: mongoose.Types.ObjectId;
         version: number;
@@ -105,6 +129,8 @@ const OrderSchema = new Schema<IOrder>({
     orderNumber: { type: String, required: true, unique: true, immutable: true },
     trackingToken: { type: String, required: true, unique: true, immutable: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+    idempotencyKey: { type: String, trim: true, minlength: 8, maxlength: 128, immutable: true },
+    requestFingerprint: { type: String, match: /^[a-f\d]{64}$/i, immutable: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     productSnapshot: {
         type: new Schema({
@@ -122,6 +148,38 @@ const OrderSchema = new Schema<IOrder>({
     },
     designSampleSnapshot: {
         type: new Schema({ sampleId: { type: Schema.Types.ObjectId, ref: 'DesignSample', required: true }, title: { type: String, required: true }, imageUrl: { type: String, required: true } }, { _id: false, id: false }),
+        immutable: true,
+    },
+    designSourceSnapshot: {
+        type: new Schema({
+            source: { type: String, enum: ['admin_template', 'customer_artwork'], required: true },
+            template: {
+                type: new Schema({
+                    templateId: { type: Schema.Types.ObjectId, ref: 'DesignTemplate', required: true },
+                    code: { type: String, required: true },
+                    version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+                    title: { type: String, required: true },
+                }, { _id: false, id: false }),
+            },
+            personalizationData: { type: Schema.Types.Mixed, default: {} },
+        }, { _id: false, id: false }),
+        immutable: true,
+    },
+    printSpecificationsSnapshot: {
+        type: new Schema({
+            dimension: {
+                type: new Schema({
+                    label: { type: String, required: true },
+                    width: { type: Number, required: true, min: 0.1 },
+                    height: { type: Number, required: true, min: 0.1 },
+                    unit: { type: String, enum: ['mm', 'cm', 'in'], required: true },
+                }, { _id: false, id: false }),
+            },
+            paperGsm: { type: Number, min: 1, validate: Number.isSafeInteger },
+            finish: { type: String, trim: true, maxlength: 100 },
+            bleedMm: { type: Number, min: 0, max: 100, validate: Number.isSafeInteger },
+            marginNotes: { type: String, trim: true, maxlength: 2000 },
+        }, { _id: false, id: false }),
         immutable: true,
     },
     formSnapshot: {
@@ -191,9 +249,13 @@ const OrderSchema = new Schema<IOrder>({
     },
     state: { type: String, enum: ORDER_STATES, default: 'PENDING_ADVANCE', required: true },
     stateHistory: { type: [OrderHistorySchema], default: [] },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 
 OrderSchema.index({ userId: 1, createdAt: -1 });
+OrderSchema.index(
+    { userId: 1, idempotencyKey: 1 },
+    { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
 OrderSchema.index({ state: 1, createdAt: -1 });
 OrderSchema.index({ customerId: 1, createdAt: -1 });
 

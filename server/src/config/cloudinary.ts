@@ -21,17 +21,6 @@ const storage = new CloudinaryStorage({
 })
 
 
-const privateReferenceStorage = new CloudinaryStorage({
-    cloudinary,
-    params: async (_req, file) => ({
-        folder: 'al-falah-art/private-references',
-        allowed_formats: ['jpg', 'jpeg', 'png', 'pdf'],
-        type: 'authenticated',
-        access_mode: 'authenticated',
-        resource_type: file.mimetype === 'application/pdf' ? 'raw' : 'image',
-    }),
-});
-
 const catalogImageStorage = new CloudinaryStorage({
     cloudinary,
     params: async () => ({
@@ -49,7 +38,7 @@ const fileFilter: multer.Options['fileFilter'] = (_req, file, callback) => {
 };
 
 export const upload = multer({ storage, fileFilter, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
-export const privateReferenceUpload = multer({ storage: privateReferenceStorage, fileFilter, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
+export const privateReferenceUpload = multer({ storage: multer.memoryStorage(), fileFilter, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
 export const catalogImageUpload = multer({
     storage: catalogImageStorage,
     fileFilter: (_req, file, callback) => {

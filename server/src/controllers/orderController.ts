@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import Order from '../models/Order';
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import Order, { type IOrder } from '../models/Order';
 import Customer from '../models/Customer';
 import Product from '../models/Product';
 import Coupon from '../models/Coupon';
@@ -11,11 +13,102 @@ import { validatePosterForm, validateTextDirections, validateWeddingForm } from 
 import { estimateOrderPrice } from '../services/orderPricing';
 import { transitionOrder } from '../services/orderTransitions';
 import { AppError } from '../utils/AppError';
-import type { OrderState } from '../models/Order';
+import { ORDER_STATES, type OrderState } from '../models/Order';
+import type { NotificationEvent } from '../models/Notification';
 import { queueOrderMilestone } from '../services/communications';
 import Payment from '../models/Payment';
 import { privateCloudinary } from '../config/cloudinary';
 import Proof from '../models/Proof';
+import DesignTemplate from '../models/DesignTemplate';
+import {
+    inspectPrintArtwork,
+    validateArtworkCount,
+    validatePrintSpecifications,
+} from '../services/printArtworkValidation';
+import { consumeOrderStock, releaseOrderStock, reserveOrderStock } from '../services/stockReservations';
+import { createRequestFingerprint, isDuplicateKeyError, readIdempotencyKey } from '../services/idempotency';
+
+type ArtworkFile = Express.Multer.File & { buffer: Buffer };
+type UploadedArtworkAsset = { publicId: string; resourceType: 'raw' | 'image' };
+
+export async function cleanupPrivateArtworkAssets(assets: readonly UploadedArtworkAsset[]) {
+    await Promise.allSettled(assets.map((asset) =>
+        Promise.resolve().then(() => privateCloudinary.uploader.destroy(
+            asset.publicId,
+            { resource_type: asset.resourceType, type: 'authenticated' },
+        )),
+    ));
+}
+
+async function uploadPrivateArtwork(file: ArtworkFile, mimeType: string) {
+    const resourceType: 'raw' | 'image' = mimeType === 'application/pdf' ? 'raw' : 'image';
+    const uploaded = await new Promise<{ publicId: string; sizeBytes: number }>((resolve, reject) => {
+        const uploadStream = privateCloudinary.uploader.upload_stream({
+            folder: 'al-falah-art/private-references',
+            public_id: randomUUID(),
+            resource_type: resourceType,
+            type: 'authenticated',
+            access_mode: 'authenticated',
+            format: mimeType === 'application/pdf' ? 'pdf' : undefined,
+        }, (error, result) => {
+            if (error || !result) {
+                reject(error ?? new Error('Private artwork upload returned no asset'));
+                return;
+            }
+            resolve({ publicId: result.public_id, sizeBytes: result.bytes });
+        });
+        Readable.from(file.buffer).pipe(uploadStream);
+    });
+    return { ...uploaded, resourceType };
+}
+
+function parseDesignSelection(value: unknown) {
+    const selection = parseObject(value ?? {}, 'Design selection');
+    if (!selection || typeof selection !== 'object' || Array.isArray(selection)) {
+        throw new AppError('Choose a design source', 400);
+    }
+    const data = selection as Record<string, unknown>;
+    if (data.source !== 'admin_template' && data.source !== 'customer_artwork') {
+        throw new AppError('Choose an available admin template or customer artwork', 400);
+    }
+    if (Object.keys(data).some((key) => !['source', 'templateId', 'personalizationData'].includes(key))) {
+        throw new AppError('Design selection contains an unsupported field', 400);
+    }
+    const personalizationData = data.personalizationData ?? {};
+    if (!personalizationData || typeof personalizationData !== 'object' || Array.isArray(personalizationData)) {
+        throw new AppError('Template personalization must be an object', 400);
+    }
+    const values = personalizationData as Record<string, unknown>;
+    if (Object.values(values).some((entry) => typeof entry !== 'string' || entry.length > 2000)) {
+        throw new AppError('Template personalization values must be text of 2000 characters or fewer', 400);
+    }
+    return {
+        source: data.source,
+        templateId: data.templateId,
+        personalizationData: Object.fromEntries(
+            Object.entries(values).map(([key, entry]) => [key, (entry as string).trim()]),
+        ),
+    } as {
+        source: 'admin_template' | 'customer_artwork';
+        templateId?: unknown;
+        personalizationData: Record<string, string>;
+    };
+}
+
+function validateTemplatePersonalization(
+    fields: Array<{ key: string; required: boolean }>,
+    values: Record<string, string>,
+) {
+    const allowedKeys = new Set(fields.map((field) => field.key));
+    if (Object.keys(values).some((key) => !allowedKeys.has(key))) {
+        throw new AppError('Template personalization contains an unsupported field', 400);
+    }
+    for (const field of fields) {
+        if (field.required && !values[field.key]?.trim()) {
+            throw new AppError(`Enter ${field.key} for the selected template`, 400);
+        }
+    }
+}
 
 function parseObject(value: unknown, label: string) {
     if (typeof value === 'string') {
@@ -48,10 +141,37 @@ export async function estimatePrice(req: Request, res: Response, next: NextFunct
 
 export async function createCustomerOrder(req: Request, res: Response, next: NextFunction) {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const uploadedAssets: UploadedArtworkAsset[] = [];
+    let idempotencyKey: string | null = null;
+    let requestFingerprint: string | undefined;
     try {
         const user = req.user;
         if (!user) throw new AppError('Sign in to place an order', 401);
+        const orderIdempotencyKey = readIdempotencyKey(req.get('Idempotency-Key'));
+        if (!orderIdempotencyKey) throw new AppError('A valid Idempotency-Key header is required', 400);
+        const fingerprint = createRequestFingerprint(
+            (req.body ?? {}) as Record<string, unknown>,
+            files.map((file) => (file as ArtworkFile).buffer),
+        );
+        idempotencyKey = orderIdempotencyKey;
+        requestFingerprint = fingerprint;
+        const previousOrder = await Order.findOne({ userId: user._id, idempotencyKey: orderIdempotencyKey }).lean();
+        if (previousOrder) {
+            if (previousOrder.requestFingerprint !== fingerprint) {
+                throw new AppError('This idempotency key was already used with different order details', 409);
+            }
+            return res.status(200).json({
+                success: true,
+                data: {
+                    id: previousOrder._id.toString(),
+                    orderNumber: previousOrder.orderNumber,
+                    trackingToken: previousOrder.trackingToken,
+                    state: previousOrder.state,
+                },
+            });
+        }
         const { productId, quantity, fulfillmentMode, couponCode, contactName, phone, email, formSchemaVersion, shippingAddress, designSampleId } = req.body;
+        validateArtworkCount(files.length);
         if (!mongoose.Types.ObjectId.isValid(String(productId ?? ''))) throw new AppError('Choose a valid product', 400);
         if (typeof contactName !== 'string' || !contactName.trim() || typeof phone !== 'string' || !phone.trim()) throw new AppError('Contact name and phone are required', 400);
 
@@ -60,6 +180,52 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
         if (!product) throw new AppError('Product is unavailable', 404);
         const category = await Category.findById(product.categoryId);
         if (!category || !category.isActive) throw new AppError('Product category is unavailable', 404);
+        const effectivePolicy = product.designSourcePolicy ?? category.designSourcePolicy;
+        if (effectivePolicy !== 'admin_template_only' && effectivePolicy !== 'template_or_customer_artwork') {
+            throw new AppError('This product is not yet classified for print design. Contact the studio.', 409);
+        }
+        const designSelection = parseDesignSelection(req.body.designSelection);
+        if (effectivePolicy === 'admin_template_only' && designSelection.source !== 'admin_template') {
+            throw new AppError('This product accepts admin-provided templates only', 400);
+        }
+        if (designSelection.source === 'customer_artwork' && designSelection.templateId !== undefined) {
+            throw new AppError('Choose either a template or customer artwork, not both', 400);
+        }
+        if (designSelection.source === 'admin_template' &&
+            (!mongoose.Types.ObjectId.isValid(String(designSelection.templateId ?? '')) || files.length > 0)) {
+            throw new AppError('Choose one active admin template without uploading customer artwork', 400);
+        }
+        const selectedTemplateId = designSelection.source === 'admin_template'
+            ? new mongoose.Types.ObjectId(String(designSelection.templateId))
+            : undefined;
+        if (designSelection.source === 'customer_artwork' && files.length === 0) {
+            throw new AppError('Upload at least one print-ready artwork file', 400);
+        }
+        const selectedTemplate = designSelection.source === 'admin_template'
+            ? await DesignTemplate.findOne({
+                _id: selectedTemplateId,
+                productId: product._id,
+                categoryId: category._id,
+                isActive: true,
+            }).lean()
+            : null;
+        if (designSelection.source === 'admin_template' && !selectedTemplate) {
+            throw new AppError('The selected template is no longer available. Refresh and choose another.', 409);
+        }
+        if (selectedTemplate) {
+            validateTemplatePersonalization(selectedTemplate.personalizationFields, designSelection.personalizationData);
+        } else if (Object.keys(designSelection.personalizationData).length) {
+            throw new AppError('Personalization is only available for an admin template', 400);
+        }
+        let validatedPrintSpecifications = validatePrintSpecifications(
+            product.printSpecificationOptions,
+            parseObject(req.body.printSpecifications ?? {}, 'Print specifications'),
+        );
+        const artworkMetadata = files.map((file) => inspectPrintArtwork(
+            (file as ArtworkFile).buffer,
+            file.mimetype,
+            product.printSpecificationOptions?.minimumImageResolutionPx,
+        ));
         const version = Number(formSchemaVersion ?? 1);
         if (!Number.isSafeInteger(version) || version !== (category.formSchemaVersion || 1)) throw new AppError('The order form changed. Refresh and try again.', 409);
 
@@ -104,10 +270,79 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
             designSampleSnapshot = { sampleId: sample._id, title: sample.title, imageUrl: sample.imageUrl };
         }
         const normalizedEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : user.email;
+        const attachments: IOrder['attachments'] = [];
+        for (const [index, file] of files.entries()) {
+            const uploaded = await uploadPrivateArtwork(file as ArtworkFile, artworkMetadata[index].mimeType);
+            uploadedAssets.push({ publicId: uploaded.publicId, resourceType: uploaded.resourceType });
+            attachments.push({
+                storageKey: uploaded.publicId,
+                originalName: file.originalname,
+                mimeType: artworkMetadata[index].mimeType,
+                sizeBytes: file.size,
+            });
+        }
         const session = await mongoose.startSession();
         let createdOrder: { id: string; orderNumber: string; trackingToken: string; state: string } | undefined;
+        let reusedExistingOrder = false;
         try {
             await session.withTransaction(async () => {
+                const concurrentOrder = await Order.findOne({ userId: user._id, idempotencyKey: orderIdempotencyKey }).session(session);
+                if (concurrentOrder) {
+                    if (concurrentOrder.requestFingerprint !== fingerprint) {
+                        throw new AppError('This idempotency key was already used with different order details', 409);
+                    }
+                    createdOrder = {
+                        id: concurrentOrder.id,
+                        orderNumber: concurrentOrder.orderNumber,
+                        trackingToken: concurrentOrder.trackingToken,
+                        state: concurrentOrder.state,
+                    };
+                    reusedExistingOrder = true;
+                    return;
+                }
+                const currentProduct = await Product.findOne({ _id: product._id, isActive: true }).session(session);
+                const currentCategory = currentProduct
+                    ? await Category.findOne({ _id: currentProduct.categoryId, isActive: true }).session(session)
+                    : null;
+                if (!currentProduct || !currentCategory) throw new AppError('Product is no longer available. Refresh and try again.', 409);
+                const currentPolicy = currentProduct.designSourcePolicy ?? currentCategory.designSourcePolicy;
+                if (currentPolicy !== 'admin_template_only' && currentPolicy !== 'template_or_customer_artwork') {
+                    throw new AppError('This product is not yet classified for print design', 409);
+                }
+                if (currentPolicy === 'admin_template_only' && designSelection.source !== 'admin_template') {
+                    throw new AppError('Product design policy changed during checkout. Refresh and try again.', 409);
+                }
+                validatedPrintSpecifications = validatePrintSpecifications(
+                    currentProduct.printSpecificationOptions,
+                    parseObject(req.body.printSpecifications ?? {}, 'Print specifications'),
+                );
+                files.forEach((file, index) => {
+                    inspectPrintArtwork(
+                        (file as ArtworkFile).buffer,
+                        file.mimetype,
+                        currentProduct.printSpecificationOptions?.minimumImageResolutionPx,
+                    );
+                    if (artworkMetadata[index].mimeType !== file.mimetype) {
+                        throw new AppError('Artwork content does not match the selected file type', 400);
+                    }
+                });
+                let templateSnapshot: NonNullable<NonNullable<IOrder['designSourceSnapshot']>['template']> | undefined;
+                if (designSelection.source === 'admin_template') {
+                    const template = await DesignTemplate.findOne({
+                        _id: selectedTemplateId,
+                        productId: currentProduct._id,
+                        categoryId: currentCategory._id,
+                        isActive: true,
+                    }).session(session).lean();
+                    if (!template) throw new AppError('The selected template is no longer available. Refresh and choose another.', 409);
+                    validateTemplatePersonalization(template.personalizationFields, designSelection.personalizationData);
+                    templateSnapshot = {
+                        templateId: template._id,
+                        code: template.code,
+                        version: template.version,
+                        title: template.title,
+                    };
+                }
                 let customer = await Customer.findOne({ userId: user._id }).session(session);
                 if (!customer) {
                     customer = await Customer.findOne({ email: user.email, userId: { $exists: false } }).session(session);
@@ -145,16 +380,24 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
 
                 const [order] = await Order.create([{
                     userId: user._id,
+                    idempotencyKey: orderIdempotencyKey,
+                    requestFingerprint: fingerprint,
                     customerId: customer._id,
                     productSnapshot: {
-                        productId: product._id, categoryId: category._id, productSlug: product.slug ?? product._id.toString(),
-                        productName: product.name, categoryName: category.name, imageUrl: product.imageUrl, sizeLabel: product.sizeLabel,
+                        productId: currentProduct._id, categoryId: currentCategory._id, productSlug: currentProduct.slug ?? currentProduct._id.toString(),
+                        productName: currentProduct.name, categoryName: currentCategory.name, imageUrl: currentProduct.imageUrl, sizeLabel: currentProduct.sizeLabel,
                         unitPricePaise: estimate.unitPricePaise,
                     },
                     designSampleSnapshot,
-                    formSnapshot: { categoryId: category._id, ...createFormSnapshot(category.formSchemaVersion || 1, category.formSchema ?? []) },
+                    designSourceSnapshot: {
+                        source: designSelection.source,
+                        ...(templateSnapshot ? { template: templateSnapshot } : {}),
+                        personalizationData: designSelection.personalizationData,
+                    },
+                    printSpecificationsSnapshot: validatedPrintSpecifications,
+                    formSnapshot: { categoryId: currentCategory._id, ...createFormSnapshot(currentCategory.formSchemaVersion || 1, currentCategory.formSchema ?? []) },
                     customizationData: structuredClone(customization),
-                    attachments: files.map((file) => ({ storageKey: (file as Express.Multer.File & { filename?: string }).filename ?? file.path, originalName: file.originalname, mimeType: file.mimetype, sizeBytes: file.size })),
+                    attachments,
                     quantity: estimate.quantity,
                     fulfillmentMode,
                     shippingWeightGrams: estimate.shippingWeightGrams ? estimate.shippingWeightGrams * estimate.quantity : undefined,
@@ -168,22 +411,44 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     },
                     state: 'PENDING_ADVANCE',
                 }], { session });
+                await reserveOrderStock({
+                    orderId: order._id,
+                    productId: currentProduct._id,
+                    quantity: estimate.quantity,
+                    session,
+                    holdForPayment: estimate.advancePaise > 0,
+                });
                 if (estimate.advancePaise === 0) {
-                    transitionOrder(order, 'DESIGNING', { type: 'system' }, 'No advance payment is due');
+                    transitionOrder(order, 'ARTWORK_REVIEW', { type: 'system' }, 'No advance payment is due');
                     await order.save({ session });
                 }
                 createdOrder = { id: order.id, orderNumber: order.orderNumber, trackingToken: order.trackingToken, state: order.state };
             });
         } finally { await session.endSession(); }
         if (!createdOrder) throw new AppError('Order could not be created', 500);
-        res.status(201).json({ success: true, data: createdOrder });
+        if (reusedExistingOrder) await cleanupPrivateArtworkAssets(uploadedAssets);
+        res.status(reusedExistingOrder ? 200 : 201).json({ success: true, data: createdOrder });
     } catch (error) {
-        await Promise.allSettled(files.map((file) => {
-            const filename = (file as Express.Multer.File & { filename?: string }).filename;
-            if (!filename) return Promise.resolve();
-            const resourceType = file.mimetype === 'application/pdf' ? 'raw' : 'image';
-            return privateCloudinary.uploader.destroy(filename, { resource_type: resourceType, type: 'authenticated' });
-        }));
+        await cleanupPrivateArtworkAssets(uploadedAssets);
+        if (idempotencyKey && requestFingerprint && isDuplicateKeyError(error)) {
+            try {
+                const existing = await Order.findOne({ userId: req.user?._id, idempotencyKey }).lean();
+                if (existing && existing.requestFingerprint === requestFingerprint) {
+                    return res.status(200).json({
+                        success: true,
+                        data: {
+                            id: existing._id.toString(),
+                            orderNumber: existing.orderNumber,
+                            trackingToken: existing.trackingToken,
+                            state: existing.state,
+                        },
+                    });
+                }
+                if (existing) return next(new AppError('This idempotency key was already used with different order details', 409));
+            } catch (lookupError) {
+                return next(lookupError);
+            }
+        }
         next(error);
     }
 }
@@ -218,7 +483,7 @@ export async function listAdminOrders(req: Request, res: Response, next: NextFun
     try {
         const state = req.query.state;
         const filter: { state?: OrderState } = {};
-        if (typeof state === 'string' && ['PENDING_ADVANCE','DESIGNING','PROOF_SHARED','REVISION_REQUESTED','APPROVED_FOR_PRINT','PRINTING','READY_FOR_DISPATCH','COMPLETED'].includes(state)) filter.state = state as OrderState;
+        if (typeof state === 'string' && ORDER_STATES.includes(state as OrderState)) filter.state = state as OrderState;
         const orders = await includeProductImages(await Order.find(filter).populate('customerId', 'name phone email').sort({ createdAt: -1 }).lean());
         const ids = orders.map((order) => order._id);
         const [payments, proofs] = await Promise.all([
@@ -238,16 +503,47 @@ export async function listAdminOrders(req: Request, res: Response, next: NextFun
 }
 
 export async function changeAdminOrderState(req: Request, res: Response, next: NextFunction) {
+    const session = await mongoose.startSession();
     try {
-        const order = await Order.findById(req.params.id);
-        if (!order) throw new AppError('Order not found', 404);
         const toState = String(req.body.toState) as OrderState;
         if (toState === 'COMPLETED') throw new AppError('Use the fulfillment completion action after payment and collection are confirmed', 409);
-        transitionOrder(order, toState, { type: 'admin', id: req.user?._id.toString() }, req.body.note);
-        await order.save();
-        if (order.state === 'READY_FOR_DISPATCH') void queueOrderMilestone(order.id, 'ready_for_pickup', 'Order ready', 'Your order is ready. Sign in to see pickup or delivery details.').catch((error) => console.error('[ORDER_NOTIFICATION]', error));
+        const changedOrder: { value: IOrder | null; fromState?: OrderState } = { value: null };
+        await session.withTransaction(async () => {
+            const order = await Order.findById(req.params.id).session(session);
+            if (!order) throw new AppError('Order not found', 404);
+            if (toState === 'DISPATCHED') throw new AppError('Use the courier dispatch action to record tracking and dispatch together', 409);
+            if (toState === 'READY_FOR_PICKUP' && order.fulfillmentMode !== 'pickup') {
+                throw new AppError('Only pickup orders can be marked ready for collection', 409);
+            }
+            if (toState === 'READY_FOR_DISPATCH' && order.fulfillmentMode !== 'courier') {
+                throw new AppError('Only courier orders can be marked ready for dispatch', 409);
+            }
+            if (toState === 'PRINTING') await consumeOrderStock(order._id, session);
+            if (toState === 'CANCELLED') {
+                await releaseOrderStock(order._id, session);
+                await Payment.updateMany({ orderId: order._id, status: 'pending' }, { $set: { status: 'failed' } }, { session });
+            }
+            changedOrder.fromState = order.state;
+            transitionOrder(order, toState, { type: 'admin', id: req.user?._id.toString() }, req.body.note);
+            await order.save({ session });
+            changedOrder.value = order;
+        });
+        const order = changedOrder.value;
+        if (!order) throw new AppError('Order state could not be updated', 500);
+        const milestone: { eventType: NotificationEvent; title: string; message: string } | undefined =
+            order.state === 'DESIGNING' && changedOrder.fromState === 'ARTWORK_REVIEW'
+                ? { eventType: 'artwork_review', title: 'Artwork approved', message: 'Your artwork has passed review and design work can begin.' }
+                : order.state === 'QUALITY_CHECK'
+                    ? { eventType: 'quality_checked', title: 'Quality check complete', message: 'Your print job has passed its quality check.' }
+                    : order.state === 'READY_FOR_PICKUP'
+                        ? { eventType: 'ready_for_pickup', title: 'Order ready for pickup', message: 'Your order is ready for collection.' }
+                        : order.state === 'READY_FOR_DISPATCH'
+                            ? { eventType: 'ready_for_dispatch', title: 'Order ready to dispatch', message: 'Your order is ready and will be dispatched after the balance is settled.' }
+                            : undefined;
+        if (milestone) void queueOrderMilestone(order._id.toString(), milestone.eventType, milestone.title, milestone.message).catch((error) => console.error('[ORDER_NOTIFICATION]', error));
         res.json({ success: true, data: order });
     } catch (error) { next(error); }
+    finally { await session.endSession(); }
 }
 
 export async function dispatchCourierOrder(req: Request, res: Response, next: NextFunction) {
@@ -262,6 +558,7 @@ export async function dispatchCourierOrder(req: Request, res: Response, next: Ne
         const trackingUrl = typeof req.body.trackingUrl === 'string' ? req.body.trackingUrl.trim() : '';
         if (!carrier || !trackingNumber || (trackingUrl && !/^https:\/\//i.test(trackingUrl))) throw new AppError('Enter the carrier, tracking number, and a valid HTTPS tracking link', 400);
         order.deliveryTracking = { carrier, trackingNumber, trackingUrl: trackingUrl || undefined, dispatchedAt: new Date() };
+        transitionOrder(order, 'DISPATCHED', { type: 'admin', id: req.user?._id.toString() }, `Dispatched via ${carrier} · ${trackingNumber}`);
         await order.save();
         void queueOrderMilestone(order.id, 'shipped', 'Order dispatched', `${carrier} tracking number: ${trackingNumber}`).catch((error) => console.error('[ORDER_NOTIFICATION]', error));
         res.json({ success: true, data: order.deliveryTracking });
@@ -272,7 +569,12 @@ export async function completeOrder(req: Request, res: Response, next: NextFunct
     try {
         const order = await Order.findById(req.params.id);
         if (!order) throw new AppError('Order not found', 404);
-        if (order.state !== 'READY_FOR_DISPATCH') throw new AppError('Only ready orders can be completed', 409);
+        const pickupReady = order.fulfillmentMode === 'pickup' && ['READY_FOR_PICKUP', 'READY_FOR_DISPATCH'].includes(order.state);
+        const courierReady = order.fulfillmentMode === 'courier' && (
+            order.state === 'DISPATCHED' ||
+            (order.state === 'READY_FOR_DISPATCH' && Boolean(order.deliveryTracking?.dispatchedAt))
+        );
+        if (!pickupReady && !courierReady) throw new AppError('Only collected pickup orders or dispatched courier orders can be completed', 409);
         if (order.fulfillmentMode === 'pickup' && req.body.collectionConfirmed !== true) throw new AppError('Confirm that the customer collected the order', 400);
         if (order.fulfillmentMode === 'courier' && (!order.deliveryTracking?.dispatchedAt || req.body.deliveryConfirmed !== true)) throw new AppError('Record dispatch and confirm delivery before completion', 400);
         const settled = await Payment.aggregate([{ $match: { orderId: order._id, status: 'verified' } }, { $group: { _id: null, total: { $sum: '$amountPaise' } } }]);

@@ -11,11 +11,14 @@ export const errorHandler = (
     let statusCode = 500;
     let message = 'Internal Server Error';
 
-    const parserError = err as Error & { code?: string };
+    const parserError = err as Error & { code?: string | number };
     if (parserError.name === 'ValidationError' || parserError.name === 'CastError') {
         statusCode = 400;
         message = parserError.message;
-    } else if (parserError.code === '11000') {
+    } else if (parserError.name === 'VersionError') {
+        statusCode = 409;
+        message = 'This record changed while you were updating it. Refresh and retry.';
+    } else if (String(parserError.code) === '11000') {
         statusCode = 409;
         message = 'A record with one of these values already exists';
     }

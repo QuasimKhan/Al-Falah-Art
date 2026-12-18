@@ -72,11 +72,15 @@ test('orders store immutable paise snapshots, initial state history, and enforce
     assert.equal(order.priceSnapshot.totalPaise, 245000);
     assert.equal(order.state, 'PENDING_ADVANCE');
     assert.equal(order.stateHistory.length, 1);
+    assert.equal(Order.schema.options.optimisticConcurrency, true);
     assert.equal(order.isOwnedBy(userId), true);
     assert.equal(order.isOwnedBy(new mongoose.Types.ObjectId()), false);
     assert.equal(Order.schema.path('productSnapshot').options.immutable, true);
     assert.equal(Order.schema.path('formSnapshot').options.immutable, true);
     assert.equal(Order.schema.path('customizationData').options.immutable, true);
+    assert.ok(Order.schema.indexes().some(([fields, options]) =>
+        fields.userId === 1 && fields.idempotencyKey === 1 && options?.unique === true,
+    ));
 });
 
 test('orders reject inconsistent money snapshots and courier orders without addresses', async () => {
@@ -143,6 +147,12 @@ test('payments support unique provider IDs, paise values, and legacy enquiry pay
     assert.ok(PaymentSchemaIndexes.some(([fields, options]) => fields.razorpayOrderId === 1 && options?.unique === true));
     assert.ok(PaymentSchemaIndexes.some(([fields, options]) => fields.razorpayPaymentId === 1 && options?.unique === true));
     assert.ok(PaymentSchemaIndexes.some(([fields, options]) => fields.razorpayEventId === 1 && options?.unique === true));
+    assert.ok(PaymentSchemaIndexes.some(([fields, options]) =>
+        fields.userId === 1 && fields.idempotencyKey === 1 && options?.unique === true,
+    ));
+    assert.ok(PaymentSchemaIndexes.some(([fields, options]) =>
+        fields.orderId === 1 && fields.purpose === 1 && options?.unique === true,
+    ));
 
     const legacyPayment = new Payment({
         enquiryId: new mongoose.Types.ObjectId(),

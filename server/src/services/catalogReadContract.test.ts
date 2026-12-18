@@ -4,8 +4,12 @@ import mongoose from 'mongoose';
 import Category from '../models/Category';
 import Product from '../models/Product';
 import {
+    buildProductCursorFilter,
     buildPublicProductFilter,
     createCatalogMetadata,
+    decodeProductCursor,
+    encodeProductCursor,
+    productSortOrder,
     toPublicPricingSlabs,
 } from './catalogReadContract';
 
@@ -40,6 +44,20 @@ test('catalog metadata has the supplied stable canonical URL', () => {
     });
 });
 
+test('catalog cursors preserve stable sort keys and generate exclusive next-page filters', () => {
+    const cursor = { key: 'Classic Card', id: '64b000000000000000000001' };
+    const encoded = encodeProductCursor(cursor);
+    assert.deepEqual(decodeProductCursor(encoded), cursor);
+    assert.equal(decodeProductCursor('not-a-cursor'), null);
+    assert.deepEqual(buildProductCursorFilter('name_asc', cursor), {
+        $or: [
+            { name: { $gt: 'Classic Card' } },
+            { name: 'Classic Card', _id: { $gt: cursor.id } },
+        ],
+    });
+    assert.deepEqual(productSortOrder('newest'), { createdAt: -1, _id: -1 });
+});
+
 test('product list handler serves active products without an authenticated user', async () => {
     process.env.MONGO_URI ??= 'mongodb://127.0.0.1:27017/catalog-contract-test';
     process.env.JWT_SECRET ??= 'catalog-contract-test-secret-with-at-least-32-characters';
@@ -69,10 +87,14 @@ test('product list handler serves active products without an authenticated user'
 
     const query = <T>(rows: T[]) => ({
         sort() { return this; },
+        limit() { return this; },
         lean() { return Promise.resolve(rows); },
     });
 
-    Category.find = (() => query([category])) as typeof Category.find;
+    Category.find = (() => ({
+        sort() { return this; },
+        lean() { return Promise.resolve([category]); },
+    })) as unknown as typeof Category.find;
     Product.find = ((filter: Record<string, unknown>) => {
         receivedProductFilter = filter;
         const categoryFilter = filter.categoryId as { $in?: mongoose.Types.ObjectId[] } | undefined;
@@ -109,6 +131,88 @@ test('product list handler serves active products without an authenticated user'
     }
 });
 
+test('product list uses stable cursor pagination and returns a next-page token', async () => {
+    process.env.MONGO_URI ??= 'mongodb://127.0.0.1:27017/catalog-contract-test';
+    process.env.JWT_SECRET ??= 'catalog-contract-test-secret-with-at-least-32-characters';
+
+    const { getProducts } = await import('../controllers/catalogController');
+    const categoryId = new mongoose.Types.ObjectId();
+    const category = {
+        _id: categoryId,
+        name: 'Cards',
+        slug: 'cards',
+        isActive: true,
+        formSchemaVersion: 1,
+        formSchema: [],
+    };
+    const first = {
+        _id: new mongoose.Types.ObjectId('64b000000000000000000001'),
+        categoryId,
+        name: 'Classic Card',
+        slug: 'classic-card',
+        isActive: true,
+        pricingSlabs: [{ minQty: 100, maxQty: null, pricePerUnit: 25 }],
+    };
+    const second = {
+        ...first,
+        _id: new mongoose.Types.ObjectId('64b000000000000000000002'),
+        name: 'Elegant Card',
+        slug: 'elegant-card',
+    };
+    const originalCategoryFind = Category.find;
+    const originalProductFind = Product.find;
+    const sortOrders: Array<Record<string, 1 | -1>> = [];
+    const receivedFilters: Array<Record<string, unknown>> = [];
+    const query = <T>(rows: T[]) => ({
+        sort(order: Record<string, 1 | -1>) { sortOrders.push(order); return this; },
+        limit(_limit: number) { return this; },
+        lean() { return Promise.resolve(rows); },
+    });
+    Category.find = (() => ({
+        sort() { return this; },
+        lean() { return Promise.resolve([category]); },
+    })) as unknown as typeof Category.find;
+    Product.find = ((filter: Record<string, unknown>) => {
+        receivedFilters.push(filter);
+        const conditions = filter.$and as Array<Record<string, unknown>> | undefined;
+        return query(conditions ? [second] : [first, second]);
+    }) as unknown as typeof Product.find;
+
+    const invoke = async (cursor?: string) => {
+        let body: { data?: Array<{ slug: string }>; pagination?: { nextCursor: string | null; hasMore: boolean } } = {};
+        let forwardedError: unknown;
+        await getProducts(
+            { query: { limit: '1', sort: 'name_asc', ...(cursor ? { cursor } : {}) } } as never,
+            {
+                status() { return this; },
+                json(value: typeof body) { body = value; return this; },
+            } as never,
+            ((error?: unknown) => { forwardedError = error; }) as never,
+        );
+        assert.equal(forwardedError, undefined);
+        return body;
+    };
+
+    try {
+        const pageOne = await invoke();
+        assert.deepEqual(pageOne.data?.map((product) => product.slug), ['classic-card']);
+        assert.equal(pageOne.pagination?.hasMore, true);
+        assert.deepEqual(decodeProductCursor(pageOne.pagination?.nextCursor || ''), {
+            key: 'Classic Card',
+            id: first._id.toString(),
+        });
+
+        const pageTwo = await invoke(pageOne.pagination?.nextCursor || undefined);
+        assert.deepEqual(pageTwo.data?.map((product) => product.slug), ['elegant-card']);
+        assert.equal(pageTwo.pagination?.hasMore, false);
+        assert.deepEqual(sortOrders, [{ name: 1, _id: 1 }, { name: 1, _id: 1 }]);
+        assert.equal(receivedFilters[1]?.$and !== undefined, true);
+    } finally {
+        Category.find = originalCategoryFind;
+        Product.find = originalProductFind;
+    }
+});
+
 test('all catalog GET routes are public read handlers with no auth middleware', async () => {
     process.env.MONGO_URI ??= 'mongodb://127.0.0.1:27017/catalog-contract-test';
     process.env.JWT_SECRET ??= 'catalog-contract-test-secret-with-at-least-32-characters';
@@ -120,6 +224,7 @@ test('all catalog GET routes are public read handlers with no auth middleware', 
     assert.deepEqual(routes.map((route) => route.path), [
         '/categories',
         '/products',
+        '/products/:slug/templates',
         '/products/:slug',
         '/samples',
         '/offers',

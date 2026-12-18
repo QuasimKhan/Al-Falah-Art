@@ -1,4 +1,9 @@
-export type MigrationCollection = 'products' | 'customers' | 'payments';
+export type MigrationCollection = 'categories' | 'products' | 'customers' | 'payments';
+
+export interface LegacyCategoryRecord {
+    id: string;
+    printFamily?: string;
+}
 
 export interface LegacyProductRecord {
     id: string;
@@ -52,6 +57,7 @@ export interface LegacyMigrationPlan {
 }
 
 export interface LegacyMigrationInput {
+    categories: LegacyCategoryRecord[];
     products: LegacyProductRecord[];
     customers: LegacyCustomerRecord[];
     verifiedUsers: VerifiedUserRecord[];
@@ -86,11 +92,21 @@ function addAmbiguity(
 
 export function buildLegacyMigrationPlan(input: LegacyMigrationInput): LegacyMigrationPlan {
     const plan: LegacyMigrationPlan = {
-        updates: { products: [], customers: [], payments: [] },
+        updates: { categories: [], products: [], customers: [], payments: [] },
         preservedEnquiries: input.enquiries.map(({ id, trackingToken }) => ({ id, trackingToken })),
         ambiguous: [],
         unresolved: [],
     };
+
+    for (const category of input.categories) {
+        if (category.printFamily) continue;
+        plan.updates.categories.push({ id: category.id, set: { printFamily: 'unclassified' } });
+        plan.unresolved.push({
+            recordType: 'category',
+            id: category.id,
+            reason: 'manual_print_family_classification_required',
+        });
+    }
 
     const productSlugOwners = new Map<string, string[]>();
     for (const product of input.products) {
@@ -239,7 +255,7 @@ export async function executeLegacyMigrationPlan(
     if (mode === 'dry-run') return 0;
 
     let writes = 0;
-    for (const collection of ['products', 'customers', 'payments'] as const) {
+    for (const collection of ['categories', 'products', 'customers', 'payments'] as const) {
         const updates = plan.updates[collection];
         if (updates.length === 0) continue;
         await write(collection, updates);

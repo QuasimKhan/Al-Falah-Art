@@ -8,6 +8,8 @@ export interface IPayment extends Document {
     orderId?: mongoose.Types.ObjectId;
     enquiryId?: mongoose.Types.ObjectId;
     userId?: mongoose.Types.ObjectId;
+    idempotencyKey?: string;
+    requestFingerprint?: string;
     customerId?: mongoose.Types.ObjectId;
     razorpayOrderId?: string;
     razorpayPaymentId?: string;
@@ -30,6 +32,8 @@ const PaymentSchema = new Schema<IPayment>({
     orderId: { type: Schema.Types.ObjectId, ref: 'Order', immutable: true },
     enquiryId: { type: Schema.Types.ObjectId, ref: 'Enquiry', immutable: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', immutable: true },
+    idempotencyKey: { type: String, trim: true, minlength: 8, maxlength: 128, immutable: true },
+    requestFingerprint: { type: String, match: /^[a-f\d]{64}$/i, immutable: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer', immutable: true },
     razorpayOrderId: { type: String, trim: true, sparse: true, unique: true },
     razorpayPaymentId: { type: String, trim: true, sparse: true, unique: true },
@@ -54,6 +58,23 @@ const PaymentSchema = new Schema<IPayment>({
 
 PaymentSchema.index({ orderId: 1, status: 1, createdAt: -1 });
 PaymentSchema.index({ enquiryId: 1, status: 1, createdAt: -1 });
+PaymentSchema.index(
+    { userId: 1, idempotencyKey: 1 },
+    { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
+PaymentSchema.index(
+    { orderId: 1, purpose: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            orderId: { $type: 'objectId' },
+            purpose: { $type: 'string' },
+            idempotencyKey: { $type: 'string' },
+            status: 'pending',
+            provider: 'razorpay',
+        },
+    },
+);
 
 PaymentSchema.pre('validate', function (this: IPayment) {
     if (!this.orderId && !this.enquiryId) {

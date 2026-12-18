@@ -92,10 +92,11 @@ test('admin CMS routes require admin middleware and CSRF on every mutation', asy
     assert.equal(stack[0]?.route, undefined);
     assert.equal(stack[0]?.handle, protectAdmin);
     const routes = stack.flatMap((layer) => layer.route ? [layer.route] : []);
-    assert.equal(routes.length, 23);
+    assert.equal(routes.length, 31);
     for (const route of routes) {
         const mutation = route.methods.post || route.methods.put || route.methods.delete;
-        const expectedHandlers = route.path === '/catalog/uploads' ? 3 : mutation ? 2 : 1;
+        const upload = route.path === '/catalog/uploads' || route.path === '/catalog/templates/upload';
+        const expectedHandlers = upload ? 3 : mutation ? 2 : 1;
         assert.equal(route.stack.length, expectedHandlers, `${route.path} has unexpected middleware`);
     }
 

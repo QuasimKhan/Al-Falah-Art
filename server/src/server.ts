@@ -21,6 +21,7 @@ import orderRoutes from './routes/orderRoutes';
 import adminOrderRoutes from './routes/adminOrderRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import { deliverPendingEmails } from './services/communications';
+import { releaseExpiredStockReservations } from './services/stockReservations';
 import customerRoutes from './routes/customerRoutes';
 import adminCustomerRoutes from './routes/adminCustomerRoutes';
 const app = express();
@@ -95,6 +96,15 @@ async function startServer() {
     await connectDB();
     const emailWorker = setInterval(() => { void deliverPendingEmails().catch((error) => console.error('[EMAIL_OUTBOX]', error)); }, 30_000);
     emailWorker.unref();
+    let reservationWorkerActive = false;
+    const reservationWorker = setInterval(() => {
+        if (reservationWorkerActive) return;
+        reservationWorkerActive = true;
+        void releaseExpiredStockReservations()
+            .catch((error) => console.error('[STOCK_RESERVATION_EXPIRY]', error))
+            .finally(() => { reservationWorkerActive = false; });
+    }, 30_000);
+    reservationWorker.unref();
     app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
 }
 

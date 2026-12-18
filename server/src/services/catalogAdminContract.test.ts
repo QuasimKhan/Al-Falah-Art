@@ -5,8 +5,10 @@ import {
     couponCreateSchema,
     couponInputToModel,
     evaluateCouponEligibility,
+    inventoryAdjustmentSchema,
     productCreateSchema,
     settingsUpdateSchema,
+    templateCreateSchema,
 } from './catalogAdminContract';
 
 test('admin form definitions accept allowlisted fields and reject unsafe or duplicate definitions', () => {
@@ -48,6 +50,69 @@ test('admin product validation rejects incomplete and overlapping pricing slabs'
     assert.equal(productCreateSchema.safeParse(base).success, false);
     assert.equal(productCreateSchema.safeParse({ ...base, pricingSlabs: [{ minQty: 100, unitPricePaise: 500 }] }).success, true);
     assert.equal(productCreateSchema.safeParse({ ...base, pricingSlabs: [{ minQty: 100 }] }).success, false);
+});
+
+test('category policy, print specifications, templates, and inventory inputs are allowlisted', () => {
+    assert.equal(categoryCreateSchema.safeParse({
+        name: 'Wedding cards',
+        printFamily: 'card',
+    }).success, true);
+    assert.equal(categoryCreateSchema.safeParse({
+        name: 'Wedding cards',
+        printFamily: 'script_injection',
+    }).success, false);
+
+    const categoryId = '64b000000000000000000001';
+    const product = productCreateSchema.safeParse({
+        categoryId,
+        name: 'A3 poster',
+        pricingSlabs: [{ minQty: 1, unitPricePaise: 100 }],
+        designSourcePolicy: 'template_or_customer_artwork',
+        printSpecificationOptions: {
+            dimensions: [{ label: 'A3', width: 297, height: 420, unit: 'mm' }],
+            paperGsmOptions: [130, 170],
+            finishes: ['matte', 'gloss'],
+            bleedOptionsMm: [0, 3],
+            minimumImageResolutionPx: { width: 1200, height: 1800 },
+        },
+    });
+    assert.equal(product.success, true);
+    assert.equal(productCreateSchema.safeParse({
+        categoryId,
+        name: 'Bad spec',
+        pricingSlabs: [{ minQty: 1, unitPricePaise: 100 }],
+        printSpecificationOptions: {
+            dimensions: [{ label: 'A3', width: 297, height: 420, unit: 'pixel' }],
+            paperGsmOptions: [],
+            finishes: [],
+            bleedOptionsMm: [],
+        },
+    }).success, false);
+
+    const template = {
+        productId: categoryId,
+        categoryId,
+        code: 'FLORAL-01',
+        version: 1,
+        title: 'Floral invite',
+        previewUrl: 'https://assets.example/floral.jpg',
+        storageKey: 'al-falah-art/private-references/template_1',
+        mimeType: 'application/pdf',
+        personalizationFields: [],
+    };
+    assert.equal(templateCreateSchema.safeParse(template).success, true);
+    assert.equal(templateCreateSchema.safeParse({ ...template, storageKey: '../../public/file.pdf' }).success, false);
+
+    const adjustment = {
+        productId: categoryId,
+        variantKey: 'default',
+        delta: 20,
+        reason: 'Opening count',
+        idempotencyKey: 'opening-count-0001',
+    };
+    assert.equal(inventoryAdjustmentSchema.safeParse(adjustment).success, true);
+    assert.equal(inventoryAdjustmentSchema.safeParse({ ...adjustment, delta: 0 }).success, false);
+    assert.equal(inventoryAdjustmentSchema.safeParse({ ...adjustment, delta: 0.5 }).success, false);
 });
 
 test('coupon API input stores flat discounts as paise and enforces eligibility rules', () => {

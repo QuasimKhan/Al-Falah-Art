@@ -2,10 +2,13 @@ import mongoose, { Document, Schema } from 'mongoose';
 
 export const NOTIFICATION_EVENTS = [
     'advance_received',
+    'artwork_review',
     'proof_shared',
     'revision_updated',
     'approved_for_print',
+    'quality_checked',
     'ready_for_pickup',
+    'ready_for_dispatch',
     'shipped',
     'order_completed',
     'payment_required',

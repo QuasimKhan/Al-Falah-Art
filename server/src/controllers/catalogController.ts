@@ -3,12 +3,22 @@ import mongoose from 'mongoose';
 import Category, { ICategory } from '../models/Category';
 import DesignSample, { IDesignSample } from '../models/DesignSample';
 import Product, { IProduct } from '../models/Product';
+import DesignTemplate from '../models/DesignTemplate';
 import Offer from '../models/Offer';
 import Coupon from '../models/Coupon';
 import SiteSettings, { ISiteSettings } from '../models/SiteSettings';
 import { serverEnvironment } from '../config/env';
 import { AppError } from '../utils/AppError';
-import { buildPublicProductFilter, createCatalogMetadata, toPublicPricingSlabs } from '../services/catalogReadContract';
+import {
+    buildProductCursorFilter,
+    buildPublicProductFilter,
+    decodeProductCursor,
+    encodeProductCursor,
+    createCatalogMetadata,
+    productSortOrder,
+    toPublicPricingSlabs,
+    type ProductSort,
+} from '../services/catalogReadContract';
 
 const canonicalUrl = (path: string) => new URL(path, serverEnvironment.CLIENT_URL).toString();
 
@@ -19,6 +29,8 @@ function categoryData(category: ICategory) {
         id: category._id.toString(),
         slug: category.slug,
         name: category.name,
+        printFamily: category.printFamily,
+        designSourcePolicy: category.designSourcePolicy,
         description: category.description || '',
         localizedName: category.localizedName,
         localizedDescription: category.localizedDescription,
@@ -42,10 +54,14 @@ function productData(product: IProduct, category: ICategory) {
         localizedName: product.localizedName,
         localizedDescription: product.localizedDescription,
         shippingWeightGrams: product.shippingWeightGrams,
+        designSourcePolicy: product.designSourcePolicy || category.designSourcePolicy,
+        printSpecificationOptions: product.printSpecificationOptions,
         category: {
             id: category._id.toString(),
             slug: category.slug,
             name: category.name,
+            printFamily: category.printFamily,
+            designSourcePolicy: category.designSourcePolicy,
             formSchemaVersion: category.formSchemaVersion,
             formSchema: category.formSchema,
         },
@@ -103,21 +119,51 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
         const requestedSlug = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : undefined;
         const selectedCategory = requestedSlug ? categories.find((category) => category.slug === requestedSlug) : undefined;
         if (requestedSlug && !selectedCategory) {
-            return res.status(200).json({ success: true, data: [] });
+            return res.status(200).json({ success: true, data: [], pagination: { nextCursor: null, hasMore: false } });
         }
 
         const filter = buildPublicProductFilter(
             categories.map((category) => category._id),
             selectedCategory?._id,
         );
-        const products = await Product.find(filter).sort({ name: 1 }).lean();
+        const rawSort = typeof req.query.sort === 'string' ? req.query.sort : 'name_asc';
+        if (!['name_asc', 'name_desc', 'newest'].includes(rawSort)) {
+            throw new AppError('Unsupported catalog sort order', 400);
+        }
+        const sort = rawSort as ProductSort;
+        const rawLimit = req.query.limit === undefined ? 24 : Number(req.query.limit);
+        if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) {
+            throw new AppError('Catalog page size must be between 1 and 50', 400);
+        }
+        const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+        if (search.length > 120) throw new AppError('Catalog search is too long', 400);
+        const cursorValue = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+        const cursor = cursorValue ? decodeProductCursor(cursorValue) : undefined;
+        if (cursorValue && !cursor) throw new AppError('Catalog cursor is invalid; refresh the results', 400);
+        const conditions: Record<string, unknown>[] = [filter];
+        if (search) {
+            conditions.push({ $text: { $search: search } });
+        }
+        if (cursor) conditions.push(buildProductCursorFilter(sort, cursor));
+        const products = await Product.find(conditions.length === 1 ? filter : { $and: conditions })
+            .sort(productSortOrder(sort))
+            .limit(rawLimit + 1)
+            .lean();
+        const hasMore = products.length > rawLimit;
+        const pageProducts = hasMore ? products.slice(0, rawLimit) : products;
         const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
-        const data = (products as unknown as IProduct[]).flatMap((product) => {
+        const data = (pageProducts as unknown as IProduct[]).flatMap((product) => {
             const category = categoryById.get(product.categoryId.toString());
             return category ? [productData(product, category)] : [];
         });
-
-        res.status(200).json({ success: true, data });
+        const lastProduct = pageProducts[pageProducts.length - 1];
+        const nextCursor = hasMore && lastProduct
+            ? encodeProductCursor({
+                key: sort === 'newest' ? lastProduct.createdAt.toISOString() : lastProduct.name,
+                id: lastProduct._id.toString(),
+            })
+            : null;
+        res.status(200).json({ success: true, data, pagination: { nextCursor, hasMore, limit: rawLimit } });
     } catch (error) {
         next(error);
     }
@@ -138,6 +184,40 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
         res.status(200).json({
             success: true,
             data: productData(product as unknown as IProduct, category as unknown as ICategory),
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getProductTemplates = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const slug = typeof req.params.slug === 'string' ? req.params.slug : '';
+        const product = await Product.findOne({ slug, isActive: true }).select('_id categoryId').lean()
+            || (mongoose.Types.ObjectId.isValid(slug)
+                ? await Product.findOne({ _id: slug, isActive: true }).select('_id categoryId').lean()
+                : null);
+        if (!product) throw new AppError('Product not found', 404);
+        const category = await Category.findOne({ _id: product.categoryId, isActive: true }).select('_id').lean();
+        if (!category) throw new AppError('Product not found', 404);
+        const templates = await DesignTemplate.find({
+            productId: product._id,
+            categoryId: category._id,
+            isActive: true,
+        })
+            .select('_id title code version previewUrl personalizationFields')
+            .sort({ createdAt: -1, _id: -1 })
+            .lean();
+        res.status(200).json({
+            success: true,
+            data: templates.map((template) => ({
+                id: template._id.toString(),
+                title: template.title,
+                code: template.code,
+                version: template.version,
+                previewUrl: template.previewUrl,
+                personalizationFields: template.personalizationFields,
+            })),
         });
     } catch (error) {
         next(error);

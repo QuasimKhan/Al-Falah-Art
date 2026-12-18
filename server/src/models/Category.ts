@@ -18,6 +18,8 @@ function slugify(value: string): string {
 export interface ICategory extends Document {
     name: string;
     slug: string;
+    printFamily: 'card' | 'poster_banner' | 'custom_print' | 'unclassified';
+    designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork';
     description?: string;
     localizedName?: { en?: string; hi?: string; ur?: string };
     localizedDescription?: { en?: string; hi?: string; ur?: string };
@@ -33,6 +35,8 @@ export interface ICategory extends Document {
 const CategorySchema = new Schema<ICategory>({
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+    printFamily: { type: String, enum: ['card', 'poster_banner', 'custom_print', 'unclassified'], default: 'unclassified', required: true },
+    designSourcePolicy: { type: String, enum: ['admin_template_only', 'template_or_customer_artwork'] },
     description: { type: String },
     localizedName: { type: localizedTextSchema, default: undefined },
     localizedDescription: { type: localizedTextSchema, default: undefined },
@@ -46,6 +50,9 @@ const CategorySchema = new Schema<ICategory>({
 
 CategorySchema.pre('validate', function (this: ICategory) {
     if (this.isNew && !this.slug && this.name) this.slug = slugify(this.name);
+    if (!this.designSourcePolicy && this.printFamily !== 'unclassified') {
+        this.designSourcePolicy = this.printFamily === 'card' ? 'admin_template_only' : 'template_or_customer_artwork';
+    }
 });
 
 

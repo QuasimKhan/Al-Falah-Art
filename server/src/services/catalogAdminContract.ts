@@ -14,6 +14,8 @@ const formSchema = customFormSchema;
 const categoryFields = {
     name: z.string().trim().min(1).max(120),
     slug: slug.optional(),
+    printFamily: z.enum(['card', 'poster_banner', 'custom_print', 'unclassified']).default('unclassified'),
+    designSourcePolicy: z.enum(['admin_template_only', 'template_or_customer_artwork']).nullable().optional(),
     description: z.string().trim().max(3000).optional(),
     localizedName: localizedText.optional(),
     localizedDescription: localizedText.optional(),
@@ -44,6 +46,21 @@ const pricingSlabs = z.array(pricingSlab).min(1).max(50).superRefine((slabs, con
         }
     });
 });
+const printSpecificationOptions = z.object({
+    dimensions: z.array(z.object({
+        label: z.string().trim().min(1).max(100),
+        width: z.number().positive().max(100_000),
+        height: z.number().positive().max(100_000),
+        unit: z.enum(['mm', 'cm', 'in']),
+    }).strict()).max(50),
+    paperGsmOptions: z.array(z.number().int().min(1).max(2000)).max(50),
+    finishes: z.array(z.string().trim().min(1).max(100)).max(50),
+    bleedOptionsMm: z.array(z.number().int().min(0).max(100)).max(20),
+    minimumImageResolutionPx: z.object({
+        width: z.number().int().min(1).max(100_000),
+        height: z.number().int().min(1).max(100_000),
+    }).strict().optional(),
+}).strict();
 const productFields = {
     categoryId: objectId,
     name: z.string().trim().min(1).max(160),
@@ -56,11 +73,46 @@ const productFields = {
     seoDescription: z.string().trim().max(320).optional(),
     imageUrl: httpsUrl.optional(),
     shippingWeightGrams: z.number().int().min(1).optional(),
+    designSourcePolicy: z.enum(['admin_template_only', 'template_or_customer_artwork']).nullable().optional(),
+    printSpecificationOptions: printSpecificationOptions.optional(),
     pricingSlabs,
     isActive: z.boolean().default(true),
 };
 export const productCreateSchema = z.object(productFields).strict();
 export const productUpdateSchema = z.object(productFields).partial().strict().refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
+
+const templateFields = {
+    productId: objectId,
+    categoryId: objectId,
+    code: z.string().trim().toUpperCase().min(1).max(64).regex(/^[A-Z0-9_-]+$/),
+    version: z.number().int().min(1),
+    title: z.string().trim().min(1).max(160),
+    previewUrl: httpsUrl,
+    storageKey: z.string().trim().min(1).max(500).regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/),
+    mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg']),
+    personalizationFields: z.array(z.object({
+        key: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
+        label: z.string().trim().min(1).max(120),
+        required: z.boolean().default(false),
+    }).strict()).max(100).default([]),
+    isActive: z.boolean().default(true),
+};
+export const templateCreateSchema = z.object(templateFields).strict();
+export const templateUpdateSchema = z.object({
+    title: templateFields.title.optional(),
+    previewUrl: templateFields.previewUrl.optional(),
+    personalizationFields: templateFields.personalizationFields.optional(),
+    isActive: templateFields.isActive.optional(),
+}).strict()
+    .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
+
+export const inventoryAdjustmentSchema = z.object({
+    productId: objectId,
+    variantKey: z.string().trim().toLowerCase().min(1).max(64).default('default'),
+    delta: z.number().int().safe().refine((value) => value !== 0, 'Adjustment must be non-zero'),
+    reason: z.string().trim().min(1).max(500),
+    idempotencyKey: z.string().trim().min(8).max(128),
+}).strict();
 
 const sampleFields = {
     productId: objectId.optional(),

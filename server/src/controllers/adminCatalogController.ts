@@ -3,7 +3,11 @@ import mongoose from 'mongoose';
 import Category from '../models/Category';
 import Coupon from '../models/Coupon';
 import DesignSample from '../models/DesignSample';
+import DesignTemplate from '../models/DesignTemplate';
+import InventoryAdjustment from '../models/InventoryAdjustment';
+import InventoryItem from '../models/InventoryItem';
 import Product from '../models/Product';
+import StockReservation from '../models/StockReservation';
 import SiteSettings, { getSiteSettingsSingleton, SITE_SETTINGS_KEY } from '../models/SiteSettings';
 import { AppError } from '../utils/AppError';
 import { privateCloudinary } from '../config/cloudinary';
@@ -13,11 +17,14 @@ import {
     couponCreateSchema,
     couponInputToModel,
     couponUpdateSchema,
+    inventoryAdjustmentSchema,
     productCreateSchema,
     productUpdateSchema,
     sampleCreateSchema,
     sampleUpdateSchema,
     settingsUpdateSchema,
+    templateCreateSchema,
+    templateUpdateSchema,
 } from '../services/catalogAdminContract';
 import type { z } from 'zod';
 
@@ -118,10 +125,133 @@ async function validateSampleRelations(data: Record<string, unknown>, existing?:
     }
 }
 
+async function validateTemplateRelations(data: Record<string, unknown>, existing?: any) {
+    const productId = data.productId ?? existing?.productId;
+    const categoryId = data.categoryId ?? existing?.categoryId;
+    const product = productId ? await Product.findById(productId).select('categoryId').lean() : null;
+    if (!product) throw new AppError('Template product not found', 400);
+    if (!categoryId || product.categoryId.toString() !== String(categoryId)) {
+        throw new AppError('Template category must match its product category', 400);
+    }
+}
+
 export const adminCategoryHandlers = crudHandlers(Category, categoryCreateSchema, categoryUpdateSchema);
 export const adminProductHandlers = crudHandlers(Product, productCreateSchema, productUpdateSchema, validateProductCategory);
 export const adminSampleHandlers = crudHandlers(DesignSample, sampleCreateSchema, sampleUpdateSchema, validateSampleRelations);
+export const adminDesignTemplateHandlers = crudHandlers(DesignTemplate, templateCreateSchema, templateUpdateSchema, validateTemplateRelations);
 export const adminCouponHandlers = crudHandlers(Coupon, couponCreateSchema, couponUpdateSchema, undefined, couponInputToModel);
+
+export const uploadDesignTemplateAsset: RequestHandler = (req, res, next) => {
+    const file = req.file as (Express.Multer.File & { filename?: string }) | undefined;
+    if (!file?.filename) return next(new AppError('Choose a PDF, PNG, or JPG template file', 400));
+    res.status(201).json({
+        success: true,
+        data: {
+            storageKey: file.filename,
+            mimeType: file.mimetype,
+            sizeBytes: file.size,
+            originalName: file.originalname,
+        },
+    });
+};
+
+export const listAdminInventory: RequestHandler = endpoint(async () => ({
+    data: await InventoryItem.find({})
+        .populate('productId', 'name slug isActive')
+        .sort({ updatedAt: -1 })
+        .lean(),
+}));
+
+export const adjustAdminInventory: RequestHandler = async (req, res, next) => {
+    const session = await mongoose.startSession();
+    let response: { adjustment: unknown; inventory: unknown } | undefined;
+    let parsedInput: ReturnType<typeof inventoryAdjustmentSchema.parse> | undefined;
+    try {
+        const input = inventoryAdjustmentSchema.parse(req.body);
+        parsedInput = input;
+        const actorId = req.user?._id;
+        if (!actorId) throw new AppError('Administrator identity is required', 401);
+
+        await session.withTransaction(async () => {
+            const prior = await InventoryAdjustment.findOne({ idempotencyKey: input.idempotencyKey }).session(session);
+            if (prior) {
+                const inventory = await InventoryItem.findOne({
+                    productId: input.productId,
+                    variantKey: input.variantKey,
+                }).session(session);
+                if (
+                    !inventory ||
+                    prior.inventoryItemId.toString() !== inventory._id.toString() ||
+                    prior.delta !== input.delta ||
+                    prior.reason !== input.reason
+                ) {
+                    throw new AppError('Inventory idempotency key was already used for a different adjustment', 409);
+                }
+                response = { adjustment: prior, inventory };
+                return;
+            }
+
+            const product = await Product.findById(input.productId).select('_id').session(session);
+            if (!product) throw new AppError('Inventory product not found', 404);
+            const inventory = await InventoryItem.findOneAndUpdate(
+                { productId: product._id, variantKey: input.variantKey },
+                { $setOnInsert: { productId: product._id, variantKey: input.variantKey, onHandQuantity: 0, reservedQuantity: 0 } },
+                { new: true, upsert: true, session, setDefaultsOnInsert: true },
+            );
+            const resultingOnHandQuantity = inventory.onHandQuantity + input.delta;
+            if (!Number.isSafeInteger(resultingOnHandQuantity) || resultingOnHandQuantity < inventory.reservedQuantity) {
+                throw new AppError('Adjustment cannot reduce on-hand stock below reserved stock', 409);
+            }
+            const update = await InventoryItem.updateOne(
+                {
+                    _id: inventory._id,
+                    onHandQuantity: inventory.onHandQuantity,
+                    reservedQuantity: { $lte: resultingOnHandQuantity },
+                },
+                { $inc: { onHandQuantity: input.delta } },
+                { session },
+            );
+            if (update.modifiedCount !== 1) throw new AppError('Inventory changed concurrently; refresh and retry', 409);
+            const updatedInventory = await InventoryItem.findById(inventory._id).session(session);
+            if (!updatedInventory) throw new AppError('Inventory record disappeared during adjustment', 409);
+            const [adjustment] = await InventoryAdjustment.create([{
+                inventoryItemId: updatedInventory._id,
+                actorId,
+                delta: input.delta,
+                resultingOnHandQuantity,
+                reason: input.reason,
+                idempotencyKey: input.idempotencyKey,
+            }], { session });
+            response = { adjustment, inventory: updatedInventory };
+        });
+        if (!response) throw new AppError('Inventory adjustment could not be recorded', 500);
+        res.status(201).json({ success: true, data: response });
+    } catch (error) {
+        if (error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError) {
+            return next(new AppError('Invalid inventory adjustment', 400));
+        }
+        if (error && typeof error === 'object' && 'code' in error && error.code === 11000 && parsedInput) {
+            const prior = await InventoryAdjustment.findOne({ idempotencyKey: parsedInput.idempotencyKey }).lean();
+            const inventory = await InventoryItem.findOne({
+                productId: parsedInput.productId,
+                variantKey: parsedInput.variantKey,
+            }).lean();
+            if (
+                prior &&
+                inventory &&
+                prior.inventoryItemId.toString() === inventory._id.toString() &&
+                prior.delta === parsedInput.delta &&
+                prior.reason === parsedInput.reason
+            ) {
+                return res.status(200).json({ success: true, data: { adjustment: prior, inventory } });
+            }
+            return next(new AppError('Inventory adjustment conflicts with an existing record', 409));
+        }
+        next(normalizeError(error));
+    } finally {
+        await session.endSession();
+    }
+};
 
 export const getAdminSiteSettings: RequestHandler = endpoint(async () => ({
     data: await getSiteSettingsSingleton(),

@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import { buildLegacyMigrationPlan, executeLegacyMigrationPlan, MigrationCollection } from './legacyMigrationPlan';
 import Product from '../models/Product';
+import Category from '../models/Category';
 import Customer from '../models/Customer';
 import User from '../models/User';
 import Payment from '../models/Payment';
@@ -47,7 +48,8 @@ async function main() {
     mongoose.set('autoIndex', false);
     await mongoose.connect(mongoUri, { autoIndex: false });
 
-    const [products, customers, verifiedUsers, payments, enquiries] = await Promise.all([
+    const [categories, products, customers, verifiedUsers, payments, enquiries] = await Promise.all([
+        Category.find().select('_id printFamily').lean(),
         Product.find().select('_id name slug pricingSlabs').lean(),
         Customer.find().select('_id email userId').lean(),
         User.find({ isActive: true, emailVerified: true }).select('_id email').lean(),
@@ -56,6 +58,10 @@ async function main() {
     ]);
 
     const plan = buildLegacyMigrationPlan({
+        categories: categories.map((category) => ({
+            id: category._id.toString(),
+            printFamily: category.printFamily,
+        })),
         products: products.map((product) => ({
             id: product._id.toString(),
             name: product.name,
@@ -95,6 +101,7 @@ async function main() {
         applyChanges ? 'apply' : 'dry-run',
         async (collectionName: MigrationCollection, updates) => {
             const collectionNames: Record<MigrationCollection, string> = {
+                categories: Category.collection.name,
                 products: Product.collection.name,
                 customers: Customer.collection.name,
                 payments: Payment.collection.name,

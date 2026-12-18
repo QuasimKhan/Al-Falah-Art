@@ -1,13 +1,14 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Check, Layers3, PackagePlus, Shapes } from "lucide-react";
+import { Archive, Check, Layers3, PackagePlus, Shapes, Settings2 } from "lucide-react";
 import { apiClient } from "../../lib/axios";
+import { PrintManagement } from "../../components/admin/PrintManagement";
 import { availabilityAction } from "../../lib/catalogPresentation";
 import { PricingSlabEditor } from "../../components/admin/PricingSlabEditor";
 import { parsePricingSlabs, type PricingSlabInput } from "../../components/admin/pricingSlabs.js";
 import { ProductImage, ProductImageFilePreview } from "../../components/catalog/ProductImage";
 
-type Tab = "products" | "categories";
+type Tab = "products" | "categories" | "print";
 interface FormField { key: string; label: string; type: "text" | "textarea" | "number" | "date" | "time" | "checkbox"; required?: boolean }
 interface RecordItem { _id: string; name?: string; slug?: string; isActive: boolean; imageUrl?: string; description?: string; sizeLabel?: string; shippingWeightGrams?: number; formSchemaVersion?: number; formSchema?: FormField[]; pricingSlabs?: Array<{ minQty: number; maxQty: number | null; unitPricePaise?: number; pricePerUnit?: number }> }
 
@@ -143,10 +144,28 @@ export function AdminCatalog() {
     const loading = tab === "products" ? products.isLoading : categories.isLoading;
     const listError = tab === "products" ? products.isError : categories.isError;
 
+    if (tab === "print") {
+        return (
+            <div className="mx-auto max-w-7xl space-y-6 text-[#29231f]">
+                <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">Production settings</p>
+                    <h1 className="mt-1 font-serif text-3xl sm:text-4xl">Design policies, templates & stock</h1>
+                    <p className="mt-2 text-sm text-[#766a5e]">Configure which artwork sources customers may use and keep physical stock accurate.</p>
+                </div>
+                <div className="flex gap-2 overflow-x-auto border-b border-[#e5dace] pb-2">
+                    <button onClick={() => setTab("products")} className="min-h-10 rounded-full bg-white px-4 text-sm ring-1 ring-[#e5dace]">Products</button>
+                    <button onClick={() => setTab("categories")} className="min-h-10 rounded-full bg-white px-4 text-sm ring-1 ring-[#e5dace]">Categories</button>
+                    <button aria-current="page" className="min-h-10 rounded-full bg-[#7c2638] px-4 text-sm font-medium text-white">Print setup</button>
+                </div>
+                <PrintManagement />
+            </div>
+        );
+    }
+
     return (
         <div className="mx-auto max-w-7xl space-y-6 text-[#29231f]">
             <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">Storefront management</p><h1 className="mt-1 font-serif text-3xl sm:text-4xl">Products & categories</h1><p className="mt-2 text-sm text-[#766a5e]">Add print products with their images and manage what visitors can see.</p></div><span className="rounded-full bg-[#efe5d8] px-3 py-1.5 text-xs text-[#65574a]">{recordList.length} {tab}</span></div>
-            <div className="flex gap-2 overflow-x-auto border-b border-[#e5dace] pb-2">{([{ key: "products", label: "Products", icon: PackagePlus }, { key: "categories", label: "Categories", icon: Shapes }] as const).map(({ key, label, icon: Icon }) => <button key={key} onClick={() => { setTab(key); setNotice(""); }} className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium ${tab === key ? "bg-[#7c2638] text-white" : "bg-white text-[#625950] ring-1 ring-[#e5dace]"}`}><Icon className="h-4 w-4" />{label}</button>)}</div>
+            <div className="flex gap-2 overflow-x-auto border-b border-[#e5dace] pb-2">{([{ key: "products", label: "Products", icon: PackagePlus }, { key: "categories", label: "Categories", icon: Shapes }, { key: "print", label: "Print setup", icon: Settings2 }] as const).map(({ key, label, icon: Icon }) => <button key={key} onClick={() => { setTab(key); setNotice(""); }} className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium ${tab === key ? "bg-[#7c2638] text-white" : "bg-white text-[#625950] ring-1 ring-[#e5dace]"}`}><Icon className="h-4 w-4" />{label}</button>)}</div>
             {notice && <p role="status" className="rounded-xl bg-[#f3eadc] px-4 py-3 text-sm text-[#5e4534]">{notice}</p>}
 
             {tab === "categories" && <section className={panelClass}><h2 className="font-serif text-xl">Add a category</h2><form onSubmit={createCategory} className="mt-4 flex flex-col gap-3 sm:flex-row"><input className={fieldClass} aria-label="Category name" placeholder="e.g. Wedding invitations" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} required /><button disabled={saveMutation.isPending} className="shrink-0 rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">Add category</button></form></section>}

@@ -10,6 +10,8 @@ export interface CatalogCategory {
     id: string;
     slug: string;
     name: string;
+    printFamily?: "card" | "poster_banner" | "custom_print" | "unclassified";
+    designSourcePolicy?: "admin_template_only" | "template_or_customer_artwork";
     description?: string;
     isActive?: boolean;
     metadata: CatalogMetadata;
@@ -42,6 +44,14 @@ export interface CatalogProduct {
     sizeLabel?: string;
     imageUrl?: string;
     isActive?: boolean;
+    designSourcePolicy?: "admin_template_only" | "template_or_customer_artwork";
+    printSpecificationOptions?: {
+        dimensions: Array<{ label: string; width: number; height: number; unit: "mm" | "cm" | "in" }>;
+        paperGsmOptions: number[];
+        finishes: string[];
+        bleedOptionsMm: number[];
+        minimumImageResolutionPx?: { width: number; height: number };
+    };
     category: Pick<CatalogCategory, "id" | "slug" | "name"> & { formSchemaVersion: number; formSchema: CatalogFormField[] };
     pricingSlabs: PricingSlab[];
     metadata: CatalogMetadata;
@@ -73,7 +83,13 @@ export interface StorefrontContent {
     metadata?: CatalogMetadata;
 }
 
-interface ApiEnvelope<T> { data: T }
+interface ApiEnvelope<T> { data: T; pagination?: { nextCursor: string | null; hasMore: boolean; limit: number } }
+
+export interface CatalogProductPage {
+    items: CatalogProduct[];
+    nextCursor: string | null;
+    hasMore: boolean;
+}
 
 export async function getCategories() {
     const response = await apiClient.get<ApiEnvelope<CatalogCategory[]>>("/v1/catalog/categories");
@@ -85,6 +101,26 @@ export async function getProducts(category?: string) {
         params: category ? { category } : undefined,
     });
     return response.data.data;
+}
+
+export async function getProductPage(input: {
+    category?: string;
+    search?: string;
+    sort?: "name_asc" | "name_desc" | "newest";
+    cursor?: string;
+    limit?: number;
+}): Promise<CatalogProductPage> {
+    const response = await apiClient.get<ApiEnvelope<CatalogProduct[]>>("/v1/catalog/products", {
+        params: {
+            ...input,
+            ...(input.sort === "name_asc" ? { sort: undefined } : {}),
+        },
+    });
+    return {
+        items: response.data.data,
+        nextCursor: response.data.pagination?.nextCursor ?? null,
+        hasMore: response.data.pagination?.hasMore ?? false,
+    };
 }
 
 export async function getProduct(slug: string) {

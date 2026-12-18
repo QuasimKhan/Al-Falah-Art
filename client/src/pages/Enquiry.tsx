@@ -53,16 +53,36 @@ import { offerSummary } from "../lib/catalogPresentation";
 // Interface for Product API response
 interface Product {
     id: string;
+    slug: string;
     name: string;
     imageUrl?: string;
+    designSourcePolicy?: "admin_template_only" | "template_or_customer_artwork";
+    printSpecificationOptions?: {
+        dimensions: Array<{ label: string; width: number; height: number; unit: "mm" | "cm" | "in" }>;
+        paperGsmOptions: number[];
+        finishes: string[];
+        bleedOptionsMm: number[];
+        minimumImageResolutionPx?: { width: number; height: number };
+    };
     category: {
         id: string;
         slug: string;
         name: string;
+        printFamily?: "card" | "poster_banner" | "custom_print" | "unclassified";
+        designSourcePolicy?: "admin_template_only" | "template_or_customer_artwork";
         formSchemaVersion: number;
         formSchema: CatalogFormField[];
     };
 }
+interface ProductTemplate {
+    id: string;
+    title: string;
+    code: string;
+    version: number;
+    previewUrl: string;
+    personalizationFields: Array<{ key: string; label: string; required: boolean }>;
+}
+type DesignSource = "admin_template" | "customer_artwork";
 
 type PrintType = "Wedding Card" | "Poster/Banner" | "General";
 
@@ -164,6 +184,16 @@ export const Enquiry = () => {
     const [isCalculating, setIsCalculating] = useState(false);
     const [isApplyingOffer, setIsApplyingOffer] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [designSource, setDesignSource] = useState<DesignSource>("admin_template");
+    const [designTemplateId, setDesignTemplateId] = useState("");
+    const [templatePersonalizationData, setTemplatePersonalizationData] = useState<Record<string, string>>({});
+    const [printSpecifications, setPrintSpecifications] = useState({
+        dimensionLabel: "",
+        paperGsm: "",
+        finish: "",
+        bleedMm: "",
+        marginNotes: "",
+    });
 
     // Base estimate keyed by (productId|quantity|deliveryMode) so coupon errors never wipe the full price
     const [baseEstimateState, setBaseEstimateState] = useState<{
@@ -321,6 +351,19 @@ export const Enquiry = () => {
     const selectedProduct = products?.find(
         (product) => product.id === productId,
     );
+    const templatesQuery = useQuery({
+        queryKey: ["catalog-product-templates", productId],
+        enabled: Boolean(productId),
+        queryFn: async () => {
+            const response = await apiClient.get(
+                `/v1/catalog/products/${encodeURIComponent(productId)}/templates`,
+            );
+            return response.data.data as ProductTemplate[];
+        },
+        staleTime: 60_000,
+    });
+    const selectedTemplate = templatesQuery.data?.find((template) => template.id === designTemplateId);
+    const effectiveDesignPolicy = selectedProduct?.designSourcePolicy ?? selectedProduct?.category.designSourcePolicy;
     const trimmedOfferCode = (offerCode ?? "").trim();
     const selectedType = printTypeForProduct(selectedProduct);
     const customFormFields = selectedProduct?.category.formSchema ?? [];
@@ -555,6 +598,7 @@ export const Enquiry = () => {
     useEffect(() => {
         if (!restoredDraft?.resumeToDetails || isAuthLoading) return;
         if (!isAuthenticated) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setNeedsSignIn(true);
             return;
         }
@@ -692,18 +736,7 @@ export const Enquiry = () => {
             }
 
             // Group content fields securely into JSON
-            const {
-                customerName,
-                phone,
-                email,
-                type,
-                productId,
-                quantity,
-                deliveryMode,
-                offerCode,
-                attachments,
-                ...dynamicContent
-            } = data;
+            const { attachments, ...dynamicContent } = data;
 
             const curatedContent =
                 printTypeForProduct(selectedProduct) === "Wedding Card"
@@ -761,8 +794,28 @@ export const Enquiry = () => {
                 "formSchemaVersion",
                 String(selectedProduct?.category.formSchemaVersion ?? 1),
             );
+            if (!effectiveDesignPolicy) {
+                throw new Error("This product is not yet available for online design selection.");
+            }
+            if (effectiveDesignPolicy === "admin_template_only" && designSource !== "admin_template") {
+                throw new Error("This product accepts admin-provided templates only.");
+            }
+            if (designSource === "admin_template" && !designTemplateId) {
+                throw new Error("Choose an available admin template.");
+            }
+            if (designSource === "customer_artwork" && (!attachments || attachments.length === 0)) {
+                throw new Error("Choose at least one print-ready artwork file.");
+            }
+            formData.append("designSelection", JSON.stringify({
+                source: designSource,
+                ...(designSource === "admin_template" ? {
+                    templateId: designTemplateId,
+                    personalizationData: templatePersonalizationData,
+                } : {}),
+            }));
+            formData.append("printSpecifications", JSON.stringify(printSpecifications));
 
-            if (attachments && attachments.length > 0) {
+            if (designSource === "customer_artwork" && attachments && attachments.length > 0) {
                 for (let i = 0; i < attachments.length; i++) {
                     formData.append("attachments", attachments[i]);
                 }
@@ -790,7 +843,8 @@ export const Enquiry = () => {
                 setNeedsSignIn(true);
             } else {
                 console.error("Submission failed", error);
-                alert("Failed to submit enquiry. Please try again.");
+                const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                alert(message || (error instanceof Error ? error.message : "Failed to submit order. Please try again."));
             }
         } finally {
             setIsSubmitting(false);
@@ -1138,6 +1192,17 @@ export const Enquiry = () => {
                                                             setCustomFieldValues(
                                                                 {},
                                                             );
+                                                            setDesignSource("admin_template");
+                                                            setDesignTemplateId("");
+                                                            setTemplatePersonalizationData({});
+                                                            setPrintSpecifications({
+                                                                dimensionLabel: "",
+                                                                paperGsm: "",
+                                                                finish: "",
+                                                                bleedMm: "",
+                                                                marginNotes: "",
+                                                            });
+                                                            setValue("attachments", undefined);
                                                         }}
                                                         className={`group relative flex flex-col overflow-hidden rounded-2xl border text-left transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c2638] ${
                                                             isSelected
@@ -2389,6 +2454,142 @@ export const Enquiry = () => {
                                 </section>
                             )}
 
+                            {selectedProduct && (
+                                <section className="space-y-5 rounded-3xl border border-[#e5dace] bg-white p-5 shadow-2xs sm:p-7">
+                                    <div className="border-b border-[#efe7dc] pb-4">
+                                        <h2 className="font-serif text-2xl text-[#241e1a]">Choose your design source</h2>
+                                        <p className="mt-1.5 text-sm text-[#6c6156]">
+                                            {effectiveDesignPolicy === "admin_template_only"
+                                                ? "This product uses approved studio templates only. Customer artwork uploads are disabled."
+                                                : effectiveDesignPolicy === "template_or_customer_artwork"
+                                                  ? "Choose an approved studio template or upload your own print-ready artwork."
+                                                  : "This product is awaiting studio classification and cannot be submitted online yet."}
+                                        </p>
+                                    </div>
+                                    {effectiveDesignPolicy === "template_or_customer_artwork" && (
+                                        <div className="flex flex-wrap gap-2" role="group" aria-label="Design source">
+                                            <button
+                                                type="button"
+                                                aria-pressed={designSource === "admin_template"}
+                                                className={`min-h-11 rounded-full px-4 text-sm font-medium ${designSource === "admin_template" ? "bg-[#7c2638] text-white" : "border border-[#d8cbbd] bg-white text-[#5c5248]"}`}
+                                                onClick={() => {
+                                                    setDesignSource("admin_template");
+                                                    setValue("attachments", undefined);
+                                                }}
+                                            >
+                                                Choose a studio template
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-pressed={designSource === "customer_artwork"}
+                                                className={`min-h-11 rounded-full px-4 text-sm font-medium ${designSource === "customer_artwork" ? "bg-[#7c2638] text-white" : "border border-[#d8cbbd] bg-white text-[#5c5248]"}`}
+                                                onClick={() => {
+                                                    setDesignSource("customer_artwork");
+                                                    setDesignTemplateId("");
+                                                    setTemplatePersonalizationData({});
+                                                }}
+                                            >
+                                                Upload my artwork
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {designSource === "admin_template" && effectiveDesignPolicy && (
+                                        <div className="space-y-4">
+                                            {templatesQuery.isLoading ? (
+                                                <p role="status" className="text-sm text-[#766a5e]">Loading available templates…</p>
+                                            ) : templatesQuery.isError ? (
+                                                <p role="alert" className="text-sm text-red-700">Studio templates could not be loaded. Refresh and try again.</p>
+                                            ) : templatesQuery.data?.length ? (
+                                                <>
+                                                    <label className="block text-sm font-medium text-[#3d342d]">
+                                                        Studio template *
+                                                        <select
+                                                            className="mt-1.5 min-h-11 w-full rounded-xl border border-[#d8cbbd] bg-white px-3.5 text-sm"
+                                                            value={designTemplateId}
+                                                            onChange={(event) => {
+                                                                setDesignTemplateId(event.target.value);
+                                                                setTemplatePersonalizationData({});
+                                                            }}
+                                                            required
+                                                        >
+                                                            <option value="">Choose a template</option>
+                                                            {templatesQuery.data.map((template) => (
+                                                                <option key={template.id} value={template.id}>{template.title} · {template.code} v{template.version}</option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                    {selectedTemplate && (
+                                                        <div className="grid gap-4 rounded-2xl bg-[#fbf8f2] p-4 sm:grid-cols-[160px_1fr]">
+                                                            <img src={selectedTemplate.previewUrl} alt={`${selectedTemplate.title} preview`} className="aspect-square w-full rounded-xl object-cover" />
+                                                            {selectedTemplate.personalizationFields.length > 0 && (
+                                                                <div className="grid content-start gap-3 sm:grid-cols-2">
+                                                                    {selectedTemplate.personalizationFields.map((field) => (
+                                                                        <label key={field.key} className="text-sm text-[#3d342d]">
+                                                                            {field.label}{field.required ? " *" : ""}
+                                                                            <Input
+                                                                                className="mt-1 h-11 rounded-xl border-[#d8cbbd] bg-white"
+                                                                                required={field.required}
+                                                                                maxLength={2000}
+                                                                                value={templatePersonalizationData[field.key] ?? ""}
+                                                                                onChange={(event) => setTemplatePersonalizationData((current) => ({ ...current, [field.key]: event.target.value }))}
+                                                                            />
+                                                                        </label>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <p className="text-sm text-[#766a5e]">No approved templates are currently available for this product.</p>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {selectedProduct.printSpecificationOptions && (
+                                        <div className="grid gap-4 border-t border-[#efe7dc] pt-4 sm:grid-cols-2">
+                                            <h3 className="font-serif text-lg sm:col-span-2">Print specifications</h3>
+                                            {selectedProduct.printSpecificationOptions.dimensions.length > 0 && (
+                                                <label className="text-sm text-[#3d342d]">Finished size *
+                                                    <select className="mt-1.5 min-h-11 w-full rounded-xl border border-[#d8cbbd] bg-white px-3" required value={printSpecifications.dimensionLabel} onChange={(event) => setPrintSpecifications((current) => ({ ...current, dimensionLabel: event.target.value }))}>
+                                                        <option value="">Choose a size</option>
+                                                        {selectedProduct.printSpecificationOptions.dimensions.map((option) => <option key={option.label} value={option.label}>{option.label} · {option.width} × {option.height} {option.unit}</option>)}
+                                                    </select>
+                                                </label>
+                                            )}
+                                            {selectedProduct.printSpecificationOptions.paperGsmOptions.length > 0 && (
+                                                <label className="text-sm text-[#3d342d]">Paper weight (GSM) *
+                                                    <select className="mt-1.5 min-h-11 w-full rounded-xl border border-[#d8cbbd] bg-white px-3" required value={printSpecifications.paperGsm} onChange={(event) => setPrintSpecifications((current) => ({ ...current, paperGsm: event.target.value }))}>
+                                                        <option value="">Choose paper weight</option>
+                                                        {selectedProduct.printSpecificationOptions.paperGsmOptions.map((value) => <option key={value} value={value}>{value} GSM</option>)}
+                                                    </select>
+                                                </label>
+                                            )}
+                                            {selectedProduct.printSpecificationOptions.finishes.length > 0 && (
+                                                <label className="text-sm text-[#3d342d]">Finish *
+                                                    <select className="mt-1.5 min-h-11 w-full rounded-xl border border-[#d8cbbd] bg-white px-3" required value={printSpecifications.finish} onChange={(event) => setPrintSpecifications((current) => ({ ...current, finish: event.target.value }))}>
+                                                        <option value="">Choose finish</option>
+                                                        {selectedProduct.printSpecificationOptions.finishes.map((value) => <option key={value} value={value}>{value}</option>)}
+                                                    </select>
+                                                </label>
+                                            )}
+                                            {selectedProduct.printSpecificationOptions.bleedOptionsMm.length > 0 && (
+                                                <label className="text-sm text-[#3d342d]">Bleed *
+                                                    <select className="mt-1.5 min-h-11 w-full rounded-xl border border-[#d8cbbd] bg-white px-3" required value={printSpecifications.bleedMm} onChange={(event) => setPrintSpecifications((current) => ({ ...current, bleedMm: event.target.value }))}>
+                                                        <option value="">Choose bleed</option>
+                                                        {selectedProduct.printSpecificationOptions.bleedOptionsMm.map((value) => <option key={value} value={value}>{value} mm</option>)}
+                                                    </select>
+                                                </label>
+                                            )}
+                                            <label className="text-sm text-[#3d342d] sm:col-span-2">Bleed or margin notes
+                                                <textarea className="mt-1.5 min-h-20 w-full rounded-xl border border-[#d8cbbd] bg-white px-3 py-2 text-sm" maxLength={2000} value={printSpecifications.marginNotes} onChange={(event) => setPrintSpecifications((current) => ({ ...current, marginNotes: event.target.value }))} placeholder="Optional instructions for safe text margins or trimming" />
+                                            </label>
+                                        </div>
+                                    )}
+                                </section>
+                            )}
+
                             {/* Customer Details & Uploads */}
                             <section className="space-y-6 rounded-3xl border border-[#e5dace] bg-white p-5 shadow-2xs sm:p-7">
                                 <div className="border-b border-[#efe7dc] pb-4">
@@ -2442,26 +2643,28 @@ export const Enquiry = () => {
                                     </div>
                                 </div>
 
-                                {/* Enhanced Reference File Dropzone */}
-                                <div className="space-y-3 rounded-2xl border border-dashed border-[#cbb9a6] bg-[#fbf8f2] p-5 transition-colors hover:border-[#9e866f]">
+                                {/* Artwork uploads are available only for hybrid products. */}
+                                {effectiveDesignPolicy === "template_or_customer_artwork" && designSource === "customer_artwork" && <div className="space-y-3 rounded-2xl border border-dashed border-[#cbb9a6] bg-[#fbf8f2] p-5 transition-colors hover:border-[#9e866f]">
                                     <div className="flex items-start gap-3">
                                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#e5dace] bg-white text-[#7c2638]">
                                             <UploadCloud className="h-5 w-5" />
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <Label className="text-sm font-semibold text-[#241e1a]">
-                                                Reference images or logos{" "}
-                                                <span className="font-normal text-[#8a7d70]">
-                                                    (optional)
-                                                </span>
+                                                Print-ready artwork *
                                             </Label>
                                             <p className="mt-0.5 text-xs leading-5 text-[#766a5e]">
-                                                Add a reference sketch, sample
-                                                card photo, or logo to help us
-                                                understand your idea. Up to 5
+                                                Upload your artwork for this
+                                                hybrid print product. Up to 5
                                                 files, 20 MB each (JPG, PNG,
-                                                PDF).
+                                                PDF). Use high-resolution files
+                                                for clean printing.
                                             </p>
+                                            {selectedProduct?.printSpecificationOptions?.minimumImageResolutionPx && (
+                                                <p className="mt-1 text-xs text-[#766a5e]">
+                                                    Raster images must be at least {selectedProduct.printSpecificationOptions.minimumImageResolutionPx.width} × {selectedProduct.printSpecificationOptions.minimumImageResolutionPx.height} pixels.
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
 
@@ -2469,6 +2672,7 @@ export const Enquiry = () => {
                                         className="h-auto cursor-pointer border-0 bg-transparent px-0 py-1 text-xs text-[#5c5248] file:mr-3 file:cursor-pointer file:rounded-full file:border file:border-[#dfd2c3] file:bg-white file:px-4 file:py-2 file:text-xs file:font-semibold file:text-[#7c2638] file:shadow-2xs hover:file:bg-[#f5efe6] focus-visible:ring-0"
                                         type="file"
                                         multiple
+                                        required
                                         accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
                                         {...register("attachments")}
                                     />
@@ -2490,7 +2694,7 @@ export const Enquiry = () => {
                                             )}
                                         </div>
                                     )}
-                                </div>
+                                </div>}
 
                                 <div className="border-t border-[#efe7dc] pt-4">
                                     <p className="mb-4 text-xs leading-5 text-[#766a5e]">

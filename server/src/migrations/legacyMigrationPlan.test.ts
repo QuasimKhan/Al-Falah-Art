@@ -7,6 +7,10 @@ import {
 } from './legacyMigrationPlan';
 
 const fixture: LegacyMigrationInput = {
+    categories: [
+        { id: 'category-needs-classification' },
+        { id: 'category-classified', printFamily: 'poster_banner' },
+    ],
     products: [
         {
             id: 'product-new-slug',
@@ -48,6 +52,14 @@ test('legacy migration converts paise, links only exact normalized emails, and p
 
     assert.deepEqual(fixture, before);
     assert.deepEqual(plan.preservedEnquiries, [{ id: 'legacy-enquiry', trackingToken: 'track-token-must-stay' }]);
+    assert.deepEqual(plan.updates.categories, [{
+        id: 'category-needs-classification',
+        set: { printFamily: 'unclassified' },
+    }]);
+    assert.ok(plan.unresolved.some((entry) =>
+        entry.id === 'category-needs-classification' &&
+        entry.reason === 'manual_print_family_classification_required',
+    ));
     assert.deepEqual(plan.updates.products[0].set, { 'pricingSlabs.0.unitPricePaise': 1234 });
     assert.equal(plan.updates.customers.length, 1);
     assert.deepEqual(plan.updates.customers[0], {
@@ -81,6 +93,6 @@ test('apply mode writes only additive plans and counts updated records', async (
         written.push(`${collection}:${updates.length}`);
     });
 
-    assert.equal(count, plan.updates.products.length + plan.updates.customers.length + plan.updates.payments.length);
-    assert.deepEqual(written, ['products:1', 'customers:1', 'payments:1']);
+    assert.equal(count, plan.updates.categories.length + plan.updates.products.length + plan.updates.customers.length + plan.updates.payments.length);
+    assert.deepEqual(written, ['categories:1', 'products:1', 'customers:1', 'payments:1']);
 });

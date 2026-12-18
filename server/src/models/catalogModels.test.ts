@@ -5,6 +5,10 @@ import Category from './Category';
 import Product from './Product';
 import DesignSample from './DesignSample';
 import Coupon from './Coupon';
+import DesignTemplate from './DesignTemplate';
+import InventoryItem from './InventoryItem';
+import InventoryAdjustment from './InventoryAdjustment';
+import StockReservation from './StockReservation';
 import SiteSettings, { getSiteSettingsSingleton, SITE_SETTINGS_KEY, SiteSettingsSchema } from './SiteSettings';
 
 const categoryId = new mongoose.Types.ObjectId();
@@ -28,6 +32,105 @@ test('categories and products can be hidden while retaining valid slugs and pric
     assert.equal(product.slug, 'classic-red-card');
     assert.equal(product.isActive, false);
     assert.equal(product.pricingSlabs[0].unitPricePaise, 2500);
+});
+
+test('category families select safe design-policy defaults and products can override them', async () => {
+    const cardCategory = new Category({ name: 'Wedding Cards', printFamily: 'card' });
+    await cardCategory.validate();
+    assert.equal(cardCategory.designSourcePolicy, 'admin_template_only');
+
+    const posterCategory = new Category({ name: 'Posters', printFamily: 'poster_banner' });
+    await posterCategory.validate();
+    assert.equal(posterCategory.designSourcePolicy, 'template_or_customer_artwork');
+
+    const legacyCategory = new Category({ name: 'Legacy print category' });
+    await legacyCategory.validate();
+    assert.equal(legacyCategory.printFamily, 'unclassified');
+    assert.equal(legacyCategory.designSourcePolicy, undefined);
+
+    const hybridCard = new Product({
+        categoryId,
+        name: 'Explicit card exception',
+        designSourcePolicy: 'template_or_customer_artwork',
+        pricingSlabs: [{ minQty: 1, maxQty: null, unitPricePaise: 100 }],
+    });
+    await hybridCard.validate();
+    assert.equal(hybridCard.designSourcePolicy, 'template_or_customer_artwork');
+});
+
+test('product print specification options validate physical dimensions and supported units', async () => {
+    const product = new Product({
+        categoryId,
+        name: 'A3 poster',
+        pricingSlabs: [{ minQty: 1, maxQty: null, unitPricePaise: 100 }],
+        printSpecificationOptions: {
+            dimensions: [{ label: 'A3', width: 297, height: 420, unit: 'mm' }],
+            paperGsmOptions: [130, 170],
+            finishes: ['matte', 'gloss'],
+            bleedOptionsMm: [0, 3],
+        },
+    });
+    await product.validate();
+    assert.equal(product.printSpecificationOptions?.dimensions[0].label, 'A3');
+
+    product.printSpecificationOptions!.dimensions[0].unit = 'pixels' as 'mm';
+    await assert.rejects(product.validate());
+});
+
+test('templates and inventory records validate associations, stock, and unique reservation keys', async () => {
+    const template = new DesignTemplate({
+        productId: new mongoose.Types.ObjectId(),
+        categoryId,
+        code: 'FLORAL-01',
+        version: 1,
+        title: 'Floral invitation',
+        previewUrl: 'https://assets.example/preview.jpg',
+        storageKey: 'private/templates/floral-01.pdf',
+        mimeType: 'application/pdf',
+    });
+    await template.validate();
+    assert.ok(DesignTemplate.schema.indexes().some(([fields, options]) =>
+        fields.productId === 1 && fields.code === 1 && fields.version === 1 && options?.unique === true,
+    ));
+
+    const invalidInventory = new InventoryItem({
+        productId: new mongoose.Types.ObjectId(),
+        onHandQuantity: 2,
+        reservedQuantity: 3,
+    });
+    await assert.rejects(invalidInventory.validate());
+
+    const inventory = new InventoryItem({ productId: new mongoose.Types.ObjectId(), onHandQuantity: 10 });
+    await inventory.validate();
+    assert.ok(InventoryItem.schema.indexes().some(([fields, options]) =>
+        fields.productId === 1 && fields.variantKey === 1 && options?.unique === true,
+    ));
+
+    const orderId = new mongoose.Types.ObjectId();
+    const reservation = new StockReservation({
+        orderId,
+        inventoryItemId: inventory._id,
+        quantity: 2,
+        expiresAt: new Date(Date.now() + 60_000),
+    });
+    await reservation.validate();
+    assert.equal(reservation.state, 'held');
+    assert.ok(StockReservation.schema.indexes().some(([fields, options]) =>
+        fields.orderId === 1 && fields.inventoryItemId === 1 && options?.unique === true,
+    ));
+
+    const adjustment = new InventoryAdjustment({
+        inventoryItemId: inventory._id,
+        actorId: new mongoose.Types.ObjectId(),
+        delta: 5,
+        resultingOnHandQuantity: 15,
+        reason: 'Opening stock count',
+        idempotencyKey: 'opening-stock-1',
+    });
+    await adjustment.validate();
+    assert.ok(InventoryAdjustment.schema.indexes().some(([fields, options]) =>
+        fields.idempotencyKey === 1 && options?.unique === true,
+    ));
 });
 
 test('pricing slabs reject reversed and overlapping quantity ranges', async () => {

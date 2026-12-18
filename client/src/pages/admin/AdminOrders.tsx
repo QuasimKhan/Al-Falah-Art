@@ -6,17 +6,23 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { createWhatsAppLink } from "../../lib/whatsapp";
 import { ProductImage } from "../../components/catalog/ProductImage";
+import { PrintJobSheet, type PrintJobOrder } from "../../components/admin/PrintJobSheet";
 
 const states = [
     "ALL",
     "PENDING_ADVANCE",
+    "ARTWORK_REVIEW",
     "DESIGNING",
     "PROOF_SHARED",
     "REVISION_REQUESTED",
     "APPROVED_FOR_PRINT",
     "PRINTING",
+    "QUALITY_CHECK",
+    "READY_FOR_PICKUP",
     "READY_FOR_DISPATCH",
+    "DISPATCHED",
     "COMPLETED",
+    "CANCELLED",
 ];
 
 function searchableValues(value: unknown): string[] {
@@ -42,6 +48,7 @@ export function AdminOrders() {
     const [searchTerm, setSearchTerm] = useState("");
     const [proofs, setProofs] = useState<Record<string, File | undefined>>({});
     const [notes, setNotes] = useState<Record<string, string>>({});
+    const [printOrder, setPrintOrder] = useState<PrintJobOrder | null>(null);
     const queryClient = useQueryClient();
     const {
         data = [],
@@ -139,6 +146,23 @@ export function AdminOrders() {
             );
         }
     };
+    const openAttachment = async (orderId: string, index: number) => {
+        const tab = window.open("about:blank", "_blank");
+        if (!tab) {
+            window.alert("Allow pop-ups to open the private artwork.");
+            return;
+        }
+        tab.opener = null;
+        try {
+            const { data } = await apiClient.get(
+                `/v1/admin/orders/${orderId}/attachments/${index}/url`,
+            );
+            tab.location.replace(data.data.url);
+        } catch {
+            tab.close();
+            window.alert("The private artwork could not be opened. Refresh the order queue and try again.");
+        }
+    };
     const offlinePayment = async (order: any) => {
         const defaultDue =
             order.paymentSummary?.outstandingPaise ??
@@ -190,6 +214,7 @@ export function AdminOrders() {
         refresh();
     };
     return (
+        <>
         <section className="space-y-5">
             <header>
                 <p className="text-xs uppercase tracking-widest text-[#8b6a3e]">
@@ -408,6 +433,20 @@ export function AdminOrders() {
                                         Start printing
                                     </Button>
                                 )}
+                                {order.state === "ARTWORK_REVIEW" && (
+                                    <Button
+                                        size="sm"
+                                        disabled={transition.isPending}
+                                        onClick={() =>
+                                            transition.mutate({
+                                                id: order._id,
+                                                toState: "DESIGNING",
+                                            })
+                                        }
+                                    >
+                                        Approve artwork &amp; start design
+                                    </Button>
+                                )}
                                 {order.state === "PRINTING" && (
                                     <Button
                                         size="sm"
@@ -415,11 +454,25 @@ export function AdminOrders() {
                                         onClick={() =>
                                             transition.mutate({
                                                 id: order._id,
-                                                toState: "READY_FOR_DISPATCH",
+                                                toState: "QUALITY_CHECK",
                                             })
                                         }
                                     >
-                                        Mark ready
+                                        Complete quality check
+                                    </Button>
+                                )}
+                                {order.state === "QUALITY_CHECK" && (
+                                    <Button
+                                        size="sm"
+                                        disabled={transition.isPending}
+                                        onClick={() =>
+                                            transition.mutate({
+                                                id: order._id,
+                                                toState: order.fulfillmentMode === "pickup" ? "READY_FOR_PICKUP" : "READY_FOR_DISPATCH",
+                                            })
+                                        }
+                                    >
+                                        {order.fulfillmentMode === "pickup" ? "Ready for pickup" : "Ready to dispatch"}
                                     </Button>
                                 )}
                                 {["DESIGNING", "REVISION_REQUESTED"].includes(
@@ -472,7 +525,8 @@ export function AdminOrders() {
                                         </Button>
                                     </form>
                                 )}
-                                {order.state === "READY_FOR_DISPATCH" &&
+                                {(order.state === "READY_FOR_PICKUP" ||
+                                    (order.state === "READY_FOR_DISPATCH" && order.fulfillmentMode === "pickup")) &&
                                     order.fulfillmentMode === "pickup" &&
                                     outstandingPaise > 0 && (
                                         <Button
@@ -487,6 +541,7 @@ export function AdminOrders() {
                                     )}
                                 {order.state === "READY_FOR_DISPATCH" &&
                                     order.fulfillmentMode === "courier" &&
+                                    outstandingPaise <= 0 &&
                                     !order.deliveryTracking?.dispatchedAt && (
                                         <Button
                                             size="sm"
@@ -496,10 +551,11 @@ export function AdminOrders() {
                                             Dispatch courier
                                         </Button>
                                     )}
-                                {order.state === "READY_FOR_DISPATCH" &&
-                                    (order.fulfillmentMode === "pickup" ||
-                                        order.deliveryTracking
-                                            ?.dispatchedAt) && (
+                                {((order.state === "READY_FOR_PICKUP" && order.fulfillmentMode === "pickup") ||
+                                    (order.state === "READY_FOR_DISPATCH" && order.fulfillmentMode === "pickup") ||
+                                    (order.state === "DISPATCHED" && order.fulfillmentMode === "courier") ||
+                                    (order.state === "READY_FOR_DISPATCH" && order.fulfillmentMode === "courier" && order.deliveryTracking?.dispatchedAt)) &&
+                                    outstandingPaise <= 0 && (
                                         <Button
                                             size="sm"
                                             variant="outline"
@@ -510,6 +566,14 @@ export function AdminOrders() {
                                                 : "Confirm delivery complete"}
                                         </Button>
                                     )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setPrintOrder(order)}
+                                >
+                                    Print job sheet
+                                </Button>
                                 {whatsapp && (
                                     <a
                                         className="inline-flex items-center rounded-md border px-3 py-2 text-xs text-green-800"
@@ -526,5 +590,13 @@ export function AdminOrders() {
                 })}
             </div>
         </section>
+        {printOrder && (
+            <PrintJobSheet
+                order={printOrder}
+                onClose={() => setPrintOrder(null)}
+                onOpenArtwork={(index) => void openAttachment(printOrder._id, index)}
+            />
+        )}
+        </>
     );
 }

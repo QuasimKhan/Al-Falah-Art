@@ -8,6 +8,21 @@ export interface IPricingSlab {
     pricePerUnit?: number;
 }
 
+export interface IPrintDimensionOption {
+    label: string;
+    width: number;
+    height: number;
+    unit: 'mm' | 'cm' | 'in';
+}
+
+export interface IPrintSpecificationOptions {
+    dimensions: IPrintDimensionOption[];
+    paperGsmOptions: number[];
+    finishes: string[];
+    bleedOptionsMm: number[];
+    minimumImageResolutionPx?: { width: number; height: number };
+}
+
 export interface IProduct extends Document {
     categoryId: mongoose.Types.ObjectId;
     name: string;
@@ -20,6 +35,10 @@ export interface IProduct extends Document {
     seoDescription?: string;
     imageUrl?: string;
     shippingWeightGrams?: number;
+    createdAt: Date;
+    updatedAt: Date;
+    designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork';
+    printSpecificationOptions?: IPrintSpecificationOptions;
     pricingSlabs: IPricingSlab[];
     isActive: boolean;
 }
@@ -34,6 +53,27 @@ const PricingSlabSchema = new Schema<IPricingSlab>({
     },
     unitPricePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
     pricePerUnit: { type: Number, min: 0 },
+}, { _id: false });
+
+const PrintDimensionOptionSchema = new Schema<IPrintDimensionOption>({
+    label: { type: String, required: true, trim: true, maxlength: 100 },
+    width: { type: Number, required: true, min: 0.1 },
+    height: { type: Number, required: true, min: 0.1 },
+    unit: { type: String, enum: ['mm', 'cm', 'in'], required: true },
+}, { _id: false });
+
+const PrintSpecificationOptionsSchema = new Schema<IPrintSpecificationOptions>({
+    dimensions: { type: [PrintDimensionOptionSchema], default: [] },
+    paperGsmOptions: { type: [{ type: Number, min: 1, validate: Number.isSafeInteger }], default: [] },
+    finishes: { type: [{ type: String, trim: true, maxlength: 100 }], default: [] },
+    bleedOptionsMm: { type: [{ type: Number, min: 0, max: 100, validate: Number.isSafeInteger }], default: [] },
+    minimumImageResolutionPx: {
+        type: new Schema({
+            width: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+            height: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+        }, { _id: false }),
+        default: undefined,
+    },
 }, { _id: false });
 
 function slugify(value: string): string {
@@ -57,6 +97,8 @@ const ProductSchema = new Schema<IProduct>({
     seoDescription: { type: String, trim: true, maxlength: 320 },
     imageUrl: { type: String, trim: true },
     shippingWeightGrams: { type: Number, min: 1, validate: Number.isSafeInteger },
+    designSourcePolicy: { type: String, enum: ['admin_template_only', 'template_or_customer_artwork'] },
+    printSpecificationOptions: { type: PrintSpecificationOptionsSchema, default: undefined },
     pricingSlabs: {
         type: [PricingSlabSchema],
         default: [],
@@ -68,7 +110,9 @@ const ProductSchema = new Schema<IProduct>({
     isActive: { type: Boolean, default: true },
 }, { timestamps: true });
 
-ProductSchema.index({ categoryId: 1, isActive: 1, name: 1 });
+ProductSchema.index({ categoryId: 1, isActive: 1, name: 1, _id: 1 });
+ProductSchema.index({ categoryId: 1, isActive: 1, createdAt: -1, _id: -1 });
+ProductSchema.index({ name: 'text', description: 'text' });
 
 ProductSchema.pre('validate', function () {
     if (this.isNew && !this.slug && this.name) this.slug = slugify(this.name);

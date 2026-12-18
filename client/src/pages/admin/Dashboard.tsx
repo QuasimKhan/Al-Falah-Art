@@ -26,8 +26,8 @@ const readableState = (state: string) => state.replaceAll("_", " ").toLowerCase(
 
 const stateStyle = (state: string) => {
     if (state === "PENDING_ADVANCE") return "bg-[#fff4dd] text-[#8a5b16]";
-    if (state === "PROOF_SHARED" || state === "REVISION_REQUESTED") return "bg-[#f4e6ed] text-[#7c2638]";
-    if (state === "READY_FOR_DISPATCH") return "bg-[#e8f1e6] text-[#416648]";
+    if (["ARTWORK_REVIEW", "PROOF_SHARED", "REVISION_REQUESTED", "QUALITY_CHECK"].includes(state)) return "bg-[#f4e6ed] text-[#7c2638]";
+    if (["READY_FOR_PICKUP", "READY_FOR_DISPATCH", "DISPATCHED"].includes(state)) return "bg-[#e8f1e6] text-[#416648]";
     return "bg-[#eee9e2] text-[#5f554b]";
 };
 
@@ -41,16 +41,16 @@ export const Dashboard = () => {
     });
 
     const awaitingAdvance = orders.filter((order) => order.state === "PENDING_ADVANCE").length;
-    const proofReview = orders.filter((order) => ["PROOF_SHARED", "REVISION_REQUESTED"].includes(order.state)).length;
-    const readyToDispatch = orders.filter((order) => order.state === "READY_FOR_DISPATCH").length;
+    const proofReview = orders.filter((order) => ["ARTWORK_REVIEW", "PROOF_SHARED", "REVISION_REQUESTED", "QUALITY_CHECK"].includes(order.state)).length;
+    const readyToDispatch = orders.filter((order) => ["READY_FOR_PICKUP", "READY_FOR_DISPATCH", "DISPATCHED"].includes(order.state)).length;
     const paymentsReceived = orders.reduce((sum, order) => sum + (order.paymentSummary?.settledPaise ?? 0), 0);
     const recentOrders = orders.slice(0, 6);
 
     const metrics = [
         { label: "Orders on file", value: isLoading || isError ? "—" : orders.length.toLocaleString("en-IN"), detail: "Across all order stages", icon: ClipboardList, tint: "bg-[#f1e8dc] text-[#7c2638]" },
         { label: "Awaiting advance", value: isLoading || isError ? "—" : awaitingAdvance.toLocaleString("en-IN"), detail: "Payment needed to begin design", icon: IndianRupee, tint: "bg-[#fff2d9] text-[#93651d]" },
-        { label: "Proofs & revisions", value: isLoading || isError ? "—" : proofReview.toLocaleString("en-IN"), detail: "Customer review or requested changes", icon: Palette, tint: "bg-[#f3e5eb] text-[#7c2638]" },
-        { label: "Ready to dispatch", value: isLoading || isError ? "—" : readyToDispatch.toLocaleString("en-IN"), detail: "Ready for pickup or courier", icon: PackageCheck, tint: "bg-[#e7f0e5] text-[#416648]" },
+        { label: "Artwork & production checks", value: isLoading || isError ? "—" : proofReview.toLocaleString("en-IN"), detail: "Artwork review, proofs, revisions, and quality checks", icon: Palette, tint: "bg-[#f3e5eb] text-[#7c2638]" },
+        { label: "Ready / on route", value: isLoading || isError ? "—" : readyToDispatch.toLocaleString("en-IN"), detail: "Pickup-ready and courier orders", icon: PackageCheck, tint: "bg-[#e7f0e5] text-[#416648]" },
     ];
 
     return (

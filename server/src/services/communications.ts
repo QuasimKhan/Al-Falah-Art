@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { serverEnvironment } from '../config/env';
 import EmailJob from '../models/EmailJob';
-import Notification from '../models/Notification';
+import Notification, { type NotificationEvent } from '../models/Notification';
 import Order from '../models/Order';
 import User from '../models/User';
 
@@ -22,7 +22,7 @@ async function sendSmtp(recipient: string, subject: string, body: string) {
     finally { transport.close(); }
 }
 
-export async function queueOrderMilestone(orderId: string, eventType: 'advance_received' | 'proof_shared' | 'revision_updated' | 'approved_for_print' | 'ready_for_pickup' | 'shipped' | 'order_completed' | 'payment_required', title: string, message: string) {
+export async function queueOrderMilestone(orderId: string, eventType: NotificationEvent, title: string, message: string) {
     const order = await Order.findById(orderId).select('userId orderNumber state updatedAt').lean(); if (!order) return;
     const admins = await User.find({ role: 'admin', isActive: true }).select('_id email role');
     const customer = await User.findById(order.userId).select('_id email');
