@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { setCsrfToken } from '../lib/axios';
 
 export interface AuthUser {
     id: string;
@@ -6,6 +7,7 @@ export interface AuthUser {
     email: string;
     pictureUrl?: string;
     role: 'customer' | 'admin';
+    csrfToken?: string;
 }
 
 interface AuthState {
@@ -28,15 +30,19 @@ export const useAuthStore = create<AuthState>((set) => ({
         try {
             const res = await apiClient.get('/v1/auth/me');
             if (request !== authRequest) return;
-            set({ user: res.data.data, isAuthenticated: true, isLoading: false });
+            const { csrfToken, ...user } = res.data.data;
+            setCsrfToken(csrfToken ?? null);
+            set({ user, isAuthenticated: true, isLoading: false });
         } catch {
             if (request !== authRequest) return;
+            setCsrfToken(null);
             set({ user: null, isAuthenticated: false, isLoading: false });
         }
     },
     logout: async (apiClient) => {
         await apiClient.post('/v1/auth/logout');
         authRequest++;
+        setCsrfToken(null);
         set({ user: null, isAuthenticated: false, isLoading: false });
     },
 }));

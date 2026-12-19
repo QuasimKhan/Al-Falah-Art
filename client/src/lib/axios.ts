@@ -10,6 +10,12 @@ export const apiClient = axios.create({
     timeout: 120_000,
 });
 
+let memoryCsrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null) {
+    memoryCsrfToken = token;
+}
+
 apiClient.interceptors.request.use((config) => {
     if (
         typeof document === "undefined" ||
@@ -35,11 +41,14 @@ apiClient.interceptors.request.use((config) => {
                 throw new Error("Choose a supported file within the size limit");
         }
     }
+
     const csrfCookie = document.cookie
         .split("; ")
         .find((cookie) => cookie.startsWith("al-falah.csrf="))
         ?.slice("al-falah.csrf=".length);
 
-    if (csrfCookie) config.headers.set("X-CSRF-Token", decodeURIComponent(csrfCookie));
+    const token = memoryCsrfToken ?? (csrfCookie ? decodeURIComponent(csrfCookie) : null);
+    if (token) config.headers.set("X-CSRF-Token", token);
+
     return config;
 });

@@ -48,9 +48,10 @@ export const getMe = (req: Request, res: Response) => {
     res.set('Cache-Control', 'private, no-store');
     if (req.user) {
         const userId = req.user._id.toString();
-        const csrf = req.cookies?.[CSRF_COOKIE_NAME];
+        let csrf = req.cookies?.[CSRF_COOKIE_NAME];
         if (typeof csrf !== 'string' || !verifyCsrfToken(csrf, userId, serverEnvironment.csrfSecret)) {
-            setCsrfCookie(res, createCsrfToken(userId, serverEnvironment.csrfSecret));
+            csrf = createCsrfToken(userId, serverEnvironment.csrfSecret);
+            setCsrfCookie(res, csrf);
         }
         res.json({
             success: true,
@@ -60,6 +61,7 @@ export const getMe = (req: Request, res: Response) => {
                 email: req.user.email,
                 pictureUrl: req.user.pictureUrl,
                 role: req.user.role,
+                csrfToken: csrf,
             },
         });
     } else {
