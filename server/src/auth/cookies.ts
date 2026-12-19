@@ -6,11 +6,14 @@ export const OAUTH_SESSION_COOKIE_NAME = 'al-falah.oauth';
 export const CSRF_COOKIE_NAME = 'al-falah.csrf';
 const appCookieMaxAge = 7 * 24 * 60 * 60 * 1000;
 
+const isProduction = serverEnvironment.NODE_ENV === 'production';
+const sameSite: CookieOptions['sameSite'] = isProduction ? 'none' : 'lax';
+
 export function authCookieOptions(): CookieOptions {
     return {
         httpOnly: true,
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        sameSite,
         path: '/',
         maxAge: appCookieMaxAge,
     };
@@ -19,19 +22,19 @@ export function authCookieOptions(): CookieOptions {
 export function clearAuthCookies(res: Response): void {
     res.clearCookie(AUTH_COOKIE_NAME, {
         httpOnly: true,
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        sameSite,
         path: '/',
     });
     res.clearCookie(OAUTH_SESSION_COOKIE_NAME, {
         httpOnly: true,
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        sameSite,
         path: '/',
     });
     res.clearCookie(CSRF_COOKIE_NAME, {
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        sameSite,
         path: '/',
     });
 }
@@ -39,8 +42,8 @@ export function clearAuthCookies(res: Response): void {
 export function setCsrfCookie(res: Response, token: string): void {
     res.cookie(CSRF_COOKIE_NAME, token, {
         httpOnly: false,
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        sameSite,
         path: '/',
         maxAge: appCookieMaxAge,
     });
