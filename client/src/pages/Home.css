@@ -49,6 +49,12 @@
     object-fit: cover;
     object-position: 50% 30%;
 }
+.hero-photo.hero-portrait {
+    max-height: none;
+}
+.hero-photo.hero-portrait img {
+    object-position: 23% 10%;
+}
 .hero-photo::after {
     content: "";
     position: absolute;
@@ -314,6 +320,11 @@
 }
 .print-process a:hover {
     color: #f3c985;
+}
+.studio-team h2 {
+    font-family: var(--font-serif);
+    font-size: clamp(1.65rem, 4vw, 2.3rem);
+    line-height: 1.15;
 }
 .studio-team {
     display: grid;

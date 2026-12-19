@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../../lib/axios";
+import { apiClient, apiBase } from "../../lib/axios";
 import { messageFor, stateLabel } from "../../lib/studio";
 import { formatRupees } from "../../lib/catalog";
-const base = (import.meta.env.VITE_API_URL || "http://localhost:5000/api") + "/v1/records/export?";
+const base = apiBase + "/v1/records/export?";
 export function ExportPanel({ state, payment }: { state: string; payment: string }) {
     const [from, start] = useState(""),
         [to, end] = useState("");

@@ -55,7 +55,7 @@ The workflow itself uses `GITHUB_TOKEN` to push tagged web/API images to GHCR. I
 2. Sign in with an allowlisted owner Google account; confirm a customer Google account cannot open `/admin` or `/api/v1/admin/*`.
 3. Complete a Razorpay test payment. Check the immediate verification and replay the signed webhook. Confirm that the same reference is credited once, the outstanding balance agrees on both screens and the production stage still requires proof approval.
 4. Upload a reference and proof, confirm anonymous access to their Cloudinary assets fails, and confirm signed URLs expire.
-5. Test failed delivery and retry with a staging mailbox. If promotions are enabled, verify the unsubscribe webhook and remove the test address from the eligible audience before sending another test campaign.
+5. Test failed delivery and retry with a staging mailbox. If promotions are enabled, use a dedicated test audience. Confirm a marketing opt-out in Brevo and an account opt-out both exclude the respective addresses at dispatch. The worker reads contact status from Brevo without a webhook.
 6. Check `/api/v1/health` returns `version: 1.0.0` and `database: connected`.
 
 Back up Atlas before migrations and releases. Follow [the rollout rehearsal](RELEASE_REHEARSAL.md) and [legacy recovery steps](LEGACY_MIGRATION.md) before the first production order.

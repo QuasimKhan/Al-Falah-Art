@@ -16,6 +16,19 @@ test('parses required core configuration and development defaults', () => {
     assert.equal(result.csrfSecret, validEnvironment.JWT_SECRET);
 });
 
+test('accepts blank optional mail configuration and normalizes the client origin', () => {
+    const result = parseServerEnvironment({
+        ...validEnvironment,
+        CLIENT_URL: 'https://shop.example.org/',
+        SMTP_HOST: '', SMTP_PORT: '', SMTP_FROM: '  ', BREVO_FOLDER_ID: '',
+    });
+    assert.equal(result.CLIENT_URL, 'https://shop.example.org');
+    assert.equal(result.SMTP_PORT, undefined);
+    assert.equal(result.SMTP_HOST, undefined);
+    assert.equal(result.SMTP_FROM, undefined);
+    assert.equal(result.BREVO_FOLDER_ID, undefined);
+});
+
 test('rejects missing Mongo configuration and weak JWT secrets', () => {
     assert.throws(
         () => parseServerEnvironment({ JWT_SECRET: 'short' }),

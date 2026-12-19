@@ -1,3 +1,5 @@
+import { startingPrint, hasStock } from "../lib/catalogPresentation";
+import { CheckoutCoupons } from "../components/checkout/CheckoutCoupons";
 import { LocalFile } from "../components/ArtworkPreview";
 import type { SizeChoice } from "../../../shared/print";
 import { SizePicker } from "../components/checkout/SizePicker";
@@ -129,11 +131,12 @@ function Journey({
     const [restored] = useState(() => (draft ? restoreOptions(p.id) : undefined));
     const [current, setStep] = useState(draft?.resumeToDetails && restored ? 2 : 1);
     const step = current === 2 && !isAuthenticated ? 1 : current;
+    const [initialPrint] = useState(() => startingPrint(p));
     const [choice, setChoice] = useState<SizeChoice | undefined>(() =>
         p.printVariants?.length
             ? p.printVariants.some((x) => x.id === restored?.choice?.variantId)
                 ? restored?.choice
-                : { variantId: p.printVariants[0].id }
+                : { variantId: initialPrint?.variantId ?? p.printVariants[0].id }
             : undefined,
     );
     const selected = p.printVariants?.find((v) => v.id === choice?.variantId);
@@ -150,7 +153,14 @@ function Journey({
     const [options, setOptions] = useState(restored?.options || emptyOptions);
     const [params] = useSearchParams();
     const [photo, setPhoto] = useState(p.imageUrl || p.gallery?.[0]);
-    const [variant, setVariant] = useState(restored?.variant || p.variants?.[0]?.key || "default");
+    const [variant, setVariant] = useState(
+        () =>
+            p.variants?.find((v) => v.key === restored?.variant)?.key ??
+            p.variants?.find((v) => v.available >= Number(quantity))?.key ??
+            initialPrint?.stockKey ??
+            p.variants?.[0]?.key ??
+            "default",
+    );
     const policy = p.designSourcePolicy || p.category.designSourcePolicy;
     const studioPolicy = policy === "studio_or_customer_artwork";
     const hybrid = studioPolicy || policy === "template_or_customer_artwork";
@@ -201,9 +211,29 @@ function Journey({
             (await apiClient.post("/v1/orders/estimate", request, { signal })).data.data as Quote,
         enabled: request.quantity > 0,
         retry: false,
-        staleTime: 15000,
+        staleTime: 0,
     });
-    const price = estimate.data;
+    const price = estimate.isError ? undefined : estimate.data;
+    const coupons = (
+        <CheckoutCoupons
+            code={code}
+            input={coupon}
+            disabled={busy}
+            subtotal={price?.subtotalPaise}
+            discount={price?.discountPaise}
+            change={(value) => {
+                setCoupon(value);
+                setCode("");
+            }}
+            apply={(value) => {
+                setCoupon(value);
+                setCode(value);
+                setError("");
+                if (value === code) void estimate.refetch();
+            }}
+        />
+    );
+
     const templates = useQuery({
         queryKey: ["catalog-product-templates", p.id],
         queryFn: async () =>
@@ -211,8 +241,8 @@ function Journey({
         enabled: !!policy && !studioPolicy,
     });
     const template = templates.data?.find((item) => item.id === templateId);
-    const stock = p.variants?.find((item) => item.key === (price?.printChoice?.stockKey ?? variant));
-    const stockError = Boolean(p.variants?.length && (!stock || stock.available < Number(quantity)));
+    const stockKey = price?.printChoice?.stockKey ?? selected?.stockKey ?? variant;
+    const stockError = Boolean(price && !hasStock(p, stockKey, Number(quantity)));
     const missingTemplate = !hybrid && templates.isSuccess && !templates.data?.length;
     const needsTemplate = source === "admin_template";
     const steps = [
@@ -261,7 +291,13 @@ function Journey({
     }
     useEffect(() => {
         if (!expired) return;
-        const recheck = () => void checkAuth(apiClient);
+        const recheck = async () => {
+            await checkAuth(apiClient);
+            if (useAuthStore.getState().isAuthenticated) {
+                setExpired(false);
+                setError("");
+            }
+        };
         window.addEventListener("focus", recheck);
         return () => window.removeEventListener("focus", recheck);
     }, [expired, checkAuth]);
@@ -347,14 +383,20 @@ function Journey({
                 /* optional */
             }
             void cache.invalidateQueries({ queryKey: ["my-orders"] });
+            void cache.invalidateQueries({ queryKey: ["storefront-content"] });
+            void cache.invalidateQueries({ queryKey: ["catalog-products"] });
             void cache.invalidateQueries({ queryKey: ["catalog-product"] });
             navigate("/account/orders/" + data.data.id, { replace: true });
         } catch (err) {
             if (isAxiosError(err) && [401, 403].includes(err.response?.status || 0)) setExpired(true);
-            if (isAxiosError(err) && err.response?.status === 409) {
+            if (
+                isAxiosError(err) &&
+                (err.response?.status === 409 || (code && err.response?.status === 400))
+            ) {
+                void cache.invalidateQueries({ queryKey: ["storefront-content"] });
                 void estimate.refetch();
                 void cache.invalidateQueries({ queryKey: ["catalog-product"] });
-                void templates.refetch();
+                if (!studioPolicy) void templates.refetch();
             }
             setError(messageFor(err, "Could not confirm your order. Retry here with the same details."));
         } finally {
@@ -507,8 +549,12 @@ function Journey({
                                 </label>
                                 <div className="choices">
                                     {[...new Set([...tiers.map((s) => s.minQty), 100, 200, 500])]
-                                        .filter((n) =>
-                                            tiers.some((s) => s.minQty <= n && (!s.maxQty || s.maxQty >= n)),
+                                        .filter(
+                                            (n) =>
+                                                hasStock(p, stockKey, n) &&
+                                                tiers.some(
+                                                    (s) => s.minQty <= n && (!s.maxQty || s.maxQty >= n),
+                                                ),
                                         )
                                         .sort((a, b) => a - b)
                                         .slice(0, 6)
@@ -580,42 +626,7 @@ function Journey({
                                             " (+" + formatRupees(price.deliveryChargePaise) + ")"}
                                     </button>
                                 </div>
-                                <label>
-                                    {t("Offer code (optional)", "ऑफ़र कोड (वैकल्पिक)", "آفر کوڈ (اختیاری)")}
-                                    <input
-                                        maxLength={32}
-                                        value={coupon}
-                                        onChange={(e) => {
-                                            setCoupon(e.target.value.toUpperCase());
-                                            setCode("");
-                                        }}
-                                    />
-                                </label>
-                                <div className="choices">
-                                    <button
-                                        type="button"
-                                        disabled={!coupon.trim()}
-                                        onClick={() => setCode(coupon.trim())}
-                                    >
-                                        {code ? "Recheck code" : "Apply code"}
-                                    </button>
-                                    {coupon && (
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setCode("");
-                                                setCoupon("");
-                                            }}
-                                        >
-                                            Clear
-                                        </button>
-                                    )}
-                                </div>
-                                {code && price && (
-                                    <p>
-                                        Applied {code}. You save {formatRupees(price.discountPaise)}.
-                                    </p>
-                                )}
+                                {coupons}
                             </section>
                         </>
                     )}
@@ -829,7 +840,7 @@ function Journey({
                                         options.finish,
                                         options.bleedMm && options.bleedMm + " mm bleed",
                                         options.marginNotes,
-                                        stock?.key,
+                                        stockKey !== "default" && stockKey,
                                     ]
                                         .filter(Boolean)
                                         .join(" · ")}
@@ -871,6 +882,26 @@ function Journey({
                                 brief={printReady ? { ...brief, copy: {} } : brief}
                                 personalization={needsTemplate ? personal : {}}
                             />
+                            <section className="panel">{coupons}</section>
+                            <p className="text-sm leading-6">
+                                By placing your order, you agree to our{" "}
+                                <Link to="/terms" target="_blank" rel="noreferrer" className="underline">
+                                    terms
+                                </Link>
+                                . Review our{" "}
+                                <Link to="/privacy" target="_blank" rel="noreferrer" className="underline">
+                                    privacy
+                                </Link>
+                                ,{" "}
+                                <Link to="/shipping" target="_blank" rel="noreferrer" className="underline">
+                                    delivery
+                                </Link>{" "}
+                                and{" "}
+                                <Link to="/refunds" target="_blank" rel="noreferrer" className="underline">
+                                    refund policies
+                                </Link>
+                                .
+                            </p>
                             <p className="flex items-center gap-2">
                                 <ShieldCheck size={20} />
                                 {price?.advancePaise
@@ -893,8 +924,26 @@ function Journey({
                             </button>
                         </p>
                     )}
+                    {step !== 1 && (stockError || estimate.isError || !request.quantity) && (
+                        <button type="button" className="secondary" onClick={() => go(1)}>
+                            Change quantity, delivery or coupon
+                        </button>
+                    )}
                     {stockError && (
-                        <p role="alert">Choose a smaller quantity or a different stock variant.</p>
+                        <p role="alert">
+                            {startingPrint(p)
+                                ? "Choose a smaller quantity or a different print option."
+                                : "This print is out of stock."}{" "}
+                            <button
+                                className="underline"
+                                type="button"
+                                onClick={() =>
+                                    void cache.invalidateQueries({ queryKey: ["catalog-product"] })
+                                }
+                            >
+                                Check stock again
+                            </button>
+                        </p>
                     )}
                     {(!policy || missingTemplate) && (
                         <p role="alert">
@@ -919,11 +968,28 @@ function Journey({
                     {busy && <progress max="100" value={progress} aria-label="Order upload" />}
                     <div className="checkout-action">
                         <span>
-                            {t("Advance today", "आज अग्रिम", "آج پیشگی")}
-                            <strong>{price ? formatRupees(price.advancePaise) : "—"}</strong>
+                            <span>
+                                {t("Order total", "कुल", "کُل")}{" "}
+                                {price ? formatRupees(price.totalPaise) : "—"}
+                            </span>
+                            <strong>
+                                {t("Advance", "अग्रिम", "پیشگی")}{" "}
+                                {price ? formatRupees(price.advancePaise) : "—"}
+                            </strong>
                         </span>
-                        {showSignIn && !isAuthenticated ? (
-                            <a className="primary" href={googleSignInUrl("/enquiry")}>
+                        {showSignIn &&
+                        !isAuthenticated &&
+                        !isLoading &&
+                        price &&
+                        !estimate.isFetching &&
+                        !stockError &&
+                        policy &&
+                        !missingTemplate ? (
+                            <a
+                                className="primary"
+                                href={googleSignInUrl("/enquiry")}
+                                onClick={() => persist(true)}
+                            >
                                 {t("Continue with Google", "Google से आगे बढ़ें", "Google سے آگے بڑھیں")}
                             </a>
                         ) : (

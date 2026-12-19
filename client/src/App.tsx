@@ -10,13 +10,15 @@ import {
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ArrowLeft, Compass } from "lucide-react";
 import { createAppQueryClient, type AppInitialData } from "./lib/queryClient";
+import { useAuthStore } from "./store/useAuthStore";
 import { MainLayout } from "./components/layout/MainLayout";
 import { Home } from "./pages/Home";
 import { Enquiry } from "./pages/Enquiry";
 import { AdminLayout } from "./components/layout/AdminLayout";
 import { Catalog } from "./pages/Catalog";
 import { ProductDetail } from "./pages/ProductDetail";
-import { Offers } from "./pages/Offers";
+import { shopPages } from "./lib/shopPages";
+import { ShopInformation } from "./pages/ShopInformation";
 import { RouteErrorBoundary } from "./components/layout/RouteErrorBoundary";
 
 const AdminLogin = lazy(() =>
@@ -163,7 +165,8 @@ export function AppRoutes() {
                             path="/products/:slug"
                             element={<ProductDetail />}
                         />
-                        <Route path="/offers" element={<Offers />} />
+                        <Route path="/offers" element={<Navigate to="/catalog" replace />} />
+                        {shopPages.map(page => <Route key={page.path} path={page.path} element={<ShopInformation page={page} />} />)}
                         <Route
                             path="/gallery"
                             element={<Navigate to="/catalog" replace />}
@@ -236,6 +239,10 @@ function App() {
     const [queryClient] = useState(() =>
         createAppQueryClient(consumeInitialData()),
     );
+
+    useEffect(() => useAuthStore.subscribe((state, previous) => {
+        if (previous.user && previous.user.id !== state.user?.id) queryClient.clear();
+    }), [queryClient]);
 
     return (
         <QueryClientProvider client={queryClient}>

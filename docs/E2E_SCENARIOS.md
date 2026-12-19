@@ -11,3 +11,6 @@ Use Google OAuth test users, Razorpay test mode, and a staging Cloudinary folder
 7. Complete a pickup order only after recording its remaining balance and confirming collection. For courier, verify dispatch is rejected before full settlement, then add tracking and confirm delivery before completion.
 8. Confirm notifications are scoped to the recipient, the read timestamp changes, SMTP failure retries without rolling back an order transition, and WhatsApp links contain the order reference with no automatic send.
 9. Request one of the original legacy `/track/:trackingToken` links and confirm its enquiry history remains readable.
+10. Create a capped coupon with a minimum and one use. Try both sides of the minimum, remove and reapply at review, and confirm a second order cannot take the same use. Approve cancellation and verify availability returns.
+11. Verify the former `/offers` URL redirects to the catalog. Check the shop details, team and four policies after an admin edit on a narrow phone. Try saving an older copy from a second session.
+12. Compare the customer receipt, paid total and remaining amount with the production job sheet after an online advance and a counter payment. Print a long brief to A4 and verify the final lines and sign-off appear without the admin navigation.

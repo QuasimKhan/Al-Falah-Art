@@ -26,6 +26,16 @@ export interface ISiteSettings extends Document {
     gstNumber?: string;
     tagline?: string;
     ownerExperienceYears?: number | null;
+    editorName?: string;
+    shopHours?: string;
+    aboutText?: string;
+    grievanceOfficer?: string;
+    grievanceEmail?: string;
+    privacyPolicy?: string;
+    termsPolicy?: string;
+    shippingPolicy?: string;
+    refundPolicy?: string;
+    heroImageUrl?: string;
     managerName?: string;
     managerPhotoUrl?: string;
     processingDays: number;
@@ -70,12 +80,22 @@ export const SiteSettingsSchema = new Schema<ISiteSettings>(
             max: 100,
             validate: { validator: (years: number | null) => years == null || Number.isInteger(years) },
         },
+        editorName: { type: String, trim: true, maxlength: 80 },
+        shopHours: { type: String, trim: true, maxlength: 160 },
+        aboutText: { type: String, trim: true, maxlength: 2000 },
+        grievanceOfficer: { type: String, trim: true, maxlength: 120 },
+        grievanceEmail: { type: String, trim: true, maxlength: 254 },
+        privacyPolicy: { type: String, trim: true, maxlength: 8000 },
+        termsPolicy: { type: String, trim: true, maxlength: 8000 },
+        shippingPolicy: { type: String, trim: true, maxlength: 8000 },
+        refundPolicy: { type: String, trim: true, maxlength: 8000 },
+        heroImageUrl: { type: String, trim: true, maxlength: 2048 },
         managerName: { type: String, trim: true, maxlength: 80 },
         managerPhotoUrl: { type: String, trim: true, maxlength: 2048 },
         shopPhone: { type: String, trim: true, maxlength: 32 },
         shopAddress: { type: String, trim: true, maxlength: 500 },
     },
-    { timestamps: true },
+    { timestamps: true, optimisticConcurrency: true },
 );
 
 SiteSettingsSchema.index({ key: 1 }, { unique: true });

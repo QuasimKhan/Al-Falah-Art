@@ -172,7 +172,7 @@ export function AdminOrders() {
                 const next = nextAction(order);
                 const act = (kind: string, title: string) => setAction({ order, kind, title });
                 return (
-                    <article key={order._id} className="panel">
+                    <article key={order._id} className="panel order-card">
                         <div className="flex justify-between flex-wrap gap-3">
                             <div>
                                 <p className="text-sm">
@@ -183,12 +183,12 @@ export function AdminOrders() {
                                     {order.productSnapshot.productName} × {order.quantity}
                                 </h2>
                                 <p>
-                                    {customer?.name} · {customer?.phone} · {order.fulfillmentMode}{" "}
-                                    {order.stockVariant}
+                                    {order.recordSnapshot?.customer.name || customer?.name} · {order.recordSnapshot?.customer.phone || customer?.phone} · {order.fulfillmentMode}{" "}
+                                    {order.stockVariant !== "default" && order.stockVariant}
                                 </p>
                             </div>
                             <div>
-                                <strong className="text-[#7c2638]">{stateLabel(order.state)}</strong>
+                                <strong className="inline-block text-sm text-[#7c2638] px-2 py-1 bg-[#f6ebe9] rounded-md">{stateLabel(order.state)}</strong>
                                 <p>
                                     {formatRupees(money.settledPaise)} received ·{" "}
                                     {formatRupees(money.outstandingPaise)} due
@@ -296,7 +296,7 @@ export function AdminOrders() {
                     Next
                 </button>
             </div>
-            {print && <PrintJobSheet order={print} onClose={() => setPrint(undefined)} />}
+            {print && <PrintJobSheet order={query.data?.data.find(job=>job._id === print._id) ?? print} onClose={() => setPrint(undefined)} />}
             {action && <ActionSheet {...action} close={() => setAction(undefined)} />}
         </section>
     );

@@ -20,7 +20,11 @@ export async function brevo(path: string, body?: unknown) {
     } catch {
         throw Error('unknown outcome');
     }
-    if (!response.ok) throw Error(response.status >= 500 ? 'unknown outcome' : 'Provider rejected request');
+    if (!response.ok) {
+        const errorBody = await response.text().catch(() => '');
+        console.error(`[BREVO ERROR] ${response.status} ${path}:`, errorBody);
+        throw Error(response.status >= 500 ? 'unknown outcome' : 'Provider rejected request');
+    }
     if (response.status === 204) return {};
     try {
         return await response.json();
@@ -39,8 +43,8 @@ export async function renderMessage(job: IEmailJob) {
             ? url + '/admin/enquiry/' + doc._id
             : url + '/admin/orders?q=' + encodeURIComponent(doc && 'orderNumber' in doc ? String(doc.orderNumber) : '')
         : doc
-          ? url + '/track/' + encodeURIComponent(doc.trackingToken)
-          : url + '/account/orders';
+            ? url + '/track/' + encodeURIComponent(doc.trackingToken)
+            : url + '/account/orders';
     const proof =
         doc && !job.legacy && !job.admin && job.subject.startsWith('Your proof')
             ? '<p><a href="' + e(url + '/account/orders/' + doc._id) + '">Review the private proof</a></p>'

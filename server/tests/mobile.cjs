@@ -210,9 +210,47 @@ module.exports = async function checkMobile({
             url + '/api/v1/records/export?format=csv&payment=Fully+Paid&state=COMPLETED',
         );
         assert.ok((await csv.text()).includes(job.orderNumber));
+        if (name === 'banner') {
+            await staff.getByRole('button', {name:'Job sheet'}).first().click();
+            const sheet = staff.locator('#print-job-sheet');
+            await sheet.waitFor();
+            assert.match(await sheet.innerText(), /Remaining: ₹0.00/);
+            await staff.emulateMedia({ media: 'print' });
+            assert.equal(await staff.locator('#root').isVisible(), false);
+            assert.equal(await sheet.isVisible(), true);
+            const sheetPdf = await staff.pdf({format:'A4'});
+            assert.ok(sheetPdf.length > 10000);
+            if (process.env.SCREENSHOT_DIR) {
+                const {writeFileSync} = require('node:fs');
+                writeFileSync(join(process.env.SCREENSHOT_DIR,'job.pdf'),sheetPdf);
+                writeFileSync(join(process.env.SCREENSHOT_DIR,'receipt.pdf'),await file.body());
+            }
+            const { PDFDocument } = require('pdf-lib');
+            assert.equal((await PDFDocument.load(sheetPdf)).getPageCount(), 1);
+            // This file-only order normally has no wording. Simulate a long brief in the same layout.
+            await sheet.locator('.job-content .job-checks').evaluate((checks) => {
+                const section = document.createElement('section');
+                section.innerHTML = '<h3>Print instructions</h3><dl class="grid sm:grid-cols-2"><div><dd></dd></div></dl>';
+                section.querySelector('dd').textContent = 'Long print instructions for multiple panels. '.repeat(400);
+                checks.before(section);
+            });
+            const longSheet = await staff.pdf({ format: 'A4' });
+            assert.ok((await PDFDocument.load(longSheet)).getPageCount() > 1);
+            await staff.emulateMedia({ media: 'screen' });
+            await staff.keyboard.press('Escape');
+            await sheet.waitFor({state:'hidden'});
+        }
         await check(name + '-paid');
     }
     try {
+        const oldOffers = await fetch(url + '/offers', { redirect:'manual' });
+        assert.equal(oldOffers.status,308);
+        assert.equal(oldOffers.headers.get('location'),'/catalog');
+        for(const route of ['about','privacy','terms','shipping','refunds']) {
+            const html = await (await fetch(url + '/' + route)).text();
+            assert.match(html, /<h1[^>]*>/);
+            assert.doesNotMatch(html, /href="\/offers"/);
+        }
         await page.goto(url + '/products/flex-banner?intent=custom');
         await page.getByLabel('Enter custom dimensions').check();
         await page.getByLabel('Width', { exact: true }).fill('4');
@@ -380,6 +418,19 @@ module.exports = async function checkMobile({
         await page.locator('a[href="/products/letterhead"]').first().click();
         await page.getByLabel('Paper (GSM)').selectOption('120');
         await check('configure');
+        assert.equal(await button('100').count(), 0, 'Do not suggest more than remaining stock');
+        await page.getByLabel('Quantity', {exact:true}).fill('101');
+        await page.getByText('Choose a smaller quantity', {exact:false}).waitFor();
+        assert.ok(await button('Choose design').isDisabled());
+        await button('10').click();
+        await button('Apply FREE100').click();
+        await page.getByText('Applied FREE100.', { exact:false }).waitFor();
+        await button('Remove FREE100').click();
+        await page.getByLabel('Offer code (optional)').fill('EXPIRED');
+        await button('Apply code').click();
+        await page.getByText('Coupon is invalid', {exact:false}).waitFor();
+        assert.equal(await button('Choose design').isDisabled(),true);
+        await button('Clear').click();
         await button('Choose design').click();
         await button('Upload artwork').click();
         await page
@@ -389,7 +440,11 @@ module.exports = async function checkMobile({
         await page.getByLabel('Full name').fill('Test Print');
         await page.getByLabel('WhatsApp or phone').fill('9876543210');
         await button('Review order').click();
+        await button('Apply FREE100').click();
+        await page.getByText('Applied FREE100.',{exact:false}).waitFor();
+        assert.match(await page.locator('.checkout-action').innerText(), /₹0.00/);
         await check('review');
+        await button('Remove FREE100').click();
         await button('Place order').click();
         await page.getByText('Pay advance securely').waitFor();
         await check('order');
@@ -406,6 +461,35 @@ module.exports = async function checkMobile({
         await button('Cancel order').first().click();
         await page.getByRole('dialog').waitFor();
         await check('sheet');
+        await page.goto(url + '/admin/catalog');
+        await page.getByLabel('Search products').fill('Letterhead');
+        await page.getByRole('link',{name:'Print setup',exact:true}).waitFor();
+        await check('admin-catalog');
+        await page.getByRole('link',{name:'Print setup',exact:true}).click();
+        await page.getByLabel('Choose a product').waitFor();
+        assert.equal(await button('Edit print options').count(),1);
+        assert.match(await page.locator('.admin-catalog').innerText(), /Letterhead/);
+        await check('print-options');
+        await page.locator('summary').filter({hasText:'Photos, sizes, prices and questions'}).click();
+        await page.locator('summary').filter({hasText:'Sizes, materials & prices'}).click();
+        await button('+ Add size or material').click();
+        const price = page.getByLabel('₹ each', {exact:true});
+        assert.equal(await price.inputValue(), '');
+        await page.getByLabel('Paper weight (GSM, optional)').fill('120');
+        await page.getByLabel('Stock name (default if untracked)').fill('ivory');
+        await price.fill('10.50');
+        await check('size-and-prices');
+        await button('Save product options').click();
+        await page.getByText('Product options saved.').waitFor();
+        const updated = await request('catalog/products/letterhead');
+        assert.equal(updated.printVariants[0].gsm, 120);
+        assert.equal(updated.printVariants[0].tiers[0].unitPricePaise, 1050);
+        await button('Stock').click();
+        await page.getByText('Stock levels').waitFor();
+        await check('stock');
+        await button('Templates').click();
+        await page.getByText('Design templates').waitFor();
+        await check('templates');
         await page.goto(url + '/admin/catalog?tab=print');
         await button('Edit print options').first().click();
         await page.getByLabel('Paper weights (GSM)').waitFor();
@@ -414,8 +498,16 @@ module.exports = async function checkMobile({
             route.fulfill({ body: webp, contentType: 'image/webp' }),
         );
         await page.goto(url + '/admin/settings');
+        await page.locator('summary').filter({hasText:'Shop details & About us'}).waitFor();
+        await check('settings');
+        await page.locator('summary').filter({hasText:'Shop details & About us'}).click();
         await page.getByLabel('Owner name', { exact: true }).fill('Test Studio Owner');
         await page.getByLabel('Years of printing experience').fill('17');
+        await page.getByLabel('Editor name').fill('Test Editor');
+        await page.getByLabel('About the studio').fill('Fixture studio information');
+        await page.locator('summary').filter({hasText:'Policies & customer rights'}).click();
+        await page.locator('textarea').filter({visible:true}).last().fill('Studio refund policy for a custom print.');
+        await page.locator('summary').filter({hasText:'Policies & customer rights'}).click();
         await page.getByLabel('Manager name', { exact: true }).fill('Test Studio Manager');
         await page
             .getByLabel('Manager photo', { exact: false })
@@ -425,6 +517,26 @@ module.exports = async function checkMobile({
         await check('portrait-preview');
         await button('Save website settings').click();
         await page.getByText('Changes saved successfully.').waitFor();
+        await button('Dismiss message').click();
+        await page.locator('summary').filter({hasText:'Checkout coupons'}).click();
+        await page.getByPlaceholder('EID15').fill('shop15');
+        await page.getByLabel('Percent', {exact: true}).fill('15');
+        await page.getByLabel('Total uses (optional)').fill('10');
+        await page.getByLabel('Maximum saving (₹, optional)').fill('50');
+        await button('Create coupon').click();
+        await page.getByText('15% off up to ₹50', {exact:false}).waitFor();
+        await check('admin-coupons');
+        const content = await (await page.request.get(url + '/api/v1/catalog/offers')).json();
+        const coupon = content.data.offers.find(item => item.code === 'SHOP15');
+        assert.equal(coupon.discountPercent, 15);
+        assert.equal(coupon.maximumDiscountPaise, 5000);
+        await page.goto(url + '/about');
+        await page.getByText('Fixture studio information').waitFor();
+        await page.getByText('Test Editor').waitFor();
+        await check('about');
+        await page.goto(url + '/refunds');
+        await page.getByText('Studio refund policy for a custom print.').waitFor();
+        await check('refunds');
         await page.goto(url);
         await page.locator('.studio-team').scrollIntoViewIfNeeded();
         await page.getByText('Test Studio Owner', { exact: true }).waitFor();

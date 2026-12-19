@@ -114,6 +114,19 @@ export const getCategories = async (_req: Request, res: Response, next: NextFunc
     }
 };
 
+async function productStock(productIds: mongoose.Types.ObjectId[]) {
+    const stock = new Map<string, { key: string; available: number }[]>();
+    const items = await InventoryItem.find({ productId: { $in: productIds } })
+        .select('productId variantKey onHandQuantity reservedQuantity').sort({ variantKey: 1 }).lean();
+    for (const item of items) {
+        const id = String(item.productId);
+        const rows = stock.get(id) ?? [];
+        rows.push({ key: item.variantKey, available: Math.max(0, item.onHandQuantity - item.reservedQuantity) });
+        stock.set(id, rows);
+    }
+    return stock;
+}
+
 export const getProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const activeCategories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
@@ -154,9 +167,10 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
         const hasMore = products.length > rawLimit;
         const pageProducts = hasMore ? products.slice(0, rawLimit) : products;
         const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
+        const stock = await productStock(pageProducts.map(p => p._id));
         const data = (pageProducts as unknown as IProduct[]).flatMap((product) => {
             const category = categoryById.get(product.categoryId.toString());
-            return category ? [productData(product, category)] : [];
+            return category ? [{...productData(product, category), variants: stock.get(String(product._id)) ?? []}] : [];
         });
         const lastProduct = pageProducts[pageProducts.length - 1];
         const nextCursor = hasMore && lastProduct
@@ -184,10 +198,11 @@ export const getRecentProducts = async (req:Request,res:Response,next:NextFuncti
         const ids=[...new Set(String(req.query.ids??'').slice(0,512).toLowerCase().split(',').filter(id=>mongoose.isObjectIdOrHexString(id)))].slice(0,4);
         const products=await Product.find({_id:{$in:ids},isActive:true}).lean();
         const categories=await Category.find({_id:{$in:products.map(p=>p.categoryId)},isActive:true}).lean();
+        const stock = await productStock(products.map(p => p._id));
         const data=ids.flatMap(id=>{
             const product=products.find(p=>String(p._id)===id);
             const category=categories.find(c=>String(c._id)===String(product?.categoryId));
-            return product&&category?[productData(product as unknown as IProduct,category as unknown as ICategory)]:[];
+            return product&&category?[{...productData(product as unknown as IProduct,category as unknown as ICategory), variants: stock.get(id) ?? []}]:[];
         });
         res.json({success:true,data});
     }catch(error){next(error)}
@@ -205,8 +220,7 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
             success: true,
             data: {
                 ...productData(product as unknown as IProduct, category as unknown as ICategory),
-                variants: (await InventoryItem.find({ productId: product._id }).sort({variantKey:1}).lean())
-                    .map(item => ({ key: item.variantKey, available: Math.max(0,item.onHandQuantity-item.reservedQuantity) })),
+                variants: (await productStock([product._id])).get(String(product._id)) ?? [],
             },
         });
     } catch (error) {
@@ -345,11 +359,23 @@ export const getOffers = async (_req: Request, res: Response, next: NextFunction
         res.status(200).json({
             success: true,
             data: {
-                hero: { title: site?.heroTitle, summary: site?.heroSummary },
+                hero: { title: site?.heroTitle, summary: site?.heroSummary, imageUrl: site?.heroImageUrl || undefined },
                 banner: banner?.couponCode && !couponPromotions.some(c => c.code === banner.couponCode) ? undefined : banner,
                 offers: couponPromotions,
                 shop: {
                     name: site?.shopName,
+                    email: site?.shopEmail || undefined,
+                    logoUrl: site?.shopLogoUrl || undefined,
+                    tagline: site?.tagline || undefined,
+                    editorName: site?.editorName || undefined,
+                    shopHours: site?.shopHours || undefined,
+                    aboutText: site?.aboutText || undefined,
+                    grievanceOfficer: site?.grievanceOfficer || undefined,
+                    grievanceEmail: site?.grievanceEmail || undefined,
+                    privacyPolicy: site?.privacyPolicy || undefined,
+                    termsPolicy: site?.termsPolicy || undefined,
+                    shippingPolicy: site?.shippingPolicy || undefined,
+                    refundPolicy: site?.refundPolicy || undefined,
                     phone: site?.shopPhone,
                     address: site?.shopAddress,
                     ownerName: site?.ownerName || undefined,
@@ -357,7 +383,7 @@ export const getOffers = async (_req: Request, res: Response, next: NextFunction
                     managerName: site?.managerName || undefined,
                     managerPhotoUrl: site?.managerPhotoUrl || undefined,
                 },
-                metadata: createCatalogMetadata(title, description, canonicalUrl('/offers')),
+                metadata: createCatalogMetadata(title, description, canonicalUrl('/catalog')),
             },
         });
     } catch (error) {

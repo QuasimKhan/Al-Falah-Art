@@ -34,6 +34,10 @@ The local rehearsal used generated records on a loopback MongoDB replica set, pr
 | --- | --- |
 | Catalog | Generated slugs, photo order, a stamp with its own wording, a poster with one authoritative size and an unavailable template-only item |
 | Checkout | Both Purple Card paths, an uploaded PDF, a multilingual wedding brief, custom banner dimensions across sign-in, stale price rejection, delivery changes and pickup |
+| Coupons | Admin creation of a capped percentage code, one-use exhaustion and release after a rename, rejection of an invalid code, applying and removing discounts at setup and review |
+| Storefront | Redirect from the retired Offers page, server rendering of all five shop information pages and admin changes to team and refund copy |
+| Print setup | Product search, direct setup link, a saved 120 GSM size with a ₹10.50 price, inherited production time and excess stock rejection |
+| Print output | A4 receipt and matching production job sheet, balance after counter and online payments, sign-off area and pagination with a long sample brief |
 | Payments | Concurrent verification and webhooks, failed and delayed captures, expiry, refunds, counter receipts, two browser sessions, reconnection and unrelated-session isolation |
 | Files | Mobile previews for JPEG, PNG, WebP and PDF, rejection of corrupted content, revoked local links and a missing file followed by a refreshed link |
 | Records | Saved letterhead, token renewal, denial of anonymous exports, PDF download, filtered CSV, order restoration and repeatable repair on a restored copy |
@@ -45,5 +49,6 @@ The local rehearsal used generated records on a loopback MongoDB replica set, pr
 - [ ] Build and smoke-test both production images in CI. Validate Nginx on the host. Preserve token-free access logs, unbuffered event delivery, the 20-second heartbeat and the 102 MB request limit.
 - [ ] Back up and restore a staging snapshot. Follow the [settlement checks](ADMIN_OPERATIONS.md#reconcile-receipts) for orders and enquiries before using payment filters on historical records. Resolve ambiguous receipts and index conflicts against the provider. Keep the original dump.
 - [ ] Verify Google sign-in, authenticated Cloudinary download links, a real shop logo on the receipt, and a Razorpay test capture with the staging webhook. Test the shop's delivery settings, contact details and promised dates.
-- [ ] Verify the Brevo sender, admin inbox, suppression webhook and dedicated campaign folder. Use consenting test recipients only. Check provider history before retrying any uncertain delivery.
+- [ ] Review the public contact and grievance details, delivery promises, privacy notice, return costs, cancellation and refund terms with the shop owner and adviser.
+- [ ] Verify the Brevo sender and admin inbox. For promotional campaigns, check contact blocklist permissions and the dedicated campaign folder. Use consenting test recipients only. Check provider history before retrying any uncertain delivery.
 - [ ] Confirm rollback image tags and reconcile in-flight transactions and queued messages before any rollback.

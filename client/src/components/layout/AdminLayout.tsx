@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Link, NavLink, Navigate, Outlet } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import {
     ArrowLeft,
     ClipboardList,
@@ -25,6 +25,7 @@ const adminNavigation = [
 ];
 
 export const AdminLayout = () => {
+    const {pathname} = useLocation();
     const { user, isAuthenticated, isLoading, checkAuth, logout } = useAuthStore();
 
     useEffect(() => {
@@ -93,9 +94,9 @@ export const AdminLayout = () => {
                 </div>
             </aside>
 
-            <main className="min-w-0 flex-1">
+            <main className="admin-main min-w-0 flex-1">
                 <header className="sticky top-0 z-20 hidden lg:flex min-h-14 items-center justify-between gap-4 border-b border-[#e5dace] bg-[#fbf8f2]/95 px-4 backdrop-blur sm:px-8 lg:min-h-16">
-                    <div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8c624a]">Al-Falah Art</p><h1 className="font-serif text-base text-[#3e332a] sm:text-lg">Studio workspace</h1></div>
+                    <div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8c624a]">Studio admin</p><span className="text-sm font-semibold">{adminNavigation.find(item=>item.to === pathname)?.label || "Orders"}</span></div>
                     <p className="hidden max-w-56 truncate text-right text-xs text-[#766a5e] sm:block">{user?.name || user?.email}</p>
                 </header>
                 <div className="p-4 sm:p-6 lg:p-8">

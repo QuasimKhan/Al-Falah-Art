@@ -19,8 +19,10 @@ export async function lockOrder(id: string | Types.ObjectId, session: ClientSess
 
 export async function clearCommitments(order: IOrder, session: ClientSession) {
     if (order.couponSnapshot) {
+        // Codes can be renamed. Older orders only recorded the original code.
+        const { couponId, code } = order.couponSnapshot;
         await Coupon.updateOne(
-            { code: order.couponSnapshot.code, redemptionCount: { $gt: 0 } },
+            { ...(couponId ? { _id: couponId } : { code }), redemptionCount: { $gt: 0 } },
             { $inc: { redemptionCount: -1 } },
             { session },
         );

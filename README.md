@@ -4,7 +4,7 @@ Mobile-first custom printing and design ordering for wedding invitations, poster
 
 ## Architecture
 
-- **Web:** React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind, and React Hook Form. Public product, catalog, and offer routes are rendered on the server by `client/server.mjs` for crawlable product content. Product images are managed with their catalog products and shown alongside them. The same app hydrates in the browser.
+- **Web:** React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind, and React Hook Form. The home, product, catalog, About and policy pages render on the server in `client/server.mjs`. Customers can apply coupons during print setup or order review. Old `/offers` links redirect to the catalog. Product images are managed with their catalog products and shown alongside them. The same app hydrates in the browser.
 - **API:** Node.js, TypeScript, Express, Mongoose, Google OAuth/Passport, cookie JWT sessions, CSRF checks, Cloudinary private assets, and Razorpay.
 - **Database:** MongoDB. Local Compose starts a single-node replica set so order/payment transactions work. Production connects to MongoDB Atlas.
 - The API verifies Razorpay checkout signatures and captures, processes signed webhooks and reconciles pending attempts. Online and counter payments use integer paise. See [payment recovery and historical data checks](docs/ADMIN_OPERATIONS.md#reconcile-receipts).
@@ -16,7 +16,7 @@ Mobile-first custom printing and design ordering for wedding invitations, poster
 client/src/components/    Shared layout, catalog and form controls
 client/src/pages/         Public, customer and admin screens
 client/src/lib/           API contracts and presentation helpers
-client/src/server.mjs     SSR and static web server
+client/server.mjs         SSR and static web server
 server/src/controllers/   HTTP handlers
 server/src/services/      Pricing, order state, forms and communications
 server/src/models/        Mongoose domain records

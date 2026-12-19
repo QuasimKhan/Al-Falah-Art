@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { PrintIllustration } from "./PrintIllustration";
 import { ImageOff } from "lucide-react";
 
 interface ProductImageProps {
     src?: string;
     alt: string;
     className?: string;
+    illustration?: string;
 }
 
-export function ProductImage({ src, alt, className = "" }: ProductImageProps) {
+export function ProductImage({ src, alt, illustration, className = "" }: ProductImageProps) {
     const [failed, setFailed] = useState<string>();
 
     return (
@@ -22,6 +24,8 @@ export function ProductImage({ src, alt, className = "" }: ProductImageProps) {
                     loading="lazy"
                     onError={() => setFailed(src)}
                 />
+            ) : illustration ? (
+                <PrintIllustration name={illustration} />
             ) : (
                 <div
                     role="img"

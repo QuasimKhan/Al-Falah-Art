@@ -65,28 +65,6 @@ router.all('/unsubscribe/:token', async (req, res) => {
     if (customer?.consentedEmail) await suppress(customer.consentedEmail);
     res.type('text').send('You have unsubscribed from offers. Order updates are unchanged.');
 });
-router.post('/suppression', async (req, res) => {
-    if (!env.BREVO_WEBHOOK_SECRET || !same(req.get('Authorization') || '', 'Bearer ' + env.BREVO_WEBHOOK_SECRET))
-        throw new AppError('Unauthorized', 401);
-    const rows = Array.isArray(req.body) ? req.body : [req.body];
-    for (const row of rows) {
-        const address = z.string().email().safeParse(row?.email);
-        if (
-            address.success &&
-            [
-                'unsubscribed',
-                'unsubscribe',
-                'spam',
-                'complaint',
-                'hard_bounce',
-                'hardbounce',
-                'contact_deleted',
-            ].includes(String(row.event).toLowerCase())
-        )
-            await suppress(address.data.toLowerCase());
-    }
-    res.sendStatus(204);
-});
 export async function audience() {
     const addresses = await Customer.find({
         emailOptIn: true,
@@ -143,10 +121,10 @@ router.post('/campaigns/:id/send', requireCsrf, async (req, res) => {
     if (
         !env.BREVO_API_KEY ||
         !env.BREVO_SENDER_EMAIL ||
-        !env.BREVO_WEBHOOK_SECRET ||
+        Number(env.BREVO_FOLDER_ID) < 1 ||
         !Number.isSafeInteger(Number(env.BREVO_FOLDER_ID))
     )
-        throw new AppError('Configure Brevo sender, folder and suppression webhook before sending offers', 503);
+        throw new AppError('Configure Brevo sender and a valid campaign folder before sending offers', 503);
     const recipients = await audience();
     if (!recipients.length) throw new AppError('There are no opted-in recipients', 409);
     const campaign = await Campaign.findOneAndUpdate(
@@ -185,6 +163,10 @@ export async function dispatchCampaign() {
         await job.save();
         for (const email of recipients) {
             await brevo('/contacts', { email, listIds: [list.id], updateEnabled: true });
+            // Read the provider's current marketing blocklist without resetting it on upsert.
+            const contact = await brevo('/contacts/' + encodeURIComponent(email));
+            if (typeof contact.emailBlacklisted !== 'boolean') throw Error('Contact status unavailable');
+            if (contact.emailBlacklisted) await suppress(email);
         }
         const htmlContent =
             '<div style="max-width:540px;margin:auto;padding:24px;font:16px/1.6 sans-serif" dir="auto"><h2>' +

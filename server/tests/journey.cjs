@@ -141,6 +141,14 @@ async function run() {
     const server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const url = 'http://127.0.0.1:' + server.address().port;
+    for (const cookie of ['', '; al-falah.csrf=expired']) {
+        const session = await fetch(url + '/api/v1/auth/me', {
+            headers: { cookie: 'jwt=' + customer.jwt + cookie },
+        });
+        assert.equal(session.status, 200);
+        assert.match(session.headers.get('set-cookie'), /al-falah\.csrf=.+/);
+        assert.match(session.headers.get('cache-control'), /no-store/);
+    }
     async function request(path, body, user = customer, expected = 200, method = body ? 'POST' : 'GET', extra = {}) {
         const form = body instanceof FormData;
         const response = await fetch(url + '/api/v1/' + path, {
@@ -161,6 +169,11 @@ async function run() {
         );
         return result.data;
     }
+    const initialShop = await request('admin/site-settings', undefined, admin);
+    const expectedVersion = initialShop.__v ?? 0;
+    await request('admin/site-settings', { expectedVersion, shopHours: '10 am – 6 pm' }, admin, 200, 'PUT');
+    await request('admin/site-settings', { expectedVersion, shopHours: 'Stale data' }, admin, 409, 'PUT');
+    assert.equal((await request('admin/site-settings', undefined, admin)).shopHours, '10 am – 6 pm');
     const document = await require('pdf-lib').PDFDocument.create();
     document.addPage();
     const pdf = await document.save();
@@ -237,11 +250,17 @@ async function run() {
     assert.ok(template._id);
     const coupon = await mongoose.models.Coupon.create({
         code: 'FREE100',
+        maxRedemptions: 1,
         discountType: 'percentage',
         discountValue: 100,
         validFrom: new Date(0),
         validUntil: new Date(Date.now() + 3600000),
     });
+    const listed = (await request('admin/coupons', undefined, admin)).find(item => item.code === 'FREE100');
+    assert.equal(listed.discountPercent, 100);
+    assert.equal(listed.discountValue, undefined);
+    const available = async () => (await request('catalog/offers')).offers.some(item=>item.code==='FREE100');
+    assert.equal(await available(), true);
     const free = await request(
         'orders',
         {
@@ -264,11 +283,15 @@ async function run() {
         { 'Idempotency-Key': randomUUID() },
     );
     assert.equal(free.state, 'ARTWORK_REVIEW');
+    assert.equal(await available(), false);
     assert.equal((await mongoose.models.Coupon.findById(coupon.id)).redemptionCount, 1);
     assert.ok((await request('admin/orders/' + free.id + '/template/url', undefined, admin)).url);
+    await request('admin/coupons/' + coupon.id, { code: 'RENAMED' }, admin, 200, 'PUT');
     await request('orders/' + free.id + '/cancel', { note: 'Test cancellation' });
     await change(free.id, 'CANCELLED');
     assert.equal((await mongoose.models.Coupon.findById(coupon.id)).redemptionCount, 0);
+    await request('admin/coupons/' + coupon.id, { code: 'FREE100' }, admin, 200, 'PUT');
+    assert.equal(await available(), true);
     const legacy = await mongoose.models.Enquiry.create({
         customerId: (await Order.findById(free.id)).customerId,
         productId: product.id,
@@ -573,6 +596,7 @@ async function run() {
             join(__dirname, '../../scripts/check-web.sh'),
             ['http://127.0.0.1:' + web],
         );
+        await request('admin/site-settings', { shopName: 'Al-Falah Art' }, admin, 200, 'PUT');
         await require('./mobile.cjs')({
             url,
             customer,

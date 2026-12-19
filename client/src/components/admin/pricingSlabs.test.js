@@ -17,3 +17,7 @@ test("rejects overlapping, unordered, malformed, and non-final open-ended tiers"
     assert.equal(parsePricingSlabs([{ minQty: "200", maxQty: "", unitPriceRupees: "1" }, { minQty: "300", maxQty: "", unitPriceRupees: "1" }]), null);
     assert.equal(parsePricingSlabs([{ minQty: "bad", maxQty: "", unitPriceRupees: "1" }]), null);
 });
+
+test("an empty unit price does not silently make printing free", () => {
+    assert.equal(parsePricingSlabs([{ minQty: "1", maxQty: "", unitPriceRupees: "" }]), null);
+});

@@ -53,3 +53,13 @@ test('rejects unavailable products, uncovered quantities, and expired coupons', 
     assert.throws(() => calculateOrderPrice({ product: { isActive: true, pricingSlabs: [{ minQty: 100, unitPricePaise: 1 }] }, quantity: 1, fulfillmentMode: 'pickup', settings }), /No price/);
     assert.throws(() => calculateOrderPrice({ product: { isActive: true, pricingSlabs: [{ minQty: 1, unitPricePaise: 1 }] }, quantity: 1, fulfillmentMode: 'pickup', coupon: { code: 'OLD', isActive: true, discountType: 'fixed', discountValue: 1, minimumSubtotalPaise: 0, validFrom: new Date('2020-01-01'), validUntil: new Date('2021-01-01'), redemptionCount: 0 }, settings, now: new Date('2026-11-20') }), /invalid, expired/);
 });
+
+test('discounts round to paise and expire at the exact end of the coupon window', () => {
+    const coupon = { code: 'HALF', isActive: true, discountType: 'percentage' as const, discountValue: 50,
+        minimumSubtotalPaise: 101, validFrom: new Date(100), validUntil: new Date(200), redemptionCount: 0 };
+    const input = { product: { isActive: true, pricingSlabs: [{ minQty: 1, unitPricePaise: 101 }] },
+        coupon, settings, quantity: 1, fulfillmentMode: 'pickup' as const, now: new Date(100) };
+    assert.equal(calculateOrderPrice(input).discountPaise, 51);
+    assert.throws(() => calculateOrderPrice({...input, now: new Date(200)}), /expired/);
+    assert.throws(() => calculateOrderPrice({...input, coupon: {...coupon,minimumSubtotalPaise:102}}), /minimum/);
+});

@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     categoryCreateSchema,
+    categoryUpdateSchema,
+    couponUpdateSchema,
+    sampleUpdateSchema,
+    productUpdateSchema,
+    templateUpdateSchema,
     couponCreateSchema,
     couponInputToModel,
     evaluateCouponEligibility,
@@ -175,4 +180,17 @@ test('site settings reject invalid banner windows and delivery limits', () => {
     assert.equal(settingsUpdateSchema.safeParse({
         offerBanner: { isEnabled: false },
     }).success, true);
+});
+
+test('editing a catalog field leaves publication, family, tags and template questions unchanged', () => {
+    for (const [schema, patch] of [
+        [categoryUpdateSchema, { name: 'Updated' }],
+        [productUpdateSchema, { estimatedDays: 2 }],
+        [sampleUpdateSchema, { title: 'New title' }],
+        [templateUpdateSchema, { isActive: false }],
+        [couponUpdateSchema, { maxRedemptions: 12 }],
+    ] as const) {
+        assert.deepEqual(schema.parse(patch), patch);
+        assert.equal(schema.safeParse({}).success, false);
+    }
 });

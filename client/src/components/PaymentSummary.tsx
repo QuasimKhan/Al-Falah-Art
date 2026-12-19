@@ -1,6 +1,9 @@
+import { apiBase } from "../lib/axios";
 import { formatRupees } from "../lib/catalog";
 
 type RecordSummary = {
+    state?: string;
+    status?: string;
     trackingToken?: string;
     estimatedReadyDate?: string;
     estimatedDeliveryDate?: string;
@@ -22,6 +25,7 @@ type RecordSummary = {
     }[];
 };
 export function PaymentSummary({ order }: { order: RecordSummary }) {
+    const closed = ["CANCELLED", "REFUNDED", "REFUND_PENDING", "REFUND PENDING", "Cancelled"].includes(order.state || order.status || "");
     const pickup = order.fulfillmentMode === "pickup" || order.deliveryMode === "Pickup";
     const charge =
         order.priceSnapshot?.deliveryChargePaise ??
@@ -45,7 +49,7 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
                             : "bg-amber-100 text-amber-950")
                     }
                 >
-                    {order.paymentStatus || "Checking payment"}
+                    {closed ? (order.state || order.status)?.replaceAll("_"," ") : order.paymentStatus || "Checking payment"}
                 </strong>
             </div>
             <dl className="flex flex-wrap justify-between gap-2 py-3 tabular-nums">
@@ -61,7 +65,7 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
                     {order.printChoice.label} · {order.printChoice.basis}
                 </p>
             )}
-            {order.estimatedReadyDate && (
+            {!closed && order.estimatedReadyDate && (
                 <p>
                     Ready by {order.estimatedReadyDate}
                     {order.estimatedDeliveryDate && " · Delivery by " + order.estimatedDeliveryDate}
@@ -91,7 +95,7 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
 
 export function ReceiptLinks({ token }: { token: string }) {
     const url =
-        (import.meta.env.VITE_API_URL || "http://localhost:5000/api") +
+        apiBase +
         "/v1/records/receipt/" +
         encodeURIComponent(token);
     return (

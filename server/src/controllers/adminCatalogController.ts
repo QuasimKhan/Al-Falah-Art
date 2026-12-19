@@ -50,6 +50,9 @@ function parseId(value: unknown): string {
 
 function normalizeError(error: unknown): unknown {
     if (error instanceof AppError) return error;
+    if (error instanceof mongoose.Error.VersionError) {
+        return new AppError('This record changed in another session. Reload it before saving your changes.', 409);
+    }
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
         return new AppError('A record with that slug or coupon code already exists', 409);
     }
@@ -85,7 +88,10 @@ function crudHandlers(
     transform = (data: Record<string, unknown>) => data,
 ) {
     return {
-        list: endpoint(async () => ({ data: await model.find({}).sort({ updatedAt: -1 }).lean() })),
+        list: endpoint(async () => {
+            const records = await model.find({}).sort({ updatedAt: -1 }).lean();
+            return { data: model === Coupon ? records.map(couponForClient) : records };
+        }),
         get: endpoint(async (req) => {
             const record = await model.findById(parseId(req.params.id)).lean();
             if (!record) throw new AppError('Record not found', 404);
@@ -362,6 +368,10 @@ export const uploadCatalogImage: RequestHandler = endpoint(async (req) => {
 export const updateAdminSiteSettings: RequestHandler = endpoint(async (req) => {
     const data = parseBody(settingsUpdateSchema, req.body);
     const settings = await getSiteSettingsSingleton();
+    if (data.expectedVersion !== undefined && data.expectedVersion !== (settings.__v ?? 0)) {
+        throw new AppError('Shop settings changed in another session. Reload and review before saving.', 409);
+    }
+    delete data.expectedVersion;
     const banner = data.offerBanner as Record<string, unknown> | undefined;
     delete data.offerBanner;
     if (data.maximumDeliveryChargePaise === null) {

@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '../utils/AppError';
 import { serverEnvironment } from '../config/env';
-import { clearAuthCookies, authCookieOptions, setCsrfCookie } from '../auth/cookies';
-import { createCsrfToken, normalizeClientReturnTo, signAppToken } from '../auth/authService';
+import { clearAuthCookies, authCookieOptions, setCsrfCookie, CSRF_COOKIE_NAME } from '../auth/cookies';
+import { createCsrfToken, verifyCsrfToken, normalizeClientReturnTo, signAppToken } from '../auth/authService';
 
 export const logoutAdmin = (req: Request, res: Response, next: NextFunction) => {
     const finishLogout = (error?: Error) => {
@@ -45,7 +45,13 @@ export const completeGoogleSignIn = (req: Request, res: Response, next: NextFunc
 };
 
 export const getMe = (req: Request, res: Response) => {
+    res.set('Cache-Control', 'private, no-store');
     if (req.user) {
+        const userId = req.user._id.toString();
+        const csrf = req.cookies?.[CSRF_COOKIE_NAME];
+        if (typeof csrf !== 'string' || !verifyCsrfToken(csrf, userId, serverEnvironment.csrfSecret)) {
+            setCsrfCookie(res, createCsrfToken(userId, serverEnvironment.csrfSecret));
+        }
         res.json({
             success: true,
             data: {

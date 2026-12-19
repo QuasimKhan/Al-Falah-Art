@@ -86,6 +86,7 @@ export function Catalog() {
     const selectedCategory = categories.data?.find((category) => category.slug === categorySlug);
     useEffect(() => {
         setPageMetadata({
+            canonicalUrl: location.origin + "/catalog",
             title: selectedCategory?.name || "Print catalog",
             description:
                 selectedCategory?.description || "Browse print sizes, quantity pricing and design options.",
@@ -97,7 +98,7 @@ export function Catalog() {
         const category = values.category ?? categorySlug;
         const query = values.q ?? searchTerm;
         const nextSort = values.sort ?? sort;
-        if(searchParams.get('intent')==='custom')next.intent='custom';
+        if (searchParams.get("intent") === "custom") next.intent = "custom";
         if (category) next.category = category;
         if (query) next.q = query;
         if (nextSort !== "name_asc") next.sort = nextSort;
@@ -112,27 +113,24 @@ export function Catalog() {
             className="min-h-[70vh] bg-[#fbf8f2] text-[#29231f]"
         >
             <section className="border-b border-[#e8ded2] bg-[#f1e9de]">
-                <div className="mx-auto max-w-7xl px-5 py-6 sm:px-8 sm:py-10">
-                    <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">
-                        {t("Browse print products", "प्रिंट चुनें", "پرنٹ منتخب کریں")}
-                    </p>
-                    <h1 className="mt-2 font-serif text-4xl sm:text-5xl">
+                <div className="mx-auto max-w-7xl px-5 py-4 sm:px-8 sm:py-7">
+                    <h1 className="font-serif font-semibold text-4xl sm:text-5xl">
                         {selectedCategory?.localizedName?.[locale] ||
                             selectedCategory?.name ||
-                            t("The print catalog", "प्रिंट कैटलॉग", "پرنٹ کیٹلاگ")}
+                            t("Print catalog", "प्रिंट कैटलॉग", "پرنٹ کیٹلاگ")}
                     </h1>
-                    <p className="mt-3 max-w-2xl text-[#6c6156]">
+                    <p className="mt-1 max-w-2xl text-sm text-[#6c6156]">
                         {t(
-                            "Choose a print to see sizes, paper options and quantity pricing.",
+                            "Select a product for sizes, prices and delivery dates.",
                             "आकार, कागज़ और कीमत देखने के लिए प्रिंट चुनें।",
                             "سائز، کاغذ اور قیمت دیکھنے کے لیے پرنٹ منتخب کریں۔",
                         )}
                     </p>
                 </div>
             </section>
-            <div className="mx-auto grid max-w-7xl grid-cols-1 gap-5 px-4 py-6 sm:px-8 lg:grid-cols-[220px_1fr]">
+            <div className="mx-auto grid max-w-7xl grid-cols-1 gap-3 sm:gap-5 px-4 py-4 sm:px-8 lg:grid-cols-[220px_minmax(0,1fr)]">
                 <aside className="min-w-0">
-                    <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[#4b4037]">
+                    <div className="mb-3 hidden lg:flex items-center gap-2 text-sm font-semibold text-[#4b4037]">
                         <SlidersHorizontal className="h-4 w-4" /> {t("Categories", "श्रेणियाँ", "اقسام")}
                     </div>
                     <nav className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible">

@@ -7,7 +7,7 @@ const optionalPort = z.coerce.number().int().min(1).max(65535).optional();
 const environmentSchema = z.object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
-    CLIENT_URL: z.string().url().default('http://localhost:5173'),
+    CLIENT_URL: z.string().url().default('http://localhost:5173').transform(url => url.replace(/\/+$/, '')),
     MONGO_URI: z.string().trim().regex(/^mongodb(?:\+srv)?:\/\//, 'must be a MongoDB connection URI'),
     JWT_SECRET: z.string().min(32, 'must contain at least 32 characters'),
     CSRF_SECRET: z.string().min(32, 'must contain at least 32 characters').optional(),
@@ -27,12 +27,13 @@ const environmentSchema = z.object({
     RAZORPAY_WEBHOOK_SECRET: optionalText,
 
     BREVO_API_KEY:optionalMail,BREVO_SENDER_EMAIL:optionalMail,BREVO_SENDER_NAME:optionalMail,
-    BREVO_WEBHOOK_SECRET:optionalMail,BREVO_FOLDER_ID:optionalMail,EMAIL_TRANSPORT:optionalMail,
-    SMTP_HOST: optionalText,
-    SMTP_PORT: optionalPort,
-    SMTP_USER: optionalText,
-    SMTP_PASSWORD: optionalText,
-    SMTP_FROM: optionalText,
+    BREVO_FOLDER_ID: optionalMail,
+    EMAIL_TRANSPORT: optionalMail,
+    SMTP_HOST: optionalMail,
+    SMTP_PORT: z.preprocess(value => value === '' ? undefined : value, optionalPort),
+    SMTP_USER: optionalMail,
+    SMTP_PASSWORD: optionalMail,
+    SMTP_FROM: optionalMail,
 }).superRefine((value, context) => {
     const credentialGroups: Array<[string, Array<keyof typeof value>]> = [
         ['Google OAuth', ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_CALLBACK_URL', 'OAUTH_SESSION_SECRET']],

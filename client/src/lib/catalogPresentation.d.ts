@@ -11,3 +11,11 @@ export declare function sampleSelectionHref(sample: SelectableSample): string;
 export declare function availabilityAction(isActive: boolean): { label: "Hide" | "Show"; nextValue: boolean };
 export declare function collectionState<T>(items: T[] | undefined, isLoading: boolean, isError: boolean): "loading" | "error" | "items" | "empty";
 export declare function offerSummary(offer: { code: string; discountType: "percentage" | "fixed"; discountPercent?: number; discountPaise?: number }): string;
+
+import type { CatalogProduct, PricingSlab } from "./catalog";
+export declare function hasStock(product: CatalogProduct, key: string, quantity: number): boolean;
+export declare function startingPrint(product: CatalogProduct): {
+    tier: PricingSlab;
+    stockKey: string;
+    variantId?: string;
+} | undefined;

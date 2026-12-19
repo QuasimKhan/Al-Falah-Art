@@ -40,8 +40,13 @@ const categoryFields = {
     isActive: z.boolean().default(true),
 };
 export const categoryCreateSchema = z.object(categoryFields).strict();
+// Creation defaults must never overwrite omitted fields in partial updates.
 export const categoryUpdateSchema = z
-    .object(categoryFields)
+    .object({
+        ...categoryFields,
+        isActive: categoryFields.isActive.removeDefault(),
+        printFamily: categoryFields.printFamily.removeDefault(),
+    })
     .partial()
     .strict()
     .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
@@ -123,7 +128,7 @@ const variant = z
         backing: short.optional(),
         finish: short.optional(),
         color: short.optional(),
-        stockKey: short.min(1).toLowerCase(),
+        stockKey: short.min(1).max(64).toLowerCase(),
         sharedRatesFrom: short.optional(),
         tiers: pricingSlabs.refine(
             (rows) => rows.every((row) => Number.isSafeInteger(row.unitPricePaise)),
@@ -194,7 +199,7 @@ const productFields = {
 };
 export const productCreateSchema = z.object(productFields).strict();
 export const productUpdateSchema = z
-    .object(productFields)
+    .object({ ...productFields, isActive: productFields.isActive.removeDefault() })
     .partial()
     .strict()
     .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
@@ -241,8 +246,8 @@ export const templateUpdateSchema = z
     .object({
         title: templateFields.title.optional(),
         previewUrl: templateFields.previewUrl.optional(),
-        personalizationFields: templateFields.personalizationFields.optional(),
-        isActive: templateFields.isActive.optional(),
+        personalizationFields: templateFields.personalizationFields.removeDefault().optional(),
+        isActive: templateFields.isActive.removeDefault().optional(),
     })
     .strict()
     .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
@@ -276,7 +281,11 @@ export const sampleCreateSchema = z
     .strict()
     .refine((value) => Boolean(value.productId || value.categoryId), 'A sample must belong to a product or category');
 export const sampleUpdateSchema = z
-    .object(sampleFields)
+    .object({
+        ...sampleFields,
+        isActive: sampleFields.isActive.removeDefault(),
+        tags: sampleFields.tags.removeDefault(),
+    })
     .partial()
     .strict()
     .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
@@ -329,9 +338,8 @@ function validateCouponAmounts(value: Partial<z.infer<z.ZodObject<typeof couponF
 }
 export const couponCreateSchema = z.object(couponFields).strict().superRefine(validateCouponAmounts);
 export const couponUpdateSchema = z
-    .object({
-        ...Object.fromEntries(Object.entries(couponFields).map(([key, schema]) => [key, schema.optional()])),
-    })
+    .object({ ...couponFields, isActive: couponFields.isActive.removeDefault() })
+    .partial()
     .strict()
     .superRefine((value, context) => {
         validateCouponAmounts(value, context);
@@ -353,8 +361,8 @@ const bannerSchema = z
     .object({
         isEnabled: z.boolean().optional(),
         text: z.string().trim().max(300).optional(),
-        startsAt: z.coerce.date().optional(),
-        endsAt: z.coerce.date().optional(),
+        startsAt: z.coerce.date().nullable().optional(),
+        endsAt: z.coerce.date().nullable().optional(),
         couponCode: z.string().trim().toUpperCase().max(32).optional(),
     })
     .strict()
@@ -364,9 +372,20 @@ const bannerSchema = z
         }
     });
 const settingsFields = {
+    expectedVersion: z.number().int().nonnegative(),
     shopName: short.min(1),
     ownerName: short,
     ownerExperienceYears: z.number().int().min(0).max(100).nullable(),
+    editorName: z.string().trim().max(80),
+    shopHours: z.string().trim().max(160),
+    aboutText: z.string().trim().max(2000),
+    grievanceOfficer: z.string().trim().max(120),
+    privacyPolicy: z.string().trim().max(8000),
+    termsPolicy: z.string().trim().max(8000),
+    shippingPolicy: z.string().trim().max(8000),
+    refundPolicy: z.string().trim().max(8000),
+    grievanceEmail: z.union([z.string().trim().email().max(254), z.literal('')]),
+    heroImageUrl: z.union([httpsUrl.refine(url => url.length <= 2048), z.literal('')]),
     managerName: short,
     managerPhotoUrl: z.union([httpsUrl.refine(url=>url.length<=2048),z.literal('')]),
     shopLogoUrl: z.union([httpsUrl, z.literal('')]),
@@ -436,13 +455,13 @@ export function evaluateCouponEligibility(
         return { eligible: false, reason: 'invalid_subtotal' };
     if (!coupon.isActive) return { eligible: false, reason: 'inactive' };
     if (now < coupon.validFrom) return { eligible: false, reason: 'not_started' };
-    if (now > coupon.validUntil) return { eligible: false, reason: 'expired' };
+    if (now >= coupon.validUntil) return { eligible: false, reason: 'expired' };
     if (coupon.maxRedemptions !== undefined && coupon.redemptionCount >= coupon.maxRedemptions)
         return { eligible: false, reason: 'exhausted' };
     if (subtotalPaise < coupon.minimumSubtotalPaise) return { eligible: false, reason: 'minimum_not_met' };
     const calculated =
         coupon.discountType === 'percentage'
-            ? Math.floor((subtotalPaise * coupon.discountValue) / 100)
+            ? Math.round((subtotalPaise * coupon.discountValue) / 100)
             : coupon.discountValue;
     const capped = Math.min(calculated, coupon.maximumDiscountPaise ?? calculated, subtotalPaise);
     return { eligible: true, discountPaise: capped };

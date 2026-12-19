@@ -1,3 +1,4 @@
+import { evaluateCouponEligibility } from './catalogAdminContract';
 import { priceVariant, promises } from './variants';
 import { createHash } from 'node:crypto';
 import type { Quote, SizeChoice } from '../../../shared/print';
@@ -69,24 +70,13 @@ export function calculateOrderPrice(input: {
     let couponSnapshot: OrderPriceEstimate['couponSnapshot'];
     if (input.coupon) {
         const coupon = input.coupon;
-        const now = input.now ?? new Date();
-        if (
-            !coupon.isActive ||
-            coupon.validFrom > now ||
-            coupon.validUntil <= now ||
-            (coupon.maxRedemptions !== undefined && coupon.redemptionCount >= coupon.maxRedemptions)
-        ) {
+        const result = evaluateCouponEligibility(coupon, subtotalPaise, input.now);
+        if (!result.eligible) {
+            if (result.reason === 'minimum_not_met')
+                throw new AppError('Order does not meet this coupon’s minimum value', 400);
             throw new AppError('Coupon is invalid, expired, or fully redeemed', 400);
         }
-        if (subtotalPaise < coupon.minimumSubtotalPaise)
-            throw new AppError('Order does not meet this coupon’s minimum value', 400);
-        discountPaise =
-            coupon.discountType === 'fixed'
-                ? coupon.discountValue
-                : Math.round((subtotalPaise * coupon.discountValue) / 100);
-        if (coupon.maximumDiscountPaise !== undefined)
-            discountPaise = Math.min(discountPaise, coupon.maximumDiscountPaise);
-        discountPaise = Math.min(discountPaise, subtotalPaise);
+        discountPaise = result.discountPaise;
         couponSnapshot = { code: coupon.code, discountType: coupon.discountType, discountValue: coupon.discountValue };
     }
 

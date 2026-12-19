@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
+import InventoryItem from '../models/InventoryItem';
 import Category from '../models/Category';
 import Product from '../models/Product';
 import {
@@ -58,6 +59,16 @@ test('catalog cursors preserve stable sort keys and generate exclusive next-page
     assert.deepEqual(productSortOrder('newest'), { createdAt: -1, _id: -1 });
 });
 
+const findInventory = ((filter: { productId: { $in: mongoose.Types.ObjectId[] } }) => ({
+    select() { return this; },
+    sort() { return this; },
+    async lean() {
+        return filter.productId.$in.map(productId => ({
+            productId, variantKey: 'card', onHandQuantity: 50, reservedQuantity: 15,
+        }));
+    },
+})) as unknown as typeof InventoryItem.find;
+
 test('product list handler serves active products without an authenticated user', async () => {
     process.env.MONGO_URI ??= 'mongodb://127.0.0.1:27017/catalog-contract-test';
     process.env.JWT_SECRET ??= 'catalog-contract-test-secret-with-at-least-32-characters';
@@ -83,6 +94,8 @@ test('product list handler serves active products without an authenticated user'
     const hiddenProduct = { ...visibleProduct, _id: new mongoose.Types.ObjectId(), slug: 'hidden-card', isActive: false };
     const originalCategoryFind = Category.find;
     const originalProductFind = Product.find;
+    const originalInventoryFind = InventoryItem.find;
+    InventoryItem.find = findInventory;
     let receivedProductFilter: Record<string, unknown> | undefined;
 
     const query = <T>(rows: T[]) => ({
@@ -107,7 +120,7 @@ test('product list handler serves active products without an authenticated user'
 
     try {
         let statusCode = 0;
-        let responseBody: { data?: Array<{ slug: string; pricingSlabs: Array<{ unitPricePaise: number }> }> } | undefined;
+        let responseBody: { data?: Array<{ slug: string; variants: unknown[]; pricingSlabs: Array<{ unitPricePaise: number }> }> } | undefined;
         const response = {
             status(code: number) { statusCode = code; return this; },
             json(body: typeof responseBody) { responseBody = body; return this; },
@@ -124,10 +137,12 @@ test('product list handler serves active products without an authenticated user'
         assert.equal(receivedProductFilter?.isActive, true);
         assert.deepEqual(receivedProductFilter?.categoryId, { $in: [categoryId] });
         assert.deepEqual(responseBody?.data?.map((product) => product.slug), ['classic-card']);
+        assert.deepEqual(responseBody?.data?.[0].variants, [{key: 'card', available: 35}]);
         assert.equal(responseBody?.data?.[0].pricingSlabs[0].unitPricePaise, 2500);
     } finally {
         Category.find = originalCategoryFind;
         Product.find = originalProductFind;
+        InventoryItem.find = originalInventoryFind;
     }
 });
 
@@ -161,6 +176,8 @@ test('product list uses stable cursor pagination and returns a next-page token',
     };
     const originalCategoryFind = Category.find;
     const originalProductFind = Product.find;
+    const originalInventoryFind = InventoryItem.find;
+    InventoryItem.find = findInventory;
     const sortOrders: Array<Record<string, 1 | -1>> = [];
     const receivedFilters: Array<Record<string, unknown>> = [];
     const query = <T>(rows: T[]) => ({
@@ -210,6 +227,7 @@ test('product list uses stable cursor pagination and returns a next-page token',
     } finally {
         Category.find = originalCategoryFind;
         Product.find = originalProductFind;
+        InventoryItem.find = originalInventoryFind;
     }
 });
 

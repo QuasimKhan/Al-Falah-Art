@@ -30,3 +30,16 @@ test("escapes server data before embedding it in the HTML document", () => {
     assert.match(html, /\\u003c\/script>/);
     assert.equal((html.match(/<script>/g) ?? []).length, 1);
 });
+
+test("preserves dollar signs and punctuation in shop copy and hydration data", () => {
+    const text = "Design $& print · $' · $$";
+    const html = renderDocument('<head><title>Default</title></head><div id="root"></div>', {
+        title: text,
+        description: text,
+        initialData: { text },
+        contentHtml: "<p>" + text + "</p>",
+    });
+    assert.ok(html.includes(JSON.stringify({ text })));
+    assert.ok(html.includes("<p>" + text + "</p>"));
+    assert.ok(html.includes("Design $&amp; print · $&#39; · $$"));
+});

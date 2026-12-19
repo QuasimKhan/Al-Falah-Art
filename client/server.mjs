@@ -17,7 +17,7 @@ const mime = {
     '.woff2': 'font/woff2',
     '.ico': 'image/x-icon',
 };
-const { render } = await import(pathToFileURL(join(dist, 'server/entry-server.js')).href);
+const { render, shopPages } = await import(pathToFileURL(join(dist, 'server/entry-server.js')).href);
 const index = await readFile(join(dist, 'index.html'), 'utf8');
 
 const server = createServer(async (request, response) => {
@@ -29,7 +29,7 @@ const server = createServer(async (request, response) => {
         response.end('Invalid request');
         return;
     }
-    if (url.pathname === '/gallery') {
+    if (['/gallery', '/offers', '/offers/'].includes(url.pathname)) {
         response.writeHead(308, { location: '/catalog' });
         response.end();
         return;
@@ -53,7 +53,8 @@ const server = createServer(async (request, response) => {
     }
 
     const productMatch = url.pathname.match(/^\/products\/([^/]+)\/?$/);
-    if (productMatch || ['/', '/catalog', '/offers'].includes(url.pathname)) {
+    const shopPage = shopPages.find(page => page.path === url.pathname.replace(/\/$/, ''));
+    if (productMatch || shopPage || ['/', '/catalog'].includes(url.pathname)) {
         try {
             const initialData = {};
             let metadata = {
@@ -70,7 +71,11 @@ const server = createServer(async (request, response) => {
             const getData = async (path) => (await requestData(path))?.data;
             if (productMatch) {
                 const slug = decodeURIComponent(productMatch[1]);
-                const product = await getData(`/catalog/products/${encodeURIComponent(slug)}`);
+                const [product, storefront] = await Promise.all([
+                    getData(`/catalog/products/${encodeURIComponent(slug)}`),
+                    getData('/catalog/offers').catch(() => undefined),
+                ]);
+                initialData.storefront = storefront;
                 if (!product) {
                     const notFoundData = { product: { slug, value: null } };
                     const notFoundResult = render(`${url.pathname}${url.search}`, notFoundData);
@@ -108,10 +113,12 @@ const server = createServer(async (request, response) => {
                 const search = url.searchParams.get('q') || '';
                 const sort = url.searchParams.get('sort') || 'name_asc';
                 const params = new URLSearchParams({ category, search, sort, limit: '24' });
-                const [categories, products] = await Promise.all([
+                const [categories, products, storefront] = await Promise.all([
                     getData('/catalog/categories'),
                     requestData('/catalog/products?' + params),
+                    getData('/catalog/offers').catch(() => undefined),
                 ]);
+                initialData.storefront = storefront;
                 if (!categories || !products) throw new Error('Catalog is unavailable');
                 initialData.categories = categories;
                 initialData.products = {
@@ -136,13 +143,15 @@ const server = createServer(async (request, response) => {
                 if (products) initialData.featured = products;
                 if (storefront) initialData.storefront = storefront;
                 if (storefront?.hero?.title) metadata.title = storefront.hero.title;
-            } else if (url.pathname === '/offers') {
+            } else if (shopPage) {
+                metadata.title = shopPage.title;
+                metadata.description = shopPage.description;
                 initialData.storefront = await getData('/catalog/offers');
-                if (!initialData.storefront) throw new Error('Offers unavailable');
+                if (!initialData.storefront) throw new Error('Shop information unavailable');
             }
             const result = render(`${url.pathname}${url.search}`, initialData);
             const html = renderDocument(index, {
-                title: `${metadata.title} | Al-Falah Art`,
+                title: `${metadata.title} | ${initialData.storefront?.shop?.name || 'Al-Falah Art'}`,
                 description: metadata.description,
                 canonicalUrl: metadata.canonicalUrl,
                 initialData,
@@ -150,7 +159,7 @@ const server = createServer(async (request, response) => {
             });
             response.writeHead(200, {
                 'content-type': 'text/html; charset=utf-8',
-                'cache-control': 'public, max-age=60, stale-while-revalidate=300',
+                'cache-control': productMatch || shopPage ? 'no-cache' : 'public, max-age=60, stale-while-revalidate=300',
             });
             response.end(html);
             return;

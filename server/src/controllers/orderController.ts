@@ -1,3 +1,4 @@
+import { evaluateCouponEligibility } from '../services/catalogAdminContract';
 import { z } from 'zod';
 import SiteSettings from '../models/SiteSettings';
 import { identity } from '../services/identity';
@@ -495,6 +496,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     throw error;
                 }
 
+                let couponId: mongoose.Types.ObjectId | undefined;
                 if (estimate.couponSnapshot) {
                     const now = new Date();
                     const coupon = await Coupon.findOne({
@@ -506,12 +508,11 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                         discountType: estimate.couponSnapshot.discountType,
                         discountValue: estimate.couponSnapshot.discountValue,
                     }).session(session);
-                    if (
-                        !coupon ||
-                        (coupon.maxRedemptions !== undefined && coupon.redemptionCount >= coupon.maxRedemptions)
-                    ) {
+                    const eligibility = coupon && evaluateCouponEligibility(coupon, estimate.subtotalPaise, now);
+                    if (!coupon || !eligibility?.eligible || eligibility.discountPaise !== estimate.discountPaise) {
                         throw new AppError('Coupon is no longer available. Recalculate the order total.', 409);
                     }
+                    couponId = coupon._id;
                     const countCondition =
                         coupon.maxRedemptions === undefined
                             ? coupon.redemptionCount
@@ -578,7 +579,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                                 ? estimate.shippingWeightGrams * estimate.quantity
                                 : undefined,
                             shippingAddress: fulfillmentMode === 'courier' ? parsedShippingAddress : undefined,
-                            couponSnapshot: estimate.couponSnapshot,
+                            couponSnapshot: estimate.couponSnapshot ? { ...estimate.couponSnapshot, couponId } : undefined,
                             priceSnapshot: {
                                 currency: 'INR',
                                 unitPricePaise: estimate.unitPricePaise,

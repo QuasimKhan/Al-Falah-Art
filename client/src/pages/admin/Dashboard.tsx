@@ -1,7 +1,7 @@
-import {useLiveOrders} from "../../lib/liveOrders";
+import { useLiveOrders } from "../../lib/liveOrders";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Box, PackagePlus, Printer } from "lucide-react";
 import { apiClient } from "../../lib/axios";
 import { formatRupees } from "../../lib/catalog";
 import { queues } from "../../lib/workQueues";
@@ -67,38 +67,49 @@ export function Dashboard() {
         })),
         ...data.emails.map((i) => ({ id: i._id, kind: "email", title: i.subject, order: "" })),
     ];
+    const counts = queues.map(([name, states]) => ({
+        name,
+        states,
+        count: states.split(",").reduce((n, s) => n + (data.states[s] || 0), 0),
+    }));
+    const openJobs = counts.slice(0, -1).reduce((n, q) => n + q.count, 0);
     return (
         <div className="workroom">
-            <header className="flex justify-between flex-wrap gap-4 items-center">
+            <header className="flex justify-between flex-wrap gap-3 items-center">
                 <div>
-                    <p className="eyebrow">Studio dashboard</p>
                     <h1>Work queues</h1>
+                    <p className="mt-1 text-sm text-stone-600">
+                        {openJobs} open {openJobs === 1 ? "order" : "orders"}
+                    </p>
                 </div>
-                <div>
-                    Settled revenue · all time
-                    <strong className="block text-2xl">{formatRupees(data.revenue)}</strong>
+                <div className="text-sm text-stone-600">
+                    Settled · all time
+                    <strong className="block text-xl text-stone-900">{formatRupees(data.revenue)}</strong>
                 </div>
             </header>
-            <div className="grid gap-3 grid-cols-2 xl:grid-cols-4">
-                {queues.map(([name, states]) => (
-                    <Link
-                        key={name}
-                        to={"/admin/orders?state=" + states}
-                        className="rounded-2xl p-4 bg-white border border-[#e9ded0] hover:border-[#7c2638]"
-                    >
-                        <span className="flex justify-between items-center mb-2 text-[#7c2638]">
-                            <strong className="text-3xl">
-                                {states.split(",").reduce((n, s) => n + (data.states[s] || 0), 0)}
-                            </strong>
-                            <ArrowUpRight size={18} />
-                        </span>
-                        {name}
+            <div className="queue-list">
+                {counts.map(({ name, states, count }) => (
+                    <Link key={name} to={"/admin/orders?state=" + states} data-empty={!count}>
+                        <strong>{count}</strong>
+                        <span>{name}</span>
+                        <ArrowUpRight size={16} />
                     </Link>
                 ))}
             </div>
-            <Link className="secondary" to="/admin/catalog?tab=print">
-                {data.stock} stock variants at 10 units or fewer →
-            </Link>
+            <nav aria-label="Catalog shortcuts" className="admin-shortcuts">
+                <Link to="/admin/catalog?add=1">
+                    <PackagePlus size={18} />
+                    Add product
+                </Link>
+                <Link to="/admin/catalog?tab=print">
+                    <Printer size={18} />
+                    Print setup
+                </Link>
+                <Link to="/admin/catalog?tab=stock">
+                    <Box size={18} />
+                    {data.stock ? data.stock + " low stock" : "Stock"}
+                </Link>
+            </nav>
             {tasks.length > 0 && (
                 <section className="panel">
                     <h2>Needs attention</h2>
@@ -130,12 +141,21 @@ export function Dashboard() {
             )}
             <section className="panel">
                 <h2>Latest orders</h2>
+                {recent.isError && (
+                    <button onClick={() => void recent.refetch()}>Could not load orders. Retry</button>
+                )}
+                {recent.data && !recent.data.data.length && <p>New orders will appear here.</p>}
                 {recent.data?.data.slice(0, 5).map((o) => (
-                    <Link className="price-row" key={o._id} to={"/admin/orders?q=" + o._id}>
+                    <Link
+                        className="price-row text-sm border-b border-stone-200 pb-3"
+                        key={o._id}
+                        to={"/admin/orders?q=" + o._id}
+                    >
                         <span>
-                            {o.orderNumber} · {o.productSnapshot.productName} × {o.quantity}
+                            <small className="block text-stone-500">{o.orderNumber}</small>
+                            {o.productSnapshot.productName} × {o.quantity}
                         </span>
-                        <strong>{stateLabel(o.state)}</strong>
+                        <strong className="text-right text-xs text-[#79253a]">{stateLabel(o.state)}</strong>
                     </Link>
                 ))}
                 <Link to="/admin/orders" className="primary">

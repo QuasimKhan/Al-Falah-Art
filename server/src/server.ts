@@ -47,6 +47,7 @@ app.use((req, res, next) => {
     const requestId = randomUUID();
     const start = Date.now();
     res.setHeader('X-Request-ID', requestId);
+    if (!req.path.startsWith('/api/v1/catalog/')) res.set('Cache-Control', 'private, no-store');
     res.on('finish', () =>
         console.log(
             JSON.stringify({
@@ -146,8 +147,13 @@ async function startServer() {
         }
     }, 5000).unref();
 
+    let delivering = false;
     const emailWorker = setInterval(() => {
-        void deliverPendingEmails().catch((error) => console.error('[EMAIL_OUTBOX]', error));
+        if (delivering) return;
+        delivering = true;
+        void deliverPendingEmails()
+            .catch(() => console.error('[EMAIL_OUTBOX]'))
+            .finally(() => { delivering = false; });
     }, 30_000);
     emailWorker.unref();
 

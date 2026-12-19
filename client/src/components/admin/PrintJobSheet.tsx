@@ -1,9 +1,23 @@
+import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { stateLabel } from "../../lib/studio";
+import { formatRupees as money } from "../../lib/catalog";
 import { PrivateFile } from "../ArtworkPreview";
 import { X } from "lucide-react";
 import { Button } from "../ui/button";
 
 export type PrintJobOrder = {
     _id: string;
+    recordSnapshot?: {
+        shop: { shopName?: string; shopPhone?: string; shopLogoUrl?: string };
+        customer: { name?: string; phone?: string; email?: string };
+    };
+    paymentSummary: { settledPaise: number; outstandingPaise: number };
+    latestProof?: { version: number; customerDecision: string };
+    stockVariant?: string;
+    formSnapshot?: {
+        fields?: Array<{ key: string; label: string | { en?: string; hi?: string; ur?: string } }>;
+    };
     orderNumber: string;
     state: string;
     createdAt: string;
@@ -46,42 +60,63 @@ function readableValue(value: unknown): string {
             .map(([key, entry]) => `${key}: ${readableValue(entry)}`)
             .join("; ");
     }
+    if (typeof value === "boolean") return value ? "Yes" : "No";
     return String(value);
-}
-
-function money(paise: number) {
-    return `₹${(paise / 100).toFixed(2)}`;
 }
 
 export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClose: () => void }) {
     const specifications = order.printSpecificationsSnapshot;
 
-    return (
+    const shop = order.recordSnapshot?.shop;
+    const customer = order.recordSnapshot?.customer ?? order.customerId;
+    const dialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => {
+        const node = dialog.current!;
+        node.showModal();
+        return () => node.close();
+    }, []);
+    const { categoryFields, textDirections, ...brief } = order.customizationData ?? {};
+    const savedLabels = new Map(
+        order.formSnapshot?.fields?.map((field) => [
+            field.key,
+            typeof field.label === "string"
+                ? field.label
+                : field.label?.en || field.label?.hi || field.label?.ur,
+        ]),
+    );
+    const custom = categoryFields && typeof categoryFields === "object" ? Object.entries(categoryFields) : [];
+    const values = [...Object.entries(brief), ...custom].filter(([, value]) => value != null && value !== "");
+    return createPortal(
         <>
             <style>{`
+                #print-job-sheet-backdrop{max-height:96dvh;width:min(96vw,820px);max-width:100%;margin:auto;border-radius:14px;color:#302326}
+                #print-job-sheet-backdrop::backdrop{background:#211a1ba6}
+                #print-job-sheet{overflow-wrap:anywhere}
+                #print-job-sheet h3{color:#74293c;border-bottom:1px solid #d8cdca;padding-bottom:4px;margin-bottom:8px}
+                #print-job-sheet dd{white-space:pre-wrap}
                 @media print {
-                    body * { visibility: hidden !important; }
-                    #print-job-sheet, #print-job-sheet * { visibility: visible !important; }
-                    #print-job-sheet-backdrop { position: static !important; padding: 0 !important; background: white !important; }
-                    #print-job-sheet { position: fixed !important; inset: 0 !important; width: 100% !important; max-height: none !important; overflow: visible !important; margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
-                    .print-job-actions { display: none !important; }
+                    @page { size:A4; margin:14mm; }
+                    body > :not(#print-job-sheet-backdrop),.print-job-actions,.file-preview{display:none!important}
+                    html,body,#print-job-sheet-backdrop,#print-job-sheet{position:static!important;display:block!important;overflow:visible!important;width:100%!important;height:auto!important;max-height:none!important;max-width:none!important;padding:0!important;margin:0!important;background:white!important;box-shadow:none!important}
+                    #print-job-sheet-backdrop::backdrop{display:none}
+                    #print-job-sheet .job-content{font:10pt/1.5 var(--font-sans)}
+                    #print-job-sheet section{margin-block:10pt}
+                    #print-job-sheet h3{break-after:avoid}
+                    #print-job-sheet :is(dl > div,li,.job-header,.job-checks){break-inside:avoid}
+                    #print-job-sheet .job-files{display:block}
                 }
             `}</style>
-            <div
+            <dialog
+                ref={dialog}
+                onCancel={onClose}
+                aria-labelledby="print-job-title"
                 id="print-job-sheet-backdrop"
-                className="fixed inset-0 z-[100] overflow-y-auto bg-black/50 p-3 sm:p-6"
                 onMouseDown={(event) => {
                     if (event.target === event.currentTarget) onClose();
                 }}
             >
-                <article
-                    id="print-job-sheet"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="print-job-title"
-                    className="mx-auto max-h-[92vh] max-w-3xl overflow-y-auto rounded-xl bg-white p-5 shadow-2xl sm:p-8"
-                >
-                    <header className="print-job-actions mb-6 flex items-start justify-between gap-4 border-b pb-4">
+                <article id="print-job-sheet" className="bg-white p-4 sm:p-8">
+                    <header className="print-job-actions mb-4 flex flex-wrap items-start justify-between gap-4 border-b pb-4">
                         <div>
                             <p className="text-xs font-semibold uppercase tracking-widest text-[#8c624a]">
                                 Production copy
@@ -105,21 +140,38 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                         </div>
                     </header>
 
-                    <div className="space-y-6 text-sm text-[#332921]">
+                    <div className="job-content space-y-5 text-sm text-[#332921]">
+                        <div className="job-header border-t-4 border-[#79253a] pt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <strong dir="auto" className="text-xl">
+                                    {shop?.shopName || "Al-Falah Art"}
+                                </strong>
+                                <p>{shop?.shopPhone}</p>
+                            </div>
+                            <div>
+                                <strong>Production job sheet</strong>
+                                <p>{order.fulfillmentMode === "pickup" ? "Shop pickup" : "Home delivery"}</p>
+                            </div>
+                        </div>
                         <section className="grid gap-3 border-b pb-5 sm:grid-cols-2">
                             <div>
                                 <p className="text-xs uppercase tracking-wide text-[#766a5e]">Order</p>
                                 <p className="mt-1 text-lg font-semibold">{order.orderNumber}</p>
-                                <p>{new Date(order.createdAt).toLocaleString("en-IN")}</p>
                                 <p>
-                                    {order.state.replaceAll("_", " ")} · {order.quantity} copies
+                                    {new Date(order.createdAt).toLocaleString("en-IN", {
+                                        timeZone: "Asia/Kolkata",
+                                    }) + " IST"}
+                                </p>
+                                <p>
+                                    {stateLabel(order.state)} · {order.quantity}{" "}
+                                    {order.quantity === 1 ? "copy" : "copies"}
                                 </p>
                             </div>
                             <div>
                                 <p className="text-xs uppercase tracking-wide text-[#766a5e]">Customer</p>
-                                <p className="mt-1 font-semibold">{order.customerId?.name || "Customer"}</p>
-                                <p>{order.customerId?.phone || "—"}</p>
-                                <p>{order.customerId?.email || "—"}</p>
+                                <p className="mt-1 font-semibold">{customer?.name || "Customer"}</p>
+                                <p>{customer?.phone || "—"}</p>
+                                <p>{customer?.email || "—"}</p>
                             </div>
                         </section>
 
@@ -135,7 +187,9 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                                 {order.printChoice?.label} {order.printChoice?.basis}
                             </p>
                             <p>
-                                Ready {order.estimatedReadyDate} {order.estimatedDeliveryDate}
+                                {order.estimatedReadyDate && "Ready by " + order.estimatedReadyDate}
+                                {order.estimatedDeliveryDate &&
+                                    " · Delivery by " + order.estimatedDeliveryDate}
                             </p>
                             <p>
                                 Source:{" "}
@@ -145,6 +199,18 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                                       ? "Admin template"
                                       : "Customer artwork"}
                             </p>
+                            <p>
+                                <strong>Proof</strong>{" "}
+                                {order.latestProof
+                                    ? "v" +
+                                      order.latestProof.version +
+                                      " · " +
+                                      order.latestProof.customerDecision.replaceAll("_", " ")
+                                    : "No proof recorded"}
+                            </p>
+                            {order.stockVariant && order.stockVariant !== "default" && (
+                                <p>Stock · {order.stockVariant}</p>
+                            )}
                             {order.designSourceSnapshot?.template && (
                                 <p>
                                     Template: {order.designSourceSnapshot.template.title} (
@@ -167,55 +233,80 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                             )}
                         </section>
 
-                        <section>
-                            <h3 className="font-semibold">Print specifications</h3>
-                            <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                                <div>
-                                    <dt className="inline font-medium">Dimensions: </dt>
-                                    <dd className="inline">
-                                        {specifications?.dimension
-                                            ? `${specifications.dimension.label} (${specifications.dimension.width} × ${specifications.dimension.height} ${specifications.dimension.unit})`
-                                            : "—"}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt className="inline font-medium">Paper: </dt>
-                                    <dd className="inline">
-                                        {specifications?.paperGsm ? `${specifications.paperGsm} GSM` : "—"}
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt className="inline font-medium">Finish: </dt>
-                                    <dd className="inline">{specifications?.finish || "—"}</dd>
-                                </div>
-                                <div>
-                                    <dt className="inline font-medium">Bleed: </dt>
-                                    <dd className="inline">
-                                        {specifications?.bleedMm === undefined
-                                            ? "—"
-                                            : `${specifications.bleedMm} mm`}
-                                    </dd>
-                                </div>
-                            </dl>
-                            {specifications?.marginNotes && (
-                                <p className="mt-2">
-                                    <span className="font-medium">Margin notes: </span>
-                                    {specifications.marginNotes}
-                                </p>
+                        {specifications &&
+                            Object.values(specifications).some((v) => v != null && v !== "") && (
+                                <section>
+                                    <h3 className="font-semibold">Print specifications</h3>
+                                    <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                                        <div>
+                                            <dt className="inline font-medium">Dimensions: </dt>
+                                            <dd className="inline">
+                                                {specifications?.dimension
+                                                    ? `${specifications.dimension.label} (${specifications.dimension.width} × ${specifications.dimension.height} ${specifications.dimension.unit})`
+                                                    : "—"}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="inline font-medium">Paper: </dt>
+                                            <dd className="inline">
+                                                {specifications?.paperGsm
+                                                    ? `${specifications.paperGsm} GSM`
+                                                    : "—"}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="inline font-medium">Finish: </dt>
+                                            <dd className="inline">{specifications?.finish || "—"}</dd>
+                                        </div>
+                                        <div>
+                                            <dt className="inline font-medium">Bleed: </dt>
+                                            <dd className="inline">
+                                                {specifications?.bleedMm === undefined
+                                                    ? "—"
+                                                    : `${specifications.bleedMm} mm`}
+                                            </dd>
+                                        </div>
+                                    </dl>
+                                    {specifications?.marginNotes && (
+                                        <p className="mt-2">
+                                            <span className="font-medium">Margin notes: </span>
+                                            {specifications.marginNotes}
+                                        </p>
+                                    )}
+                                </section>
                             )}
-                        </section>
 
-                        <section>
-                            <h3 className="font-semibold">Customer brief and custom text</h3>
-                            <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                                {Object.entries(order.customizationData ?? {}).map(([key, value]) => (
-                                    <div key={key} className="break-words">
-                                        <dt className="font-medium">{key.replaceAll(/([A-Z])/g, " $1")}</dt>
-                                        <dd>{readableValue(value)}</dd>
-                                    </div>
-                                ))}
-                            </dl>
-                        </section>
+                        {!!values.length && (
+                            <section>
+                                <h3 className="font-semibold">Customer brief and custom text</h3>
+                                <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                                    {values.map(([key, value], index) => {
+                                        const direction = (
+                                            textDirections as Record<string, string> | undefined
+                                        )?.[key];
+                                        return (
+                                            <div key={index} className="break-words">
+                                                <dt className="font-medium">
+                                                    {savedLabels.get(key) ||
+                                                        key
+                                                            .replaceAll(/([A-Z])/g, " $1")
+                                                            .replaceAll("_", " ")}
+                                                </dt>
+                                                <dd
+                                                    dir={
+                                                        direction === "rtl" || direction === "ltr"
+                                                            ? direction
+                                                            : "auto"
+                                                    }
+                                                >
+                                                    {readableValue(value)}
+                                                </dd>
+                                            </div>
+                                        );
+                                    })}
+                                </dl>
+                            </section>
+                        )}
 
                         <section>
                             <h3 className="font-semibold">Artwork files</h3>
@@ -228,10 +319,17 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                                         key={`${file.originalName}-${index}`}
                                         className="flex flex-wrap items-center justify-between gap-2"
                                     >
-                                        <PrivateFile
-                                            file={file}
-                                            path={"/v1/admin/orders/" + order._id + "/attachments/" + index}
-                                        />
+                                        <span className="job-files hidden">
+                                            {index + 1}. {file.originalName}
+                                        </span>
+                                        <div className="file-preview">
+                                            <PrivateFile
+                                                file={file}
+                                                path={
+                                                    "/v1/admin/orders/" + order._id + "/attachments/" + index
+                                                }
+                                            />
+                                        </div>
                                     </li>
                                 ))}
                             </ul>
@@ -241,7 +339,21 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                             <section>
                                 <h3 className="font-semibold">Courier delivery</h3>
                                 {order.shippingAddress && (
-                                    <p className="mt-1">{readableValue(order.shippingAddress)}</p>
+                                    <p className="mt-1">
+                                        {[
+                                            "recipientName",
+                                            "phone",
+                                            "addressLine1",
+                                            "addressLine2",
+                                            "city",
+                                            "state",
+                                            "postalCode",
+                                            "country",
+                                        ]
+                                            .map((k) => order.shippingAddress?.[k])
+                                            .filter(Boolean)
+                                            .join(", ")}
+                                    </p>
                                 )}
                                 {order.shippingWeightGrams && (
                                     <p>Shipping weight: {order.shippingWeightGrams} g</p>
@@ -254,15 +366,23 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                                 Total: <strong>{money(order.priceSnapshot.totalPaise)}</strong>
                             </p>
                             <p>
-                                Advance: <strong>{money(order.priceSnapshot.advancePaise)}</strong>
+                                Paid: <strong>{money(order.paymentSummary.settledPaise)}</strong>
                             </p>
                             <p>
-                                Balance: <strong>{money(order.priceSnapshot.balancePaise)}</strong>
+                                Remaining: <strong>{money(order.paymentSummary.outstandingPaise)}</strong>
                             </p>
+                        </section>
+                        <section className="job-checks border-t pt-4">
+                            <h3 className="font-semibold">Production checks</h3>
+                            <p>
+                                □ Proof approved &ensp; □ Stock checked &ensp; □ Print checked &ensp; □ Packed
+                            </p>
+                            <p className="mt-4">Checked by __________________ &ensp; Date ______________</p>
                         </section>
                     </div>
                 </article>
-            </div>
-        </>
+            </dialog>
+        </>,
+        document.body,
     );
 }

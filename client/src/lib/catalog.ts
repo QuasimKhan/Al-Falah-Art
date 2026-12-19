@@ -88,13 +88,14 @@ export interface DesignSample {
 }
 
 export interface StorefrontContent {
-    hero?: { title?: string; summary?: string };
+    hero?: { imageUrl?: string; title?: string; summary?: string };
     banner?: { text: string; startsAt?: string; endsAt?: string; couponCode?: string };
     offers: Array<{
         code: string;
         discountType: "percentage" | "fixed";
         discountPercent?: number;
         discountPaise?: number;
+        maximumDiscountPaise?: number;
         minimumSubtotalPaise?: number;
         validUntil: string;
     }>;
@@ -104,6 +105,18 @@ export interface StorefrontContent {
         address?: string;
         ownerName?: string;
         ownerExperienceYears?: number;
+        email?: string;
+        tagline?: string;
+        logoUrl?: string;
+        editorName?: string;
+        shopHours?: string;
+        aboutText?: string;
+        grievanceOfficer?: string;
+        grievanceEmail?: string;
+        privacyPolicy?: string;
+        termsPolicy?: string;
+        shippingPolicy?: string;
+        refundPolicy?: string;
         managerName?: string;
         managerPhotoUrl?: string;
     };

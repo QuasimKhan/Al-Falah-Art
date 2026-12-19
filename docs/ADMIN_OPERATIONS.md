@@ -1,16 +1,22 @@
 # Order operations
 
-## Update the homepage
+## Set up the storefront
 
-In **Admin → Settings → Meet the team**, enter the owner’s name, years of printing experience and the manager’s name. Upload a clear JPG, PNG or WebP portrait up to 10 MB. Check the preview, then choose **Save website settings**. These details appear publicly. The owner’s name also appears on new receipts and order emails.
+Under **Settings → Shop details & About us**, add the trading name, contact details, opening hours and logo. Enter only the team information you want to publish, including the owner’s experience, manager’s portrait and editor’s name. JPG, PNG and WebP images up to 10 MB are supported. Choose **Save website settings** and check the About page and footer. New receipts and order messages use the saved shop identity.
 
-Leave unavailable details blank. To hide a portrait, choose **Remove photo** and save. To change the opening message, edit **Hero heading** and **Hero message**. Clear these fields to restore the built-in translations.
+Under **Homepage & announcement**, set the heading, description, photograph and optional banner dates. Clear the heading or description to restore the translated default. A banner with a coupon code appears only while that code is available.
 
-[Mobile preview](previews/home-mobile.jpg) · [Desktop preview](previews/home-desktop.jpg)
+Before launch, review **Policies & customer rights** with the business owner and adviser. The site supplies editable defaults for privacy, terms, pickup and delivery, cancellations and refunds. Replace them where necessary with actual data handling, service areas, return costs and refund timelines. Fill in the public grievance contact and verify the four links in the footer. Review the [Consumer Protection (E-Commerce) Rules](https://consumeraffairs.gov.in/public/upload/files/E%20commerce%20rules_1732703966.pdf#page=8) and the [Digital Personal Data Protection Act](https://www.meity.gov.in/static/uploads/2024/02/Digital-Personal-Data-Protection-Act-2023.pdf) with your adviser.
+
+If another admin saves the settings first, keep a copy of your edits and reload to review their changes before saving again.
+
+### Checkout coupons
+
+Open **Settings → Checkout coupons** to create a fixed or percentage discount. Enter the minimum print subtotal, optional total uses and optional percentage discount cap. Both selected dates are included in Indian Standard Time. Customers can apply or remove one code at a time before choosing artwork or at final review. The server checks it again when placing the order. A cancelled order releases its coupon use.
 
 ## Find a job
 
-Open **Admin → Home** and select a queue. On **Orders**, search by order number, product name, customer name, email, phone or tracking number. Search covers all pages. The job sheet shows the order snapshot and attachments. Open the private template separately when the customer chose a studio design. Signed file links expire after five minutes. Reopen a file from the order for a fresh link.
+Open **Admin → Home** and select a queue. On **Orders**, search by order number, product name, customer name, email, phone or tracking number. Search covers all pages. The job sheet shows the order snapshot and attachments. Use **Job sheet** for the A4 production copy and **Download PDF** for the customer receipt. Check proof approval before printing. Open the private template separately when the customer chose a studio design. Signed file links expire after five minutes. Reopen a file from the order for a fresh link.
 
 ## Advance, artwork and proof
 
@@ -35,12 +41,14 @@ For a paid cancellation, match the provider payment ID and amount against Razorp
 ## Needs attention
 
 - For an unexpected capture, compare the payment ID, amount, order status and provider history. Check for an already completed refund before taking action. For a confirmed excess or late charge, issue the refund through Razorpay and verify it in the dashboard. Investigate unmatched records before refunding them.
-- For blocked stock releases, review the order, hold and stock history before retrying. For failed email deliveries, check the SMTP service and retry. Both queues surface jobs after six failed attempts.
+- For blocked stock releases, review the order, hold and stock history before retrying. For failed email deliveries, check Brevo or the selected SMTP provider before retrying. Both queues surface jobs after six failed attempts.
 - Check the API logs for the request ID shown in the response header. The reservation and notification workers log failed operations separately. Check unresolved records again after restarting a worker.
 
 ## Catalog, inventory and reporting
 
-Choose **Catalog** to edit products and pricing. Under **Print setup**, select the product family, design policy and order form. Use **General** for business stationery. Configure sizes, paper weights, finishes, bleed and minimum pixel dimensions. Enter stock adjustments with the correct product, variant, signed quantity and reason. The dashboard flags variants with ten or fewer available units. History lists the latest 100 manual adjustments.
+1. Create an active category under **Catalog → Categories**. Use **General** for stationery. Add the product under **Products** with its photo, minimum quantities, unit prices and shipping weight when applicable.
+2. Search for the product and choose **Print setup**. Select how customers provide artwork and which order form to use. Expand the sizes and prices section for size-specific rates. For a template-only print, add an active design under **Templates** before offering it for sale.
+3. Use **Stock** for signed quantity adjustments with a reason. Use the stock name from the print size. The name `default` allows untracked sales only when the product has no inventory records. The dashboard flags variants with ten or fewer available units. History lists the latest 100 manual adjustments.
 
 Use **Settings** for coupons, advance percentage, delivery charges and shop details. The dashboard shows all-time verified receipts in paise converted to rupees. Customer dues exclude cancelled, refund-pending and refunded orders.
 
@@ -72,4 +80,4 @@ Use Orders → Download order history for date, queue and payment filters. Each 
 
 Set BREVO_API_KEY, BREVO_SENDER_NAME and BREVO_SENDER_EMAIL on the API only. Verify the sender in Brevo. Set CLIENT_URL to the public application origin. For existing SMTP installations set EMAIL_TRANSPORT=smtp. Without a mail provider, orders remain usable and jobs retry with backoff. Under Settings → Promotions and email delivery review failures before retrying. For an uncertain result inspect provider activity first. Never replay an accepted job. No campaign runs without explicit confirmation.
 
-To enable offers, set BREVO_FOLDER_ID to a dedicated folder and BREVO_WEBHOOK_SECRET to a long random secret. Configure Brevo unsubscribe, spam and hard bounce webhooks for POST /api/v1/mail/suppression using Authorization Bearer with the same secret. Test suppression with an internal address before enabling campaigns. The signed-in order history has an unsubscribe link and each campaign has the provider unsubscribe link. Use only affirmative checkout consent, and keep contacts suppressed after withdrawal. The server checks eligibility again before send. Treat accepted as provider acceptance, not delivery. Review uncertain results in Brevo using the campaign ID before further action.
+For promotions set BREVO_FOLDER_ID to a dedicated campaign folder. No Brevo webhook is needed. Confirm the preview and audience before sending. The worker checks each contact's marketing blocklist via the [Brevo contacts API](https://developers.brevo.com/reference/get-contact-info), records suppressions locally and rechecks consent before dispatch. The audience estimate can decrease at send time. Provider failures stop dispatch. Check Brevo before taking action on an uncertain result.

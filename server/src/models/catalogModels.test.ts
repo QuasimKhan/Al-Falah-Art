@@ -13,6 +13,20 @@ import SiteSettings, { singletonUpsert, SITE_SETTINGS_KEY, SiteSettingsSchema } 
 
 const categoryId = new mongoose.Types.ObjectId();
 
+test('a product can clear its production time without losing same-day support', async () => {
+    const product = new Product({
+        categoryId, name: 'Letterhead', estimatedDays: 0,
+        pricingSlabs: [{ minQty: 1, maxQty: null, unitPricePaise: 1000 }],
+    });
+    await product.validate();
+    assert.equal(product.estimatedDays, 0);
+    product.set('estimatedDays', null);
+    await product.validate();
+    assert.equal(product.estimatedDays, undefined);
+    product.set('estimatedDays', 0.5);
+    await assert.rejects(product.validate(), /estimatedDays/);
+});
+
 test('categories and products can be hidden while retaining valid slugs and pricing', async () => {
     const category = new Category({ name: 'Wedding Cards', isActive: false });
     await category.validate();

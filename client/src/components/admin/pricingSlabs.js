@@ -8,6 +8,7 @@ export function parsePricingSlabs(rows) {
     for (const [index, row] of rows.entries()) {
         const minQty = Number(row.minQty);
         const maxQty = row.maxQty.trim() ? Number(row.maxQty) : null;
+        if (!row.unitPriceRupees.trim()) return null;
         const price = Number(row.unitPriceRupees);
         const unitPricePaise = Math.round(price * 100);
         if (!Number.isSafeInteger(minQty) || minQty < 1 || (maxQty !== null && (!Number.isSafeInteger(maxQty) || maxQty < minQty)) || !Number.isFinite(price) || price < 0 || !Number.isSafeInteger(unitPricePaise)) return null;

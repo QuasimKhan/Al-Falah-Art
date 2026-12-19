@@ -18,6 +18,8 @@ module.exports = async ({ mongoose, admin, request, sale, job, provider, verify,
     global.fetch = async (url, options) => {
         if (String(url).startsWith('http://127.0.0.1:')) return real(url, options);
         assert.ok(String(url).startsWith('https://api.brevo.com/v3/'));
+        if (options.method === 'GET' && String(url).includes('/contacts/'))
+            return Response.json({ emailBlacklisted: outcome === 'blocked' });
         const data = JSON.parse(options.body);
         if (outcome === 'limit') return new Response('', { status: 429 });
         if (outcome === 'timeout') throw Error('never log ' + key);
@@ -52,7 +54,6 @@ module.exports = async ({ mongoose, admin, request, sale, job, provider, verify,
         Object.assign(env, {
             BREVO_API_KEY: key,
             BREVO_FOLDER_ID: '27',
-            BREVO_WEBHOOK_SECRET: key,
             BREVO_SENDER_NAME: 'Studio',
             BREVO_SENDER_EMAIL: 'test@example.org',
         });
@@ -129,11 +130,11 @@ module.exports = async ({ mongoose, admin, request, sale, job, provider, verify,
         await dispatchCampaign();
         assert.equal((await Campaign.findById(lost)).state, 'uncertain');
         assert.equal(sent.length, 2);
-        await request('mail/suppression', { event: 'unsubscribe', email: 'a@example.org' }, admin, 401);
-        for (let n = 0; n < 2; n++)
-            await request('mail/suppression', { event: 'unsubscribe', email: 'a@example.org' }, admin, 204, 'POST', {
-                Authorization: 'Bearer ' + key,
-            });
+        outcome = 'blocked';
+        const suppressed = await campaign();
+        await dispatchCampaign();
+        assert.equal((await Campaign.findById(suppressed)).state, 'empty');
+        assert.equal(sent.length, 2);
         assert.equal((await audience()).length, 0);
         provider.payments.fetch = async (pid) => ({
             id: pid,

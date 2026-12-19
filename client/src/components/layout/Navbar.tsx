@@ -21,7 +21,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 const navigationLinks = [
     { to: "/", label: "Home", end: true },
     { to: "/catalog", label: "Print catalog" },
-    { to: "/offers", label: "Offers" },
+    { to: "/about", label: "About us" },
 ];
 
 const desktopLinkClass = ({ isActive }: { isActive: boolean }) =>
@@ -36,7 +36,8 @@ const mobileLinkClass = ({ isActive }: { isActive: boolean }) =>
             : "text-[#4d443c] hover:bg-[#f7f2e9] hover:text-[#29231f]"
     }`;
 
-export const Navbar = () => {
+export const Navbar = ({ name, logo }: { name?: string; logo?: string }) => {
+    const [broken, setBroken] = useState("");
     const { user, isAuthenticated, logout } = useAuthStore();
     const [showNotifications, setShowNotifications] = useState(false);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -190,15 +191,17 @@ export const Navbar = () => {
                 {/* Brand Identity */}
                 <Link
                     to="/"
-                    className="group flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7c2638]"
+                    className="group flex min-w-0 items-center gap-1.5 sm:gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7c2638]"
                     onClick={closeMobileMenu}
                 >
-                    <StudioMark className="w-8 max-[355px]:w-6 sm:w-11 text-[#792638]"/>
-                    <div className="flex flex-col">
-                        <span className="font-serif text-[23px] max-[355px]:text-[19px] font-bold leading-none tracking-tight text-[#412028] sm:text-[27px]">
-                            Al-Falah Art
+                    {logo && broken !== logo ?
+                        <img src={logo} alt="" onError={() => setBroken(logo)} className="size-8 sm:size-11 object-contain shrink-0" /> :
+                        <StudioMark className="w-8 max-[355px]:w-6 sm:w-11 text-[#792638] shrink-0"/>}
+                    <div className="flex flex-col min-w-0 max-w-52">
+                        <span className="truncate font-serif text-[23px] max-[355px]:text-[19px] font-bold leading-none tracking-tight text-[#412028] sm:text-[27px]">
+                            {name || "Al-Falah Art"}
                         </span>
-                        <span className="mt-1 text-[8px] max-[355px]:text-[7px] font-semibold uppercase tracking-[0.26em] text-[#865b39] sm:text-[9px]">
+                        <span className="mt-1 truncate text-[8px] max-[355px]:text-[7px] font-semibold uppercase tracking-[0.26em] text-[#865b39] sm:text-[9px]">
                             Fine Print Studio
                         </span>
                     </div>

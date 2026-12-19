@@ -114,6 +114,7 @@ export interface IOrder extends Document, FinancialFields {
         dispatchedAt?: Date;
     };
     couponSnapshot?: {
+        couponId?: mongoose.Types.ObjectId;
         code: string;
         discountType: 'percentage' | 'fixed';
         discountValue: number;
@@ -306,6 +307,7 @@ const OrderSchema = new Schema<IOrder>(
         couponSnapshot: {
             type: new Schema(
                 {
+                    couponId: { type: Schema.Types.ObjectId, ref: 'Coupon' },
                     code: { type: String, required: true, uppercase: true, trim: true },
                     discountType: { type: String, enum: ['percentage', 'fixed'], required: true },
                     discountValue: { type: Number, required: true, min: 0 },

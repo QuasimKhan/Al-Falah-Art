@@ -24,11 +24,14 @@ import {
 } from "../lib/catalog";
 import { setPageMetadata } from "../lib/metadata";
 import { recentProducts, useWords, useLanguage } from "../lib/studio";
+import { PrintIllustration } from "../components/catalog/PrintIllustration";
 import { ProductCard } from "../components/catalog/ProductCard";
 import { StudioMark } from "../components/layout/StudioMark";
-// import portrait from "../assets/invitation-portrait-1536.webp";
-// import mobilePortrait from "../assets/invitation-portrait-768.webp";
 import invitation from "../assets/invitation.webp";
+import invitationCover from "../assets/invitation-portrait-768.webp";
+import heroPortrait from "../assets/hero-invitation-1536.webp";
+import mobileHeroPortrait from "../assets/hero-invitation-768.webp";
+
 import stationery from "../assets/print-stationery-768.webp";
 import largeStationery from "../assets/print-stationery-1536.webp";
 import "./Home.css";
@@ -64,19 +67,26 @@ function RecentlyViewed() {
 
 function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
     const t = useWords();
+    const [failed, setFailed] = useState("");
+    const customImage = hero?.imageUrl !== failed ? hero?.imageUrl : undefined;
     return (
         <>
             <section className="studio-hero" aria-labelledby="hero-title">
-                <div className="hero-photo">
+                <div className={customImage ? "hero-photo" : "hero-photo hero-portrait"}>
                     <img
                         fetchPriority="high"
-                        src={invitation}
-                        srcSet={invitation + " 768w, " + invitation + " 1536w"}
-                        sizes="(min-width: 800px) 58vw, 100vw"
-                        alt={t(
-                            "A woman holding a floral wedding card and its gold-embossed envelope",
-                            "फूलों वाला शादी का कार्ड और सुनहरी छपाई वाला लिफ़ाफ़ा",
-                            "پھولوں والا شادی کا کارڈ اور سنہری چھپائی والا لفافہ",
+                        src={customImage || mobileHeroPortrait}
+                        srcSet={customImage ? undefined : mobileHeroPortrait + " 768w, " + heroPortrait + " 1536w"}
+                        ref={(image) => {
+                            // A server-rendered image can fail before React attaches the error handler.
+                            if (customImage && image?.complete && !image.naturalWidth) setFailed(customImage);
+                        }}
+                        onError={() => setFailed(customImage || "")}
+                        sizes="(min-width: 1673px) 970px, (min-width: 800px) 58vw, 100vw"
+                        alt={customImage ? "" : t(
+                            "A man holding an ivory wedding invitation and a burgundy envelope with gold detailing",
+                            "एक व्यक्ति सुनहरी सजावट वाला शादी का कार्ड और गहरा लाल लिफ़ाफ़ा दिखाते हुए",
+                            "ایک شخص سنہری نقش و نگار والا شادی کا کارڈ اور گہرا سرخ لفافہ دکھاتے ہوئے",
                         )}
                         width="1536"
                         height="1024"
@@ -180,17 +190,17 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
     );
 }
 
-function CollectionCover({ src, backup }: { src?: string; backup: string }) {
+function CollectionCover({ src, name }: { src?: string; name: string }) {
     const [broken, setBroken] = useState("");
-    const image = src && src !== broken ? src : backup;
+    if (!src || src === broken) return <PrintIllustration name={name} />;
     return (
         <img
-            src={image}
+            src={src}
             loading="lazy"
             alt=""
             width="768"
             height="512"
-            onError={() => setBroken(image)}
+            onError={() => setBroken(src)}
         />
     );
 }
@@ -291,16 +301,8 @@ function Collections() {
                                 >
                                     <div className="collection-photo">
                                         <CollectionCover
-                                            src={
-                                                wedding
-                                                    ? invitation
-                                                    : item?.imageUrl
-                                            }
-                                            backup={
-                                                wedding
-                                                    ? invitation
-                                                    : stationery
-                                            }
+                                            src={item?.imageUrl || (wedding ? invitationCover : undefined)}
+                                            name={category.name + " " + category.slug}
                                         />
                                     </div>
                                     <strong>
@@ -372,9 +374,11 @@ function Collections() {
     );
 }
 
-function StudioTeam({
+export function StudioTeam({
     shop,
+    standalone = false,
 }: {
+    standalone?: boolean;
     shop: NonNullable<StorefrontContent["shop"]>;
 }) {
     const t = useWords();
@@ -385,17 +389,17 @@ function StudioTeam({
     const hasExperience = years != null && years > 0;
     const phone = shop.phone?.replace(/[^+0-9]/g, "");
     const hasTeam =
-        shop.ownerName || showPortrait || shop.managerName || hasExperience;
-    if (!hasTeam && !phone && !shop.address) return null;
+        shop.editorName || shop.ownerName || showPortrait || shop.managerName || hasExperience;
+    if (!hasTeam && (standalone || (!phone && !shop.address))) return null;
     return (
         <section
             className="print-section studio-team"
             aria-labelledby="our-studio"
         >
             <div className="team-details">
-                <p className="print-kicker">
+                {!standalone && <p className="print-kicker">
                     <bdi>{shop.name || "Al-Falah Art"}</bdi>
-                </p>
+                </p>}
                 <h2 id="our-studio">
                     {hasTeam
                         ? t(
@@ -409,6 +413,12 @@ function StudioTeam({
                     <p className="studio-person">
                         <bdi>{shop.ownerName}</bdi>
                         <span>{t("Owner", "मालिक", "مالک")}</span>
+                    </p>
+                )}
+                {shop.editorName && (
+                    <p className="studio-person">
+                        <bdi>{shop.editorName}</bdi>
+                        <span>{t("Editor", "संपादक", "مدیر")}</span>
                     </p>
                 )}
                 {hasExperience && (
@@ -439,13 +449,13 @@ function StudioTeam({
                         </span>
                     </p>
                 )}
-                {shop.address && (
+                {!standalone && shop.address && (
                     <p className="team-address">
                         <MapPin size={18} />
                         <bdi>{shop.address}</bdi>
                     </p>
                 )}
-                {phone && (
+                {!standalone && phone && (
                     <a className="secondary" href={"tel:" + phone}>
                         <Phone size={16} />{" "}
                         {t(
@@ -559,6 +569,7 @@ export function Home() {
     useEffect(
         () =>
             setPageMetadata({
+                canonicalUrl: location.origin + "/",
                 title:
                     content?.hero?.title || "Wedding cards & custom printing",
                 description:
@@ -574,8 +585,8 @@ export function Home() {
             dir={locale === "ur" ? "rtl" : "ltr"}
         >
             {content?.banner && (
-                <Link className="studio-offer" to="/offers">
-                    <bdi>{content.banner.text}</bdi>
+                <Link className="studio-offer" to="/catalog">
+                    <bdi>{content.banner.text}</bdi> {content.banner.couponCode && <strong>{content.banner.couponCode}</strong>}
                     <ChevronRight size={16} className="flow-arrow" />
                 </Link>
             )}

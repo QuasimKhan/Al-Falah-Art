@@ -124,7 +124,11 @@ const ProductSchema = new Schema<IProduct>(
         imageUrl: { type: String, trim: true },
         shippingWeightGrams: { type: Number, min: 1, validate: Number.isSafeInteger },
         gallery: { type: [String], default: undefined },
-        estimatedDays: { type: Number, min: 0, max: 365, validate: Number.isInteger },
+        estimatedDays: {
+            type: Number, min: 0, max: 365, validate: Number.isInteger,
+            // Clearing a product override restores the shop schedule. Zero means same-day.
+            set: (value: number | null) => value ?? undefined,
+        },
         variants: { type: [Schema.Types.Mixed], default: undefined },
         customSizing: { type: Schema.Types.Mixed },
         formSchema: { type: [Schema.Types.Mixed], default: undefined },

@@ -1,7 +1,11 @@
 import axios from "axios";
 
+export const apiBase = (
+    import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "/api" : "http://localhost:5000/api")
+).replace(/\/$/, "");
+
 export const apiClient = axios.create({
-    baseURL: import.meta.env.VITE_API_URL || "http://localhost:5000/api",
+    baseURL: apiBase,
     withCredentials: true,
     timeout: 120_000,
 });
