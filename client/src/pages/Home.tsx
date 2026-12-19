@@ -46,7 +46,13 @@ function RecentlyViewed() {
     if (!history.data?.length) return null;
     return (
         <section className="print-section">
-            <h2>{t("Recently viewed", "हाल में देखे गए", "حال ہی میں دیکھے گئے")}</h2>
+            <h2>
+                {t(
+                    "Recently viewed",
+                    "हाल में देखे गए",
+                    "حال ہی میں دیکھے گئے",
+                )}
+            </h2>
             <div className="product-grid">
                 {history.data.map((product) => (
                     <ProductCard key={product.id} product={product} />
@@ -64,8 +70,8 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
                 <div className="hero-photo">
                     <img
                         fetchPriority="high"
-                        src={portrait}
-                        srcSet={mobilePortrait + " 768w, " + portrait + " 1536w"}
+                        src={invitation}
+                        srcSet={invitation + " 768w, " + invitation + " 1536w"}
                         sizes="(min-width: 800px) 58vw, 100vw"
                         alt={t(
                             "A woman holding a floral wedding card and its gold-embossed envelope",
@@ -79,17 +85,33 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
                 <div className="hero-inner">
                     <div className="hero-copy">
                         <p className="print-kicker">
-                            {t("Invitations & stationery", "निमंत्रण और स्टेशनरी", "دعوت نامے اور اسٹیشنری")}
+                            {t(
+                                "Invitations & stationery",
+                                "निमंत्रण और स्टेशनरी",
+                                "دعوت نامے اور اسٹیشنری",
+                            )}
                         </p>
                         <h1
                             id="hero-title"
                             dir="auto"
-                            className={hero?.title ? "custom-headline" : undefined}
+                            className={
+                                hero?.title ? "custom-headline" : undefined
+                            }
                         >
                             {hero?.title || (
                                 <>
-                                    {t("Wedding cards", "शादी के कार्ड", "شادی کے کارڈ")}{" "}
-                                    <em>{t("& custom prints.", "और कस्टम प्रिंट।", "اور کسٹم پرنٹس۔")}</em>
+                                    {t(
+                                        "Wedding cards",
+                                        "शादी के कार्ड",
+                                        "شادی کے کارڈ",
+                                    )}{" "}
+                                    <em>
+                                        {t(
+                                            "& custom prints.",
+                                            "और कस्टम प्रिंट।",
+                                            "اور کسٹم پرنٹس۔",
+                                        )}
+                                    </em>
                                 </>
                             )}
                         </h1>
@@ -103,12 +125,20 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
                         </p>
                         <div className="hero-actions">
                             <Link to="/catalog" className="primary">
-                                {t("Browse designs", "डिज़ाइन देखें", "ڈیزائن دیکھیں")}{" "}
+                                {t(
+                                    "Browse designs",
+                                    "डिज़ाइन देखें",
+                                    "ڈیزائن دیکھیں",
+                                )}{" "}
                                 <ArrowRight className="flow-arrow" size={17} />
                             </Link>
                             <Link to={customPrint} className="secondary">
                                 <Upload size={17} />
-                                {t("Print your own", "अपना प्रिंट करें", "اپنا پرنٹ کریں")}
+                                {t(
+                                    "Print your own",
+                                    "अपना प्रिंट करें",
+                                    "اپنا پرنٹ کریں",
+                                )}
                             </Link>
                         </div>
                     </div>
@@ -118,15 +148,27 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
                 <ul className="service-list">
                     <li>
                         <Languages />
-                        {t("English, Hindi & Urdu", "अंग्रेज़ी, हिन्दी और उर्दू", "انگریزی، ہندی اور اردو")}
+                        {t(
+                            "English, Hindi & Urdu",
+                            "अंग्रेज़ी, हिन्दी और उर्दू",
+                            "انگریزی، ہندی اور اردو",
+                        )}
                     </li>
                     <li>
                         <FileCheck2 />
-                        {t("Proof before printing", "छपाई से पहले प्रूफ़", "چھپائی سے پہلے پروف")}
+                        {t(
+                            "Proof before printing",
+                            "छपाई से पहले प्रूफ़",
+                            "چھپائی سے پہلے پروف",
+                        )}
                     </li>
                     <li>
                         <Store />
-                        {t("Free shop pickup", "दुकान से मुफ़्त पिकअप", "دکان سے مفت وصولی")}
+                        {t(
+                            "Free shop pickup",
+                            "दुकान से मुफ़्त पिकअप",
+                            "دکان سے مفت وصولی",
+                        )}
                     </li>
                     <li>
                         <Truck />
@@ -142,29 +184,56 @@ function CollectionCover({ src, backup }: { src?: string; backup: string }) {
     const [broken, setBroken] = useState("");
     const image = src && src !== broken ? src : backup;
     return (
-        <img src={image} loading="lazy" alt="" width="768" height="512" onError={() => setBroken(image)} />
+        <img
+            src={image}
+            loading="lazy"
+            alt=""
+            width="768"
+            height="512"
+            onError={() => setBroken(image)}
+        />
     );
 }
 
 function Collections() {
     const { locale } = useLanguage();
     const t = useWords();
-    const categories = useQuery({ queryKey: ["catalog-categories"], queryFn: getCategories });
-    const products = useQuery({ queryKey: ["catalog-products"], queryFn: () => getProducts() });
+    const categories = useQuery({
+        queryKey: ["catalog-categories"],
+        queryFn: getCategories,
+    });
+    const products = useQuery({
+        queryKey: ["catalog-products"],
+        queryFn: () => getProducts(),
+    });
     const collections = categories.data?.slice(0, 7) ?? [];
     return (
         <>
             <section className="print-section" id="collections">
                 <div className="collection-heading">
-                    <h2>{t("Shop by category", "श्रेणी के अनुसार चुनें", "قسم کے مطابق خریدیں")}</h2>
-                    <form className="studio-search" role="search" action="/catalog">
+                    <h2>
+                        {t(
+                            "Shop by category",
+                            "श्रेणी के अनुसार चुनें",
+                            "قسم کے مطابق خریدیں",
+                        )}
+                    </h2>
+                    <form
+                        className="studio-search"
+                        role="search"
+                        action="/catalog"
+                    >
                         <Search size={18} />
                         <input
                             name="q"
                             type="search"
                             dir="auto"
                             maxLength={120}
-                            aria-label={t("Search the catalog", "कैटलॉग में खोजें", "کیٹلاگ میں تلاش کریں")}
+                            aria-label={t(
+                                "Search the catalog",
+                                "कैटलॉग में खोजें",
+                                "کیٹلاگ میں تلاش کریں",
+                            )}
                             placeholder={t(
                                 "Search cards, posters, stamps…",
                                 "कार्ड, पोस्टर, स्टैम्प खोजें…",
@@ -176,39 +245,69 @@ function Collections() {
                         </button>
                     </form>
                     <Link to="/catalog" className="print-text-link">
-                        {t("View all", "सभी देखें", "سب دیکھیں")} <ArrowUpRight size={17} />
+                        {t("View all", "सभी देखें", "سب دیکھیں")}{" "}
+                        <ArrowUpRight size={17} />
                     </Link>
                 </div>
                 {categories.isLoading ? (
                     <p role="status">
-                        {t("Loading prints…", "प्रिंट लोड हो रहे हैं…", "پرنٹس لوڈ ہو رہے ہیں…")}
+                        {t(
+                            "Loading prints…",
+                            "प्रिंट लोड हो रहे हैं…",
+                            "پرنٹس لوڈ ہو رہے ہیں…",
+                        )}
                     </p>
                 ) : categories.isError ? (
-                    <button className="secondary" onClick={() => void categories.refetch()}>
-                        {t("Reload categories", "श्रेणियाँ फिर लोड करें", "اقسام دوبارہ لوڈ کریں")}
+                    <button
+                        className="secondary"
+                        onClick={() => void categories.refetch()}
+                    >
+                        {t(
+                            "Reload categories",
+                            "श्रेणियाँ फिर लोड करें",
+                            "اقسام دوبارہ لوڈ کریں",
+                        )}
                     </button>
                 ) : collections.length ? (
-                    <div className="category-showcase" data-count={collections.length + 1}>
+                    <div
+                        className="category-showcase"
+                        data-count={collections.length + 1}
+                    >
                         {collections.map((category) => {
                             const wedding =
                                 category.briefType === "Wedding Card" ||
                                 /wedding|invitation|shadi/.test(category.slug);
                             const item = products.data?.find(
-                                (p) => p.category.id === category.id && p.imageUrl,
+                                (p) =>
+                                    p.category.id === category.id && p.imageUrl,
                             );
                             return (
                                 <Link
                                     key={category.id}
-                                    to={"/catalog?category=" + encodeURIComponent(category.slug)}
+                                    to={
+                                        "/catalog?category=" +
+                                        encodeURIComponent(category.slug)
+                                    }
                                 >
                                     <div className="collection-photo">
                                         <CollectionCover
-                                            src={wedding ? invitation : item?.imageUrl}
-                                            backup={wedding ? invitation : stationery}
+                                            src={
+                                                wedding
+                                                    ? invitation
+                                                    : item?.imageUrl
+                                            }
+                                            backup={
+                                                wedding
+                                                    ? invitation
+                                                    : stationery
+                                            }
                                         />
                                     </div>
                                     <strong>
-                                        <bdi>{category.localizedName?.[locale] || category.name}</bdi>
+                                        <bdi>
+                                            {category.localizedName?.[locale] ||
+                                                category.name}
+                                        </bdi>
                                         <ArrowUpRight />
                                     </strong>
                                 </Link>
@@ -218,7 +317,12 @@ function Collections() {
                             <div className="collection-photo">
                                 <img
                                     src={stationery}
-                                    srcSet={stationery + " 768w, " + largeStationery + " 1536w"}
+                                    srcSet={
+                                        stationery +
+                                        " 768w, " +
+                                        largeStationery +
+                                        " 1536w"
+                                    }
                                     sizes="(min-width: 1200px) 600px, 50vw"
                                     width="768"
                                     height="512"
@@ -227,7 +331,11 @@ function Collections() {
                                 />
                             </div>
                             <strong>
-                                {t("Custom printing", "कस्टम प्रिंटिंग", "کسٹم پرنٹنگ")}
+                                {t(
+                                    "Custom printing",
+                                    "कस्टम प्रिंटिंग",
+                                    "کسٹم پرنٹنگ",
+                                )}
                                 <ArrowUpRight />
                             </strong>
                         </Link>
@@ -252,7 +360,11 @@ function Collections() {
                     </div>
                 </section>
             ) : products.isError ? (
-                <button type="button" className="secondary" onClick={() => void products.refetch()}>
+                <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => void products.refetch()}
+                >
                     {t("Reload prints", "फिर लोड करें", "دوبارہ لوڈ کریں")}
                 </button>
             ) : null}
@@ -260,24 +372,37 @@ function Collections() {
     );
 }
 
-function StudioTeam({ shop }: { shop: NonNullable<StorefrontContent["shop"]> }) {
+function StudioTeam({
+    shop,
+}: {
+    shop: NonNullable<StorefrontContent["shop"]>;
+}) {
     const t = useWords();
     const [failed, setFailed] = useState("");
-    const showPortrait = shop.managerPhotoUrl && shop.managerPhotoUrl !== failed;
+    const showPortrait =
+        shop.managerPhotoUrl && shop.managerPhotoUrl !== failed;
     const years = shop.ownerExperienceYears;
     const hasExperience = years != null && years > 0;
     const phone = shop.phone?.replace(/[^+0-9]/g, "");
-    const hasTeam = shop.ownerName || showPortrait || shop.managerName || hasExperience;
+    const hasTeam =
+        shop.ownerName || showPortrait || shop.managerName || hasExperience;
     if (!hasTeam && !phone && !shop.address) return null;
     return (
-        <section className="print-section studio-team" aria-labelledby="our-studio">
+        <section
+            className="print-section studio-team"
+            aria-labelledby="our-studio"
+        >
             <div className="team-details">
                 <p className="print-kicker">
                     <bdi>{shop.name || "Al-Falah Art"}</bdi>
                 </p>
                 <h2 id="our-studio">
                     {hasTeam
-                        ? t("Meet the team", "हमारी टीम से मिलें", "ہماری ٹیم سے ملیں")
+                        ? t(
+                              "Meet the team",
+                              "हमारी टीम से मिलें",
+                              "ہماری ٹیم سے ملیں",
+                          )
                         : t("Visit the studio", "हमारी दुकान", "ہماری دکان")}
                 </h2>
                 {shop.ownerName && (
@@ -305,7 +430,13 @@ function StudioTeam({ shop }: { shop: NonNullable<StorefrontContent["shop"]> }) 
                 {!showPortrait && shop.managerName && (
                     <p className="studio-person">
                         <bdi>{shop.managerName}</bdi>
-                        <span>{t("Studio manager", "स्टूडियो मैनेजर", "اسٹوڈیو مینیجر")}</span>
+                        <span>
+                            {t(
+                                "Studio manager",
+                                "स्टूडियो मैनेजर",
+                                "اسٹوڈیو مینیجر",
+                            )}
+                        </span>
                     </p>
                 )}
                 {shop.address && (
@@ -317,7 +448,11 @@ function StudioTeam({ shop }: { shop: NonNullable<StorefrontContent["shop"]> }) 
                 {phone && (
                     <a className="secondary" href={"tel:" + phone}>
                         <Phone size={16} />{" "}
-                        {t("Call the studio", "स्टूडियो को कॉल करें", "اسٹوڈیو کو کال کریں")}
+                        {t(
+                            "Call the studio",
+                            "स्टूडियो को कॉल करें",
+                            "اسٹوڈیو کو کال کریں",
+                        )}
                     </a>
                 )}
             </div>
@@ -326,16 +461,36 @@ function StudioTeam({ shop }: { shop: NonNullable<StorefrontContent["shop"]> }) 
                     <img
                         loading="lazy"
                         src={shop.managerPhotoUrl}
-                        alt={shop.managerName || t("Studio manager", "स्टूडियो मैनेजर", "اسٹوڈیو مینیجر")}
+                        alt={
+                            shop.managerName ||
+                            t(
+                                "Studio manager",
+                                "स्टूडियो मैनेजर",
+                                "اسٹوڈیو مینیجر",
+                            )
+                        }
                         onError={() => setFailed(shop.managerPhotoUrl ?? "")}
                     />
                     <figcaption className="studio-person">
                         <bdi>{shop.managerName}</bdi>
-                        <span>{t("Studio manager", "स्टूडियो मैनेजर", "اسٹوڈیو مینیجر")}</span>
+                        <span>
+                            {t(
+                                "Studio manager",
+                                "स्टूडियो मैनेजर",
+                                "اسٹوڈیو مینیجر",
+                            )}
+                        </span>
                     </figcaption>
                 </figure>
             ) : (
-                <img className="team-art" alt="" loading="lazy" src={invitation} width="1536" height="1024" />
+                <img
+                    className="team-art"
+                    alt=""
+                    loading="lazy"
+                    src={invitation}
+                    width="1536"
+                    height="1024"
+                />
             )}
         </section>
     );
@@ -396,12 +551,16 @@ function Process() {
 }
 
 export function Home() {
-    const { data: content } = useQuery({ queryKey: ["storefront-content"], queryFn: getStorefrontContent });
+    const { data: content } = useQuery({
+        queryKey: ["storefront-content"],
+        queryFn: getStorefrontContent,
+    });
     const { locale } = useLanguage();
     useEffect(
         () =>
             setPageMetadata({
-                title: content?.hero?.title || "Wedding cards & custom printing",
+                title:
+                    content?.hero?.title || "Wedding cards & custom printing",
                 description:
                     content?.hero?.summary ||
                     "Discover wedding invitations, business stationery and custom printing in English, Hindi and Urdu.",
@@ -409,7 +568,11 @@ export function Home() {
         [content],
     );
     return (
-        <div className="studio home-page" lang={locale} dir={locale === "ur" ? "rtl" : "ltr"}>
+        <div
+            className="studio home-page"
+            lang={locale}
+            dir={locale === "ur" ? "rtl" : "ltr"}
+        >
             {content?.banner && (
                 <Link className="studio-offer" to="/offers">
                     <bdi>{content.banner.text}</bdi>
