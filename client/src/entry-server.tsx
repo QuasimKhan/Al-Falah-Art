@@ -18,5 +18,6 @@ export function render(url: string, initialData?: AppInitialData) {
             ),
         ),
     );
+    queryClient.clear();
     return { html, initialData };
 }

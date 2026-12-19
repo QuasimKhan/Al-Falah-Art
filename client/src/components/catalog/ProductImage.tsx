@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 
 interface ProductImageProps {
@@ -8,22 +8,26 @@ interface ProductImageProps {
 }
 
 export function ProductImage({ src, alt, className = "" }: ProductImageProps) {
-    const [hasError, setHasError] = useState(false);
-
-    useEffect(() => setHasError(false), [src]);
+    const [failed, setFailed] = useState<string>();
 
     return (
-        <div className={`flex shrink-0 items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}>
-            {src && !hasError ? (
+        <div
+            className={`flex shrink-0 items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}
+        >
+            {src && src !== failed ? (
                 <img
                     src={src}
                     alt={alt}
                     className="h-full w-full object-contain"
                     loading="lazy"
-                    onError={() => setHasError(true)}
+                    onError={() => setFailed(src)}
                 />
             ) : (
-                <div role="img" aria-label={`${alt} image unavailable`} className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[#8a7d70]">
+                <div
+                    role="img"
+                    aria-label={`${alt} image unavailable`}
+                    className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[#8a7d70]"
+                >
                     <ImageOff aria-hidden="true" className="h-5 w-5" />
                     <span className="text-[10px] leading-tight">Image unavailable</span>
                 </div>
@@ -32,18 +36,28 @@ export function ProductImage({ src, alt, className = "" }: ProductImageProps) {
     );
 }
 
-export function ProductImageFilePreview({ file, alt, className = "" }: { file: File; alt: string; className?: string }) {
-    const [src, setSrc] = useState<string>();
+export function ProductImageFilePreview({
+    file,
+    alt,
+    className = "",
+}: {
+    file: File;
+    alt: string;
+    className?: string;
+}) {
+    const image = useRef<HTMLImageElement>(null);
 
     useEffect(() => {
         const objectUrl = URL.createObjectURL(file);
-        setSrc(objectUrl);
+        if (image.current) image.current.src = objectUrl;
         return () => URL.revokeObjectURL(objectUrl);
     }, [file]);
 
     return (
-        <div className={`inline-flex max-h-80 max-w-full items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}>
-            {src && <img src={src} alt={alt} className="block h-auto max-h-80 w-auto max-w-full object-contain" />}
+        <div
+            className={`inline-flex max-h-80 max-w-full items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}
+        >
+            <img ref={image} alt={alt} className="block h-auto max-h-80 w-auto max-w-full object-contain" />
         </div>
     );
 }

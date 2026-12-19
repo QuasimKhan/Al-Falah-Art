@@ -1,3 +1,4 @@
+import {StudioNavigation} from './StudioNavigation';
 import { useEffect } from "react";
 import { Outlet, useSearchParams } from "react-router-dom";
 import { Navbar } from "./Navbar";
@@ -23,8 +24,9 @@ export const MainLayout = () => {
     }, [checkAuth]);
 
     return (
-        <div className="min-h-screen flex flex-col">
+        <div className="min-h-screen flex flex-col pb-20 lg:pb-0">
             <Navbar />
+            <StudioNavigation phone={content?.shop?.phone} />
             {signInFailed && (
                 <p
                     role="alert"

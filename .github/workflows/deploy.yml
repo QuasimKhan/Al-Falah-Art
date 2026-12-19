@@ -23,7 +23,26 @@ jobs:
         run: npm ci && npm test && npm run build
       - name: Client tests and production build
         working-directory: client
-        run: npm ci && npm test && npm run build
+        env:
+          VITE_API_URL: /api
+        run: npm ci && npm run lint && npm test && npm run build
+      - name: Check orders, production rendering and mobile navigation
+        run: |
+          (cd client && npx playwright install --with-deps chromium)
+          docker run -d --name print-test --network host mongo:8 --replSet printTest --bind_ip 127.0.0.1 --port 27018
+          trap 'docker rm -f print-test' EXIT
+          TEST_MONGO_PORT=27018 BROWSER_TEST=1 npm --prefix server run test:journey
+      - name: Verify production images and assets
+        run: |
+          docker build -f server/Dockerfile -t print-api .
+          docker build -f client/Dockerfile -t print-web .
+          trap 'docker logs print-web-test || true; docker rm -f print-web-test print-api-test print-db-test || true' EXIT
+          docker run -d --network host --name print-db-test mongo:8 --bind_ip 127.0.0.1 --port 27019
+          docker run -d --network host --name print-api-test -e NODE_ENV=test -e JWT_SECRET="$(openssl rand -hex 32)" -e MONGO_URI=mongodb://127.0.0.1:27019/renderer print-api
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:5000/api/v1/health >/dev/null
+          docker run -d --network host --name print-web-test -e INTERNAL_API_URL=http://127.0.0.1:5000 print-web
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/account/orders >/dev/null
+          scripts/check-web.sh http://127.0.0.1:4173
 
   build-images:
     needs: validate
@@ -44,7 +63,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         with:
-          context: ./server
+          context: .
           file: ./server/Dockerfile
           push: true
           tags: |
@@ -52,7 +71,7 @@ jobs:
             ${{ steps.names.outputs.image_prefix }}-api:latest
       - uses: docker/build-push-action@v6
         with:
-          context: ./client
+          context: .
           file: ./client/Dockerfile
           push: true
           build-args: |
@@ -86,9 +105,22 @@ jobs:
             export IMAGE_TAG AL_FALAH_IMAGE_PREFIX
             docker compose -f docker-compose.prod.yml --env-file .env.prod pull api web
             docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps api web
+            check_web() {
+              html="$(curl -fsS --max-time 12 "https://${DOMAIN}/catalog")" || return 1
+              printf '%s' "$html" | grep -q '<h1' || return 1
+              for kind in css js; do
+                asset="$(printf '%s' "$html" | grep -oE "/assets/[a-zA-Z0-9_.-]+[.]${kind}\"" | head -n 1 | tr -d '"')"
+                [ -n "$asset" ] || return 1
+                content_type="$(curl -fsS --max-time 12 -o /dev/null -w '%{content_type}' "https://${DOMAIN}$asset")" || return 1
+                case "$kind/$content_type" in
+                  js/*javascript*|css/text/css*) ;;
+                  *) return 1 ;;
+                esac
+              done
+            }
             healthy=0
             for attempt in $(seq 1 24); do
-              if curl --fail --silent --show-error "https://${DOMAIN}/api/v1/health" >/dev/null; then healthy=1; break; fi
+              if curl --fail --silent --show-error "https://${DOMAIN}/api/v1/health" >/dev/null && check_web; then healthy=1; break; fi
               sleep 5
             done
             if [ "$healthy" -eq 1 ]; then

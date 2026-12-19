@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const optionalText = z.string().trim().min(1).optional();
+const optionalMail=z.preprocess(x=>typeof x==='string'&&!x.trim()?undefined:x,optionalText);
 const optionalPort = z.coerce.number().int().min(1).max(65535).optional();
 
 const environmentSchema = z.object({
@@ -25,17 +26,19 @@ const environmentSchema = z.object({
     RAZORPAY_KEY_SECRET: optionalText,
     RAZORPAY_WEBHOOK_SECRET: optionalText,
 
+    BREVO_API_KEY:optionalMail,BREVO_SENDER_EMAIL:optionalMail,BREVO_SENDER_NAME:optionalMail,
+    BREVO_WEBHOOK_SECRET:optionalMail,BREVO_FOLDER_ID:optionalMail,EMAIL_TRANSPORT:optionalMail,
     SMTP_HOST: optionalText,
     SMTP_PORT: optionalPort,
     SMTP_USER: optionalText,
     SMTP_PASSWORD: optionalText,
-    SMTP_FROM: z.string().email().optional(),
+    SMTP_FROM: optionalText,
 }).superRefine((value, context) => {
     const credentialGroups: Array<[string, Array<keyof typeof value>]> = [
         ['Google OAuth', ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_CALLBACK_URL', 'OAUTH_SESSION_SECRET']],
         ['Cloudinary', ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']],
         ['Razorpay', ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']],
-        ['SMTP', ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM']],
+
     ];
 
     for (const [label, keys] of credentialGroups) {

@@ -5,7 +5,7 @@ const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_COUNT = 5;
 
 export interface PrintArtworkMetadata {
-    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg';
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
     width?: number;
     height?: number;
 }
@@ -59,6 +59,14 @@ export function inspectPrintArtwork(
         const dimensions = jpegDimensions(buffer);
         if (!dimensions) throw new AppError('JPEG artwork is malformed', 400);
         metadata = { mimeType: 'image/jpeg', ...dimensions };
+    } else if (buffer.length>=30 && buffer.toString('ascii',0,4)==='RIFF' && buffer.toString('ascii',8,12)==='WEBP'){
+        const kind=buffer.toString('ascii',12,16);
+        if(buffer.readUInt32LE(4)+8!==buffer.length)throw new AppError('Incomplete WebP image',400);
+        const packed=buffer.readUInt32LE(21);
+        if(kind==='VP8X')metadata={mimeType:'image/webp',width:buffer.readUIntLE(24,3)+1,height:buffer.readUIntLE(27,3)+1};
+        else if(kind==='VP8L'&&buffer[20]===47)metadata={mimeType:'image/webp',width:(packed&16383)+1,height:((packed>>>14)&16383)+1};
+        else if(kind==='VP8 ')metadata={mimeType:'image/webp',width:buffer.readUInt16LE(26)&16383,height:buffer.readUInt16LE(28)&16383};
+        else throw new AppError('Invalid WebP image',400);
     } else if (buffer.toString('ascii', 0, 5) === '%PDF-') {
         metadata = { mimeType: 'application/pdf' };
     } else {

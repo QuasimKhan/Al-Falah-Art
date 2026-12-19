@@ -19,6 +19,17 @@ export interface ISiteSettings extends Document {
         endsAt?: Date;
         couponCode?: string;
     };
+    shopName: string;
+    ownerName?: string;
+    shopEmail?: string;
+    shopLogoUrl?: string;
+    gstNumber?: string;
+    tagline?: string;
+    ownerExperienceYears?: number | null;
+    managerName?: string;
+    managerPhotoUrl?: string;
+    processingDays: number;
+    deliveryDays: number;
     shopPhone?: string;
     shopAddress?: string;
     createdAt: Date;
@@ -27,26 +38,45 @@ export interface ISiteSettings extends Document {
 
 export const SITE_SETTINGS_KEY = 'global' as const;
 
-export const SiteSettingsSchema = new Schema<ISiteSettings>({
-    key: { type: String, enum: [SITE_SETTINGS_KEY], default: SITE_SETTINGS_KEY, required: true },
-    advancePaymentPercent: { type: Number, default: 50, min: 1, max: 100 },
-    deliveryChargeMode: { type: String, enum: ['flat', 'weight'], default: 'flat', required: true },
-    flatDeliveryChargePaise: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
-    weightRatePaisePerKg: { type: Number, min: 0, validate: Number.isSafeInteger },
-    minimumDeliveryChargePaise: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
-    maximumDeliveryChargePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
-    heroTitle: { type: String, trim: true, maxlength: 160 },
-    heroSummary: { type: String, trim: true, maxlength: 500 },
-    offerBanner: {
-        isEnabled: { type: Boolean, default: false },
-        text: { type: String, trim: true, maxlength: 300 },
-        startsAt: { type: Date },
-        endsAt: { type: Date },
-        couponCode: { type: String, uppercase: true, trim: true, maxlength: 32 },
+export const SiteSettingsSchema = new Schema<ISiteSettings>(
+    {
+        key: { type: String, enum: [SITE_SETTINGS_KEY], default: SITE_SETTINGS_KEY, required: true },
+        advancePaymentPercent: { type: Number, default: 50, min: 1, max: 100 },
+        deliveryChargeMode: { type: String, enum: ['flat', 'weight'], default: 'flat', required: true },
+        flatDeliveryChargePaise: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
+        weightRatePaisePerKg: { type: Number, min: 0, validate: Number.isSafeInteger },
+        minimumDeliveryChargePaise: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
+        maximumDeliveryChargePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+        heroTitle: { type: String, trim: true, maxlength: 160 },
+        heroSummary: { type: String, trim: true, maxlength: 500 },
+        offerBanner: {
+            isEnabled: { type: Boolean, default: false },
+            text: { type: String, trim: true, maxlength: 300 },
+            startsAt: { type: Date },
+            endsAt: { type: Date },
+            couponCode: { type: String, uppercase: true, trim: true, maxlength: 32 },
+        },
+        shopName: { type: String, default: 'Al Falah Art', required: true },
+        ownerName: String,
+        shopEmail: String,
+        shopLogoUrl: String,
+        gstNumber: String,
+        tagline: String,
+        processingDays: { type: Number, default: 3, min: 0 },
+        deliveryDays: { type: Number, default: 2, min: 0 },
+        ownerExperienceYears: {
+            type: Number,
+            min: 0,
+            max: 100,
+            validate: { validator: (years: number | null) => years == null || Number.isInteger(years) },
+        },
+        managerName: { type: String, trim: true, maxlength: 80 },
+        managerPhotoUrl: { type: String, trim: true, maxlength: 2048 },
+        shopPhone: { type: String, trim: true, maxlength: 32 },
+        shopAddress: { type: String, trim: true, maxlength: 500 },
     },
-    shopPhone: { type: String, trim: true, maxlength: 32 },
-    shopAddress: { type: String, trim: true, maxlength: 500 },
-}, { timestamps: true });
+    { timestamps: true },
+);
 
 SiteSettingsSchema.index({ key: 1 }, { unique: true });
 
@@ -60,21 +90,25 @@ SiteSettingsSchema.pre('validate', function () {
     ) {
         this.invalidate('maximumDeliveryChargePaise', 'Maximum delivery charge must be at least the minimum charge');
     }
-    if (
-        this.offerBanner.startsAt && this.offerBanner.endsAt &&
-        this.offerBanner.endsAt <= this.offerBanner.startsAt
-    ) {
+    if (this.offerBanner.startsAt && this.offerBanner.endsAt && this.offerBanner.endsAt <= this.offerBanner.startsAt) {
         this.invalidate('offerBanner.endsAt', 'Offer banner end must be after its start');
     }
 });
 
 const SiteSettings = mongoose.model<ISiteSettings>('SiteSettings', SiteSettingsSchema);
 
-export function getSiteSettingsSingleton() {
+import Settings from './Settings';
+export async function getSiteSettingsSingleton() {
+    const current = await SiteSettings.findOne({ key: SITE_SETTINGS_KEY });
+    if (current) return current;
+    const legacy = await Settings.findOne().lean();
+    return singletonUpsert(Math.round((legacy?.deliveryCharge ?? 0) * 100));
+}
+export function singletonUpsert(flatDeliveryChargePaise = 0) {
     return SiteSettings.findOneAndUpdate(
         { key: SITE_SETTINGS_KEY },
-        { $setOnInsert: { key: SITE_SETTINGS_KEY } },
-        { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+        { $setOnInsert: { key: SITE_SETTINGS_KEY, flatDeliveryChargePaise } },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true },
     );
 }
 

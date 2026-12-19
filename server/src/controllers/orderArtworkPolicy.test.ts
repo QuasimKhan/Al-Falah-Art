@@ -42,11 +42,11 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
         deliveryChargeMode: 'flat',
         flatDeliveryChargePaise: 0,
         minimumDeliveryChargePaise: 0,
-        advancePaymentPercent: 50,
+        advancePaymentPercent: 50,processingDays:3,deliveryDays:2,
     };
     const originalProductFindById = Product.findById;
     const originalCategoryFindById = Category.findById;
-    const originalSettingsFindOneAndUpdate = SiteSettings.findOneAndUpdate;
+    const originalSettingsFindOneAndUpdate = SiteSettings.findOne;
     const originalTemplateFindOne = DesignTemplate.findOne;
     const originalOrderFindOne = Order.findOne;
     const originalDestroy = privateCloudinary.uploader.destroy;
@@ -55,7 +55,7 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
 
     Product.findById = (() => product) as unknown as typeof Product.findById;
     Category.findById = (() => category) as unknown as typeof Category.findById;
-    SiteSettings.findOneAndUpdate = (() => Promise.resolve(settings)) as unknown as typeof SiteSettings.findOneAndUpdate;
+    SiteSettings.findOne = (() => Promise.resolve(settings)) as unknown as typeof SiteSettings.findOne;
     DesignTemplate.findOne = (() => {
         activeTemplateLookup += 1;
         return { lean: async () => null };
@@ -194,7 +194,7 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
     } finally {
         Product.findById = originalProductFindById;
         Category.findById = originalCategoryFindById;
-        SiteSettings.findOneAndUpdate = originalSettingsFindOneAndUpdate;
+        SiteSettings.findOne = originalSettingsFindOneAndUpdate;
         DesignTemplate.findOne = originalTemplateFindOne;
         Order.findOne = originalOrderFindOne;
         privateCloudinary.uploader.destroy = originalDestroy;

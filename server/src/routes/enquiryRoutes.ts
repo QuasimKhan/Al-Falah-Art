@@ -8,7 +8,7 @@ import {
     trackEnquiry,
     approveDesignByCustomer
 } from '../controllers/enquiryController';
-import { upload } from '../config/cloudinary';
+import { privateReferenceUpload as upload } from '../config/cloudinary';
 import { protectAdmin, requireCsrf, requireUser } from '../middlewares/authMiddleware';
 
 const router = Router();

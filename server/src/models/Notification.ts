@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
 export const NOTIFICATION_EVENTS = [
+    'order_updated',
     'advance_received',
     'artwork_review',
     'proof_shared',

@@ -1,3 +1,4 @@
+import {messageFor} from "../../lib/studio";
 import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Check, Layers3, PackagePlus, Shapes, Settings2 } from "lucide-react";
@@ -16,7 +17,7 @@ const panelClass = "rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm s
 const fieldClass = "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
 
 export function AdminCatalog() {
-    const [tab, setTab] = useState<Tab>("products");
+    const [tab, setTab] = useState<Tab>(()=>typeof window!=="undefined"&&new URLSearchParams(window.location.search).get("tab")==="print"?"print":"products");
     const [categoryName, setCategoryName] = useState("");
     const [productName, setProductName] = useState("");
     const [productImageFile, setProductImageFile] = useState<File | null>(null);
@@ -55,7 +56,7 @@ export function AdminCatalog() {
             setNotice("Saved. The public catalog will reflect this change.");
             await Promise.all(["admin-categories", "admin-products", "catalog-products", "catalog-categories"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
         },
-        onError: (error: any) => setNotice(error.response?.data?.message || "Could not save this change. Check the fields and try again."),
+        onError: (error: unknown) => setNotice(messageFor(error,"Could not save this change. Check the fields and try again.")),
     });
 
     const createCategory = (event: FormEvent) => {
@@ -82,8 +83,8 @@ export function AdminCatalog() {
             });
             setProductName(""); setProductImageFile(null); setSizeLabel(""); setShippingWeight("");
             if (productImageInputRef.current) productImageInputRef.current.value = "";
-        } catch (error: any) {
-            setNotice(error.response?.data?.message || "The product image could not be uploaded. Choose a PNG or JPG and try again.");
+        } catch (error: unknown) {
+            setNotice(messageFor(error,"The product image could not be uploaded. Choose a PNG, WebP or JPG and try again."));
         } finally { setIsUploadingProductImage(false); }
     };
     const beginEdit = (item: RecordItem) => {
@@ -122,8 +123,8 @@ export function AdminCatalog() {
                 body.imageUrl = await uploadCatalogImage(editImageFile);
             }
             saveMutation.mutate({ method: "put", path, body }, { onSuccess: () => { setEditingId(""); setEditImageFile(null); } });
-        } catch (error: any) {
-            setNotice(error.response?.data?.message || "The product image could not be uploaded. Choose a PNG or JPG and try again.");
+        } catch (error: unknown) {
+            setNotice(messageFor(error,"The product image could not be uploaded. Choose a PNG, WebP or JPG and try again."));
         } finally { setIsUploadingEditImage(false); }
     };
 
@@ -170,7 +171,7 @@ export function AdminCatalog() {
 
             {tab === "categories" && <section className={panelClass}><h2 className="font-serif text-xl">Add a category</h2><form onSubmit={createCategory} className="mt-4 flex flex-col gap-3 sm:flex-row"><input className={fieldClass} aria-label="Category name" placeholder="e.g. Wedding invitations" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} required /><button disabled={saveMutation.isPending} className="shrink-0 rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">Add category</button></form></section>}
 
-            {tab === "products" && <section className={panelClass}><h2 className="font-serif text-xl">Add a print option</h2><form onSubmit={createProduct} className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-sm">Product name<input className={fieldClass} placeholder="Classic wedding card" value={productName} onChange={(event) => setProductName(event.target.value)} required /></label><label className="text-sm">Category<select className={fieldClass} value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required><option value="">Choose a category</option>{categories.data?.filter((category) => category.isActive).map((category) => <option key={category._id} value={category._id}>{category.name}</option>)}</select></label><label className="text-sm">Everyday size or format<input className={fieldClass} placeholder="Small handbill · Notebook size / A5" value={sizeLabel} onChange={(event) => setSizeLabel(event.target.value)} /></label><label className="text-sm">Product image (PNG or JPG)<input ref={productImageInputRef} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={(event) => setProductImageFile(event.target.files?.[0] ?? null)} required />{productImageFile && <ProductImageFilePreview file={productImageFile} alt={`${productName || "New product"} preview`} className="mt-2 rounded-lg" />}</label><label className="text-sm">Package weight per copy (grams)<input className={fieldClass} type="number" min="1" step="1" value={shippingWeight} onChange={(event) => setShippingWeight(event.target.value)} placeholder="Required for weight-based delivery" /></label><PricingSlabEditor rows={createPricingSlabs} onChange={setCreatePricingSlabs} /><button disabled={saveMutation.isPending || isUploadingProductImage} className="self-end rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{isUploadingProductImage ? "Uploading image…" : "Save product"}</button></form></section>}
+            {tab === "products" && <section className={panelClass}><h2 className="font-serif text-xl">Add a print option</h2><form onSubmit={createProduct} className="mt-4 grid gap-4 sm:grid-cols-2"><label className="text-sm">Product name<input className={fieldClass} placeholder="Classic wedding card" value={productName} onChange={(event) => setProductName(event.target.value)} required /></label><label className="text-sm">Category<select className={fieldClass} value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required><option value="">Choose a category</option>{categories.data?.filter((category) => category.isActive).map((category) => <option key={category._id} value={category._id}>{category.name}</option>)}</select></label><label className="text-sm">Everyday size or format<input className={fieldClass} placeholder="Small handbill · Notebook size / A5" value={sizeLabel} onChange={(event) => setSizeLabel(event.target.value)} /></label><label className="text-sm">Product image (PNG, WebP or JPG)<input ref={productImageInputRef} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp" onChange={(event) => setProductImageFile(event.target.files?.[0] ?? null)} required />{productImageFile && <ProductImageFilePreview file={productImageFile} alt={`${productName || "New product"} preview`} className="mt-2 rounded-lg" />}</label><label className="text-sm">Package weight per copy (grams)<input className={fieldClass} type="number" min="1" step="1" value={shippingWeight} onChange={(event) => setShippingWeight(event.target.value)} placeholder="Required for weight-based delivery" /></label><PricingSlabEditor rows={createPricingSlabs} onChange={setCreatePricingSlabs} /><button disabled={saveMutation.isPending || isUploadingProductImage} className="self-end rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{isUploadingProductImage ? "Uploading image…" : "Save product"}</button></form></section>}
 
             <section className={panelClass}>
                 <div className="mb-4 flex items-center gap-2"><Layers3 className="h-5 w-5 text-[#7c2638]" /><h2 className="font-serif text-xl">Saved {tab}</h2></div>
@@ -184,7 +185,7 @@ export function AdminCatalog() {
                             <label className="text-sm">{tab === "products" ? "Product name" : "Category name"}<input className={fieldClass} value={editName} onChange={(event) => setEditName(event.target.value)} required /></label>
                             <label className="text-sm">Description<textarea className={fieldClass} rows={2} value={editDescription} onChange={(event) => setEditDescription(event.target.value)} /></label>
                             {tab === "products" && <label className="text-sm">Everyday size<input className={fieldClass} value={editSize} onChange={(event) => setEditSize(event.target.value)} placeholder="Notebook size / A5" /></label>}
-                            {tab === "products" && <label className="text-sm">Product image (PNG or JPG)<input key={`${editingId}-product-image`} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={(event) => setEditImageFile(event.target.files?.[0] ?? null)} required={!item.imageUrl && !editImageFile} />{editImageFile && <span className="mt-1 block text-xs text-[#766a5e]">Selected: {editImageFile.name}</span>}{editImageFile ? <ProductImageFilePreview file={editImageFile} alt={`${name} new image preview`} className="mt-2 rounded-lg" /> : <img src={item.imageUrl} alt={name} className="mt-2 block h-auto max-h-80 w-auto max-w-full rounded-lg border border-[#e5dace] bg-[#eee5d9] object-contain" />}</label>}
+                            {tab === "products" && <label className="text-sm">Product image (PNG, WebP or JPG)<input key={`${editingId}-product-image`} className={fieldClass} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp" onChange={(event) => setEditImageFile(event.target.files?.[0] ?? null)} required={!item.imageUrl && !editImageFile} />{editImageFile && <span className="mt-1 block text-xs text-[#766a5e]">Selected: {editImageFile.name}</span>}{editImageFile ? <ProductImageFilePreview file={editImageFile} alt={`${name} new image preview`} className="mt-2 rounded-lg" /> : <img src={item.imageUrl} alt={name} className="mt-2 block h-auto max-h-80 w-auto max-w-full rounded-lg border border-[#e5dace] bg-[#eee5d9] object-contain" />}</label>}
                             {tab === "products" && <PricingSlabEditor rows={editPricingSlabs} onChange={setEditPricingSlabs} />}
                             {tab === "products" && <label className="text-sm">Package weight per copy (grams)<input className={fieldClass} type="number" min="1" step="1" value={editShippingWeight} onChange={(event) => setEditShippingWeight(event.target.value)} placeholder="Required for weight-based delivery" /></label>}
                             {tab === "categories" && <div className="sm:col-span-2"><p className="text-sm font-medium">Custom order fields</p><div className="mt-2 flex flex-col gap-2 sm:flex-row"><input className={fieldClass} value={newFieldLabel} onChange={(event) => setNewFieldLabel(event.target.value)} placeholder="Field label, e.g. Event date" /><select className={fieldClass} value={newFieldType} onChange={(event) => setNewFieldType(event.target.value as FormField["type"])}><option value="text">Short answer</option><option value="textarea">Long answer</option><option value="date">Date</option><option value="time">Time</option><option value="number">Number</option><option value="checkbox">Yes / no</option></select><label className="flex shrink-0 items-center gap-2 text-sm"><input type="checkbox" checked={newFieldRequired} onChange={(event) => setNewFieldRequired(event.target.checked)} />Required</label><button type="button" onClick={addFormField} className="shrink-0 rounded-lg border border-[#cbbbaa] px-3 py-2 text-sm font-medium">Add field</button></div>{editFields.length > 0 && <ul className="mt-3 space-y-2">{editFields.map((field, index) => <li key={`${field.key}-${index}`} className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-sm"><span>{field.label} <span className="text-xs text-[#8a7d70]">· {field.type}{field.required ? " · required" : ""}</span></span><button type="button" onClick={() => setEditFields((fields) => fields.filter((_, fieldIndex) => fieldIndex !== index))} className="text-xs text-[#7c2638]">Remove</button></li>)}</ul>}<p className="mt-2 text-xs text-[#8a7d70]">These fields appear on the category’s custom order form.</p></div>}

@@ -7,9 +7,9 @@ This guide deploys the Al-Falah Art web renderer, API, and Nginx reverse proxy o
 1. Create an AWS account and an Ubuntu 24.04 LTS EC2 instance. Use at least 2 vCPU and 4 GB RAM for the first production instance, with encrypted EBS storage and automatic security updates.
 2. Create an SSH key pair. In the instance security group allow inbound TCP 22 only from the operator's fixed IP, and TCP 80 and 443 from the internet. Do not expose MongoDB port 27017.
 3. Create a MongoDB Atlas replica-set cluster in a nearby region. Add the EC2 public IP to Atlas Network Access, create a least-privilege database user, and copy the SRV connection URI. Atlas must support transactions.
-4. Create a Cloudinary account and restrict uploads to PDF, PNG, and JPEG. Create Razorpay test credentials first, then switch to live credentials after the owner has completed a test payment and refund.
+4. Create a Cloudinary account and enable authenticated raw PDF delivery and support PNG, JPEG and WebP images. Create Razorpay test credentials first, then switch to live credentials after the owner has completed a test payment and refund.
 5. Create Google OAuth web credentials. Add `https://YOUR_DOMAIN/api/v1/auth/google/callback` to Authorized redirect URIs. Add the production domain as an authorized origin. Use verified owner email addresses in `ADMIN_EMAIL_ALLOWLIST`.
-6. Configure an SMTP mailbox or Brevo SMTP relay. Gmail requires an App Password with two-step verification enabled.
+6. Verify a sender in Brevo and configure [transactional messages and promotions](ADMIN_OPERATIONS.md#email-and-promotions). SMTP installations can select `EMAIL_TRANSPORT=smtp` for order messages.
 
 ## 2. Point the domain and install Docker
 
@@ -21,7 +21,7 @@ Clone the repository into `/opt/al-falah-art` and copy `.env.example` to `.env.p
 - `MONGO_URI` to the Atlas `mongodb+srv://` URI. URL-encode reserved characters in the database password.
 - Three independent random secrets for `JWT_SECRET`, `CSRF_SECRET`, and `OAUTH_SESSION_SECRET` (at least 32 characters each).
 - `ADMIN_EMAIL_ALLOWLIST` to comma-separated verified Google emails.
-- The complete Google OAuth, Cloudinary, Razorpay, and SMTP groups from `.env.example`.
+- The complete Google OAuth, Cloudinary and Razorpay groups from `.env.example`. Set the chosen email credentials on the server. Keep API secrets out of the Vite build.
 - `DOMAIN=YOUR_DOMAIN`, `CERTBOT_EMAIL=OWNER_EMAIL`, `AL_FALAH_IMAGE_PREFIX=ghcr.io/OWNER/REPOSITORY`, `VITE_API_URL=/api`, and the optional international-format `VITE_SHOP_WHATSAPP`.
 
 Protect the file with `chmod 600 .env.prod`. Confirm `CLIENT_URL`, `GOOGLE_CALLBACK_URL`, and the Google Cloud redirect URI match exactly. Configure the Razorpay webhook URL as `https://YOUR_DOMAIN/api/v1/payments/webhook` and enable captured-payment events.
@@ -53,9 +53,9 @@ The workflow itself uses `GITHUB_TOKEN` to push tagged web/API images to GHCR. I
 
 1. Open the homepage and a product URL without signing in. Product HTML should contain its title, description, canonical URL, and server-rendered product content.
 2. Sign in with an allowlisted owner Google account; confirm a customer Google account cannot open `/admin` or `/api/v1/admin/*`.
-3. Create a Razorpay test order and confirm the webhook changes only the matching pending payment. Replay the same event and confirm it does not add a second settlement.
+3. Complete a Razorpay test payment. Check the immediate verification and replay the signed webhook. Confirm that the same reference is credited once, the outstanding balance agrees on both screens and the production stage still requires proof approval.
 4. Upload a reference and proof, confirm anonymous access to their Cloudinary assets fails, and confirm signed URLs expire.
-5. Confirm SMTP outbox retries are visible in the `EmailJob` collection when SMTP is unavailable; reconnect SMTP and verify delivery.
+5. Test failed delivery and retry with a staging mailbox. If promotions are enabled, verify the unsubscribe webhook and remove the test address from the eligible audience before sending another test campaign.
 6. Check `/api/v1/health` returns `version: 1.0.0` and `database: connected`.
 
 Back up Atlas before migrations and releases. Follow [the rollout rehearsal](RELEASE_REHEARSAL.md) and [legacy recovery steps](LEGACY_MIGRATION.md) before the first production order.

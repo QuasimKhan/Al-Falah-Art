@@ -1,12 +1,22 @@
+import { operations, recover } from '../controllers/recoveryController';
 import { Router } from 'express';
 import { protectAdmin, requireCsrf } from '../middlewares/authMiddleware';
-import { changeAdminOrderState, completeOrder, dispatchCourierOrder, getReferenceAccessUrl, listAdminOrders } from '../controllers/orderController';
+import {
+    changeAdminOrderState,
+    completeOrder,
+    dispatchCourierOrder,
+    getReferenceAccessUrl,
+    listAdminOrders,
+} from '../controllers/orderController';
 import { getProofAccessUrl, uploadOrderProof } from '../controllers/proofController';
 import { recordOfflinePayment } from '../controllers/orderPaymentController';
 import { privateReferenceUpload } from '../config/cloudinary';
 const router = Router();
 router.use(protectAdmin);
 router.get('/', listAdminOrders);
+router.get('/operations', operations);
+router.post('/:id/recover', requireCsrf, recover);
+router.get('/:id/template/url', getReferenceAccessUrl);
 router.get('/:id/attachments/:index/url', getReferenceAccessUrl);
 router.post('/:id/proofs', requireCsrf, privateReferenceUpload.single('proof'), uploadOrderProof);
 router.get('/:id/proofs/:proofId/url', getProofAccessUrl);

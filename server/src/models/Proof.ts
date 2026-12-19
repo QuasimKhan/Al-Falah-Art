@@ -7,7 +7,7 @@ export interface IProof extends Document {
     version: number;
     storageKey: string;
     originalName: string;
-    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg';
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
     sizeBytes: number;
     uploadedBy: mongoose.Types.ObjectId;
     adminNote?: string;
@@ -24,7 +24,7 @@ export const ProofSchema = new Schema<IProof>({
     version: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
     storageKey: { type: String, required: true, trim: true, immutable: true },
     originalName: { type: String, required: true, trim: true, maxlength: 255, immutable: true },
-    mimeType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg'], required: true, immutable: true },
+    mimeType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'], required: true, immutable: true },
     sizeBytes: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
     adminNote: { type: String, trim: true, maxlength: 2000 },

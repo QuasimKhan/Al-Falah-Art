@@ -1,15 +1,17 @@
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY package*.json ./
+COPY server/package*.json ./
 RUN npm ci
-COPY tsconfig.json ./
-COPY src ./src
+COPY server/tsconfig.json ./
+COPY server/src ./src
+COPY shared/ /shared/
 RUN npm run build
 
 FROM node:22-alpine AS runtime
+RUN apk add --no-cache chromium
 ENV NODE_ENV=production PORT=5000
 WORKDIR /app
-COPY package*.json ./
+COPY server/package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 EXPOSE 5000

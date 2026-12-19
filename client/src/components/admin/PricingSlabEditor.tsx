@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
-import { parsePricingSlabs, type PricingSlabInput, type PricingSlabPayload } from "./pricingSlabs.js";
+import { type PricingSlabInput, type PricingSlabPayload } from "./pricingSlabs.js";
 
-export { parsePricingSlabs };
+
 export type { PricingSlabInput, PricingSlabPayload };
 
 export function PricingSlabEditor({ rows, onChange }: {

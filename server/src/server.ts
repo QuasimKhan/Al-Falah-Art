@@ -1,30 +1,33 @@
-import express, { Request, Response } from "express";
+import express, { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { serverEnvironment } from './config/env';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import passport from './auth/passport';
-import cors from "cors";
+import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { connectDB } from './config/db';
 import { errorHandler } from './middlewares/errorHandler';
-import morgan from "morgan";
+import { randomUUID } from 'node:crypto';
 
+import mailRoutes,{dispatchCampaign} from './routes/mail';
+import records from './routes/records';
 import catalogRoutes from './routes/catalogRoutes';
 import adminCatalogRoutes from './routes/adminCatalogRoutes';
-import enquiryRoutes from './routes/enquiryRoutes'
-import authRoutes from './routes/authRoutes'
+import enquiryRoutes from './routes/enquiryRoutes';
+import authRoutes from './routes/authRoutes';
 import { settleRazorpayWebhook } from './controllers/orderPaymentController';
-import paymentRoutes from "./routes/paymentRoutes"
+import paymentRoutes from './routes/paymentRoutes';
 import orderRoutes from './routes/orderRoutes';
 import adminOrderRoutes from './routes/adminOrderRoutes';
 import notificationRoutes from './routes/notificationRoutes';
-import { deliverPendingEmails } from './services/communications';
+import { deliverPendingEmails, publishMilestones } from './services/communications';
+import {reconcilePending} from './controllers/orderPaymentController';
 import { releaseExpiredStockReservations } from './services/stockReservations';
 import customerRoutes from './routes/customerRoutes';
 import adminCustomerRoutes from './routes/adminCustomerRoutes';
-const app = express();
+export const app = express();
 
 if (serverEnvironment.NODE_ENV === 'production') {
     app.set('trust proxy', 1);
@@ -32,38 +35,60 @@ if (serverEnvironment.NODE_ENV === 'production') {
 
 //Middlewares
 app.use(helmet());
-app.use(morgan('dev'));
-app.use(cors({
-    origin: serverEnvironment.CLIENT_URL,
-    credentials: true
-}));
+app.use((req, res, next) => {
+    const requestId = randomUUID();
+    const start = Date.now();
+    res.setHeader('X-Request-ID', requestId);
+    res.on('finish', () =>
+        console.log(
+            JSON.stringify({
+                requestId,
+                method: req.method,
+                route: req.route?.path,
+                status: res.statusCode,
+                ms: Date.now() - start,
+            }),
+        ),
+    );
+    next();
+});
+app.use(
+    cors({
+        origin: serverEnvironment.CLIENT_URL,
+        credentials: true,
+    }),
+);
 app.post('/api/v1/payments/webhook', express.raw({ type: 'application/json' }), settleRazorpayWebhook);
 
 app.use(express.json());
 app.use(cookieParser());
-app.use(session({
-    name: 'al-falah.oauth',
-    secret: serverEnvironment.OAUTH_SESSION_SECRET ?? serverEnvironment.JWT_SECRET,
-    store: MongoStore.create({
-        mongoUrl: serverEnvironment.MONGO_URI,
-        collectionName: 'oauth_sessions',
-        ttl: 10 * 60,
-        autoRemove: 'native',
+app.use(
+    session({
+        name: 'al-falah.oauth',
+        secret: serverEnvironment.OAUTH_SESSION_SECRET ?? serverEnvironment.JWT_SECRET,
+        store: MongoStore.create({
+            mongoUrl: serverEnvironment.MONGO_URI,
+            collectionName: 'oauth_sessions',
+            ttl: 10 * 60,
+            autoRemove: 'native',
+        }),
+        resave: false,
+        saveUninitialized: false,
+        cookie: {
+            httpOnly: true,
+            secure: serverEnvironment.NODE_ENV === 'production',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 10 * 60 * 1000,
+        },
     }),
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-        httpOnly: true,
-        secure: serverEnvironment.NODE_ENV === 'production',
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 10 * 60 * 1000,
-    },
-}));
+);
 app.use(passport.initialize());
 
 //routes
-app.use('/api/v1/catalog', catalogRoutes)
+app.use('/api/v1/mail',mailRoutes);
+app.use('/api/v1/records',records);
+app.use('/api/v1/catalog', catalogRoutes);
 app.use('/api/v1/admin', adminCatalogRoutes);
 app.use('/api/v1/enquiries', enquiryRoutes);
 app.use('/api/v1/auth', authRoutes);
@@ -74,18 +99,18 @@ app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/customers', customerRoutes);
 app.use('/api/v1/admin', adminCustomerRoutes);
 
-
-
 // Health Check Route
 app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({ status: 'ok', version: '1.0.0', message: 'Al Falah Art API is running' });
 });
 app.get('/api/v1/health', (_req: Request, res: Response) => {
     const ready = mongoose.connection.readyState === 1;
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'not_ready', version: '1.0.0', database: ready ? 'connected' : 'disconnected' });
+    res.status(ready ? 200 : 503).json({
+        status: ready ? 'ok' : 'not_ready',
+        version: '1.0.0',
+        database: ready ? 'connected' : 'disconnected',
+    });
 });
-
-
 
 // Global Error Handler (Must be the last middleware)
 app.use(errorHandler);
@@ -94,21 +119,50 @@ const PORT = serverEnvironment.PORT;
 
 async function startServer() {
     await connectDB();
-    const emailWorker = setInterval(() => { void deliverPendingEmails().catch((error) => console.error('[EMAIL_OUTBOX]', error)); }, 30_000);
+    let publishing = false;
+    setInterval(async () => {
+        if (publishing) return;
+        publishing = true;
+        try {
+            await publishMilestones();
+        } catch {
+            console.error('[MILESTONE_WORKER]');
+        } finally {
+            publishing = false;
+        }
+    }, 5000).unref();
+    const emailWorker = setInterval(() => {
+        void deliverPendingEmails().catch((error) => console.error('[EMAIL_OUTBOX]', error));
+    }, 30_000);
     emailWorker.unref();
+    let campaigning=false;
+    setInterval(()=>{
+        if(campaigning||!serverEnvironment.BREVO_API_KEY)return;
+        campaigning=true;
+        void dispatchCampaign().catch(()=>console.error('[CAMPAIGN_WORKER]')).finally(()=>{campaigning=false});
+    },15000).unref();
+    let checking=false;
+    setInterval(()=>{
+        if(checking || !serverEnvironment.RAZORPAY_KEY_ID)return;
+        checking=true;
+        void reconcilePending().catch(()=>console.error('[PAYMENT_RECOVERY]')).finally(()=>{checking=false});
+    },15000).unref();
     let reservationWorkerActive = false;
     const reservationWorker = setInterval(() => {
         if (reservationWorkerActive) return;
         reservationWorkerActive = true;
         void releaseExpiredStockReservations()
             .catch((error) => console.error('[STOCK_RESERVATION_EXPIRY]', error))
-            .finally(() => { reservationWorkerActive = false; });
+            .finally(() => {
+                reservationWorkerActive = false;
+            });
     }, 30_000);
     reservationWorker.unref();
     app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
 }
 
-void startServer().catch((error: unknown) => {
-    console.error('[STARTUP]', error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-});
+if (require.main === module)
+    void startServer().catch((error: unknown) => {
+        console.error('[STARTUP]', error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+    });

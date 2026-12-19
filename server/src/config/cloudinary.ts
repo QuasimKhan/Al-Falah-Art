@@ -1,5 +1,5 @@
 import { v2 as cloudinary } from 'cloudinary';
-import { CloudinaryStorage } from 'multer-storage-cloudinary';
+
 import multer from 'multer';
 import { serverEnvironment } from './env';
 
@@ -9,40 +9,23 @@ cloudinary.config({
     api_secret: serverEnvironment.CLOUDINARY_API_SECRET,
 });
 
-
-const storage = new CloudinaryStorage({
-    cloudinary: cloudinary,
-    params: async (req, file) => {
-        return {
-            folder: 'al-falah-art/enquiries',
-            allowed_formats: ['jpg', 'jpeg', 'png', 'pdf'],
-        }
-    }
-})
-
-
-const catalogImageStorage = new CloudinaryStorage({
-    cloudinary,
-    params: async () => ({
-        folder: 'al-falah-art/catalog',
-        allowed_formats: ['jpg', 'jpeg', 'png'],
-        type: 'upload',
-        resource_type: 'image',
-    }),
-});
-
-const allowedDesignMimeTypes = new Set(['image/jpeg', 'image/png', 'application/pdf']);
+const allowedDesignMimeTypes = new Set(['image/jpeg', 'image/png','image/webp', 'application/pdf']);
 const fileFilter: multer.Options['fileFilter'] = (_req, file, callback) => {
-    if (!allowedDesignMimeTypes.has(file.mimetype)) return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
+    if (!allowedDesignMimeTypes.has(file.mimetype))
+        return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
     callback(null, true);
 };
 
-export const upload = multer({ storage, fileFilter, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
-export const privateReferenceUpload = multer({ storage: multer.memoryStorage(), fileFilter, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
+export const privateReferenceUpload = multer({
+    storage: multer.memoryStorage(),
+    fileFilter,
+    limits: { fileSize: 20 * 1024 * 1024, files: 5 },
+});
 export const catalogImageUpload = multer({
-    storage: catalogImageStorage,
+    storage: multer.memoryStorage(),
     fileFilter: (_req, file, callback) => {
-        if (!['image/jpeg', 'image/png'].includes(file.mimetype)) return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
+        if (!['image/jpeg', 'image/png','image/webp'].includes(file.mimetype))
+            return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
         callback(null, true);
     },
     limits: { fileSize: 10 * 1024 * 1024, files: 1 },

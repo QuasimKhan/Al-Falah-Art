@@ -24,7 +24,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         try {
             const res = await apiClient.get('/v1/auth/me');
             set({ user: res.data.data, isAuthenticated: true, isLoading: false });
-        } catch (error) {
+        } catch {
             set({ user: null, isAuthenticated: false, isLoading: false });
         }
     },

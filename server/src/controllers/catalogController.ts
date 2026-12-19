@@ -1,10 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import Category, { ICategory } from '../models/Category';
+import Category, { ICategory, briefTypeFor } from '../models/Category';
 import DesignSample, { IDesignSample } from '../models/DesignSample';
 import Product, { IProduct } from '../models/Product';
 import DesignTemplate from '../models/DesignTemplate';
-import Offer from '../models/Offer';
+import InventoryItem from '../models/InventoryItem';
 import Coupon from '../models/Coupon';
 import SiteSettings, { ISiteSettings } from '../models/SiteSettings';
 import { serverEnvironment } from '../config/env';
@@ -29,7 +29,7 @@ function categoryData(category: ICategory) {
         id: category._id.toString(),
         slug: category.slug,
         name: category.name,
-        printFamily: category.printFamily,
+        briefType: briefTypeFor(category), printFamily: category.printFamily,
         designSourcePolicy: category.designSourcePolicy,
         description: category.description || '',
         localizedName: category.localizedName,
@@ -49,6 +49,7 @@ function productData(product: IProduct, category: ICategory) {
         slug,
         name: product.name,
         description: product.description || '',
+        gallery:product.gallery,estimatedDays:product.estimatedDays,printVariants:product.variants,customSizing:product.customSizing,
         sizeLabel: product.sizeLabel || '',
         imageUrl: product.imageUrl,
         localizedName: product.localizedName,
@@ -60,10 +61,11 @@ function productData(product: IProduct, category: ICategory) {
             id: category._id.toString(),
             slug: category.slug,
             name: category.name,
-            printFamily: category.printFamily,
+            localizedName: category.localizedName,
+            briefType: product.briefType ?? briefTypeFor(category), printFamily: category.printFamily,
             designSourcePolicy: category.designSourcePolicy,
             formSchemaVersion: category.formSchemaVersion,
-            formSchema: category.formSchema,
+            formSchema: product.formSchema??category.formSchema,
         },
         pricingSlabs: toPublicPricingSlabs(product.pricingSlabs),
         metadata: createCatalogMetadata(title, description, canonicalUrl(`/products/${slug}`)),
@@ -169,13 +171,31 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
     }
 };
 
+// Exact catalog identifiers always take precedence, including deactivated products.
+async function publicProduct(key:string){
+    const exact=await Product.findOne({slug:key}).lean();
+    if(exact)return exact.isActive?exact:null;
+    if(mongoose.isObjectIdOrHexString(key))return Product.findOne({_id:key,isActive:true}).lean();
+    return Product.findOne({slugAliases:key,isActive:true}).lean();
+}
+
+export const getRecentProducts = async (req:Request,res:Response,next:NextFunction) => {
+    try {
+        const ids=[...new Set(String(req.query.ids??'').slice(0,512).toLowerCase().split(',').filter(id=>mongoose.isObjectIdOrHexString(id)))].slice(0,4);
+        const products=await Product.find({_id:{$in:ids},isActive:true}).lean();
+        const categories=await Category.find({_id:{$in:products.map(p=>p.categoryId)},isActive:true}).lean();
+        const data=ids.flatMap(id=>{
+            const product=products.find(p=>String(p._id)===id);
+            const category=categories.find(c=>String(c._id)===String(product?.categoryId));
+            return product&&category?[productData(product as unknown as IProduct,category as unknown as ICategory)]:[];
+        });
+        res.json({success:true,data});
+    }catch(error){next(error)}
+};
+
 export const getProductBySlug = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const slug = typeof req.params.slug === 'string' ? req.params.slug : '';
-        const byStableSlug = await Product.findOne({ slug, isActive: true }).lean();
-        const product = byStableSlug || (mongoose.Types.ObjectId.isValid(slug)
-            ? await Product.findOne({ _id: slug, isActive: true }).lean()
-            : null);
+        const product=await publicProduct(String(req.params.slug));
         if (!product) return next(new AppError('Product not found', 404));
 
         const category = await Category.findOne({ _id: product.categoryId, isActive: true }).lean();
@@ -183,7 +203,11 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
 
         res.status(200).json({
             success: true,
-            data: productData(product as unknown as IProduct, category as unknown as ICategory),
+            data: {
+                ...productData(product as unknown as IProduct, category as unknown as ICategory),
+                variants: (await InventoryItem.find({ productId: product._id }).sort({variantKey:1}).lean())
+                    .map(item => ({ key: item.variantKey, available: Math.max(0,item.onHandQuantity-item.reservedQuantity) })),
+            },
         });
     } catch (error) {
         next(error);
@@ -192,11 +216,7 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
 
 export const getProductTemplates = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const slug = typeof req.params.slug === 'string' ? req.params.slug : '';
-        const product = await Product.findOne({ slug, isActive: true }).select('_id categoryId').lean()
-            || (mongoose.Types.ObjectId.isValid(slug)
-                ? await Product.findOne({ _id: slug, isActive: true }).select('_id categoryId').lean()
-                : null);
+        const product=await publicProduct(String(req.params.slug));
         if (!product) throw new AppError('Product not found', 404);
         const category = await Category.findOne({ _id: product.categoryId, isActive: true }).select('_id').lean();
         if (!category) throw new AppError('Product not found', 404);
@@ -298,24 +318,13 @@ export const getSamples = async (req: Request, res: Response, next: NextFunction
 export const getOffers = async (_req: Request, res: Response, next: NextFunction) => {
     try {
         const now = new Date();
-        const [legacyOffers, coupons, settings] = await Promise.all([
-            Offer.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gte: now } })
-                .select('code discountType discountValue validFrom validUntil').sort({ validUntil: 1 }).lean(),
-            Coupon.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gte: now } })
+        const [coupons, settings] = await Promise.all([
+            Coupon.find({ isActive: true, validFrom: { $lte: now }, validUntil: { $gt: now } })
                 .select('code discountType discountValue minimumSubtotalPaise maximumDiscountPaise maxRedemptions redemptionCount validFrom validUntil')
                 .sort({ validUntil: 1 }).lean(),
             SiteSettings.findOne({ key: 'global' }).lean(),
         ]);
 
-        const legacyPromotions = legacyOffers.map((offer) => ({
-            code: offer.code,
-            discountType: offer.discountType,
-            discountPercent: offer.discountType === 'percentage' ? offer.discountValue : undefined,
-            discountPaise: offer.discountType === 'fixed' ? Math.round((offer.discountValue + Number.EPSILON) * 100) : undefined,
-            minimumSubtotalPaise: 0,
-            validFrom: offer.validFrom,
-            validUntil: offer.validUntil,
-        }));
         const couponPromotions = coupons
             .filter((coupon) => coupon.maxRedemptions === undefined || coupon.redemptionCount < coupon.maxRedemptions)
             .map((coupon) => ({
@@ -329,12 +338,7 @@ export const getOffers = async (_req: Request, res: Response, next: NextFunction
                 validUntil: coupon.validUntil,
             }));
         const banner = activeBanner(settings, now);
-        const site = settings as unknown as {
-            heroTitle?: string;
-            heroSummary?: string;
-            shopPhone?: string;
-            shopAddress?: string;
-        } | null;
+        const site = settings;
         const title = site?.heroTitle || 'Offers and promotions';
         const description = site?.heroSummary || 'Current printing offers from Al-Falah Art.';
 
@@ -342,9 +346,17 @@ export const getOffers = async (_req: Request, res: Response, next: NextFunction
             success: true,
             data: {
                 hero: { title: site?.heroTitle, summary: site?.heroSummary },
-                banner,
-                offers: [...legacyPromotions, ...couponPromotions],
-                shop: { phone: site?.shopPhone, address: site?.shopAddress },
+                banner: banner?.couponCode && !couponPromotions.some(c => c.code === banner.couponCode) ? undefined : banner,
+                offers: couponPromotions,
+                shop: {
+                    name: site?.shopName,
+                    phone: site?.shopPhone,
+                    address: site?.shopAddress,
+                    ownerName: site?.ownerName || undefined,
+                    ownerExperienceYears: site?.ownerExperienceYears ?? undefined,
+                    managerName: site?.managerName || undefined,
+                    managerPhotoUrl: site?.managerPhotoUrl || undefined,
+                },
                 metadata: createCatalogMetadata(title, description, canonicalUrl('/offers')),
             },
         });

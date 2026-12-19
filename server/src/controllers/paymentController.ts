@@ -1,107 +1,73 @@
-import { Request, Response, NextFunction } from 'express';
-import crypto from 'crypto';
+import type { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import Enquiry from '../models/Enquiry';
 import Payment from '../models/Payment';
-import { getRazorpayInstance } from '../config/razorpay';
+import GatewayEvent from '../models/GatewayEvent';
+import { ledger, money } from '../services/finance';
 import { AppError } from '../utils/AppError';
 import { serverEnvironment } from '../config/env';
+import { initializeCheckout, reconcile } from './orderPaymentController';
 
-// Endpoint: POST /api/v1/payments/create-order
-// Called by the frontend to initialize payment
-export const createOrder = async (req: Request, res: Response, next: NextFunction) => {
+export async function createOrder(req: Request, res: Response, next: NextFunction) {
     try {
-        const { trackingToken } = req.body;
-
-        const enquiry = await Enquiry.findOne({ trackingToken });
-        if (!enquiry) return next(new AppError('Order not found', 404));
-
-        if (enquiry.status !== 'Awaiting Payment') {
-            return next(new AppError('Order is not in a payable state', 400));
-        }
-
-        // Backend Source of Truth: Get the exact amount required from the snapshot
-        const amountToPay = enquiry.pricingSnapshot.advanceRequired;
-        const amountInPaise = Math.round(amountToPay * 100); // Razorpay requires paise
-
-        // Create order in Razorpay
-        const options = {
-            amount: amountInPaise,
-            currency: 'INR',
-            receipt: `rcpt_${enquiry._id.toString().substring(0, 10)}`,
-        };
-
-        const razorpayOrder = await getRazorpayInstance().orders.create(options);
-
-        // Save pending payment record in our DB
-        await Payment.create({
-            enquiryId: enquiry._id,
-            razorpayOrderId: razorpayOrder.id,
-            amount: amountToPay,
-            type: amountToPay === enquiry.pricingSnapshot.totalPayable ? 'Full' : 'Advance',
-            status: 'Pending'
+        const { trackingToken } = req.body ?? {};
+        if (typeof trackingToken !== 'string' || !trackingToken) throw new AppError('Order not found', 404);
+        const targetJob = await Enquiry.findOne({ trackingToken }).select('_id');
+        if (!targetJob) throw new AppError('Order not found', 404);
+        const expired = await Payment.findOne({
+            enquiryId: targetJob._id,
+            status: 'pending',
+            $or: [{ expiresAt: { $lte: new Date() } }, { verificationPending: true }],
         });
-
-        res.status(200).json({
-            success: true,
-            data: {
-                orderId: razorpayOrder.id,
-                amount: razorpayOrder.amount,
-                currency: razorpayOrder.currency,
-                keyId: serverEnvironment.RAZORPAY_KEY_ID
+        if (expired) await reconcile(expired);
+        const { payment, created } = await mongoose.connection.transaction(async (session) => {
+            const job = await Enquiry.findOneAndUpdate(
+                { trackingToken },
+                { $inc: { settlementRevision: 1 } },
+                { session, returnDocument: 'after', timestamps: false },
+            );
+            if (!job) throw new AppError('Order not found', 404);
+            if (
+                job.status !== 'Awaiting Payment' ||
+                (await GatewayEvent.exists({ enquiryId: job._id, outcome: 'review' }).session(session))
+            )
+                throw new AppError('This payment is unavailable. Check the order status.', 409);
+            const { paid } = await ledger({ enquiryId: job._id }, session);
+            const total = Math.round(job.pricingSnapshot.totalPayable * 100);
+            const advance = Math.round(job.pricingSnapshot.advanceRequired * 100);
+            const target = paid < advance ? advance : total;
+            const amountPaise = target - paid;
+            if (amountPaise <= 0 || target > total) throw new AppError('No payment is due', 409);
+            const active = await Payment.findOne({
+                enquiryId: job._id,
+                status: { $in: ['pending', 'Pending'] },
+            }).session(session);
+            if (active) {
+                if (money(active) !== amountPaise) throw new AppError('Check existing payment', 409);
+                return { payment: active, created: false };
             }
+            const [payment] = await Payment.create(
+                [
+                    {
+                        enquiryId: job._id,
+                        customerId: job.customerId,
+                        purpose: target < total ? 'advance' : paid ? 'balance' : 'full',
+                        amountPaise,
+                        method: 'razorpay',
+                        leaseUntil: new Date(Date.now() + 30000),
+                        expiresAt: new Date(Date.now() + 1800000),
+                    },
+                ],
+                { session },
+            );
+            return { payment, created: true };
+        });
+        const orderId = await initializeCheckout(payment, created);
+        res.json({
+            success: true,
+            data: { orderId, amount: money(payment), currency: 'INR', keyId: serverEnvironment.RAZORPAY_KEY_ID },
         });
     } catch (error) {
         next(error);
     }
-};
-
-// Endpoint: POST /api/v1/payments/webhook
-// Called securely by Razorpay servers on success
-export const verifyWebhook = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-        const webhookSecret = serverEnvironment.RAZORPAY_WEBHOOK_SECRET;
-        if (!webhookSecret) {
-            return res.status(503).json({ success: false, message: 'Payment webhook is not configured' });
-        }
-        const signature = req.headers['x-razorpay-signature'] as string;
-
-        // Verify webhook authenticity (req.body must be raw string here)
-        const expectedSignature = crypto
-            .createHmac('sha256', webhookSecret)
-            .update(req.body.toString())
-            .digest('hex');
-
-        if (!signature || expectedSignature !== signature) {
-            return res.status(400).json({ success: false, message: 'Invalid signature' });
-        }
-
-        // Parse the payload now that it is verified
-        const payload = JSON.parse(req.body.toString());
-
-        if (payload.event === 'payment.captured' || payload.event === 'order.paid') {
-            const razorpayOrderId = payload.payload.payment.entity.order_id;
-            const razorpayPaymentId = payload.payload.payment.entity.id;
-
-            // 1. Find the pending payment
-            const payment = await Payment.findOne({ razorpayOrderId });
-            if (payment && payment.status === 'Pending') {
-                // 2. Mark payment as Success
-                payment.status = 'Success';
-                payment.razorpayPaymentId = razorpayPaymentId;
-                await payment.save();
-
-                // 3. Update the main Order status
-                const enquiry = await Enquiry.findById(payment.enquiryId);
-                if (enquiry) {
-                    enquiry.status = 'Payment Confirmed';
-                    await enquiry.save();
-                }
-            }
-        }
-
-        res.status(200).json({ success: true });
-    } catch (error) {
-        console.error('Webhook Error:', error);
-        res.status(500).json({ success: false, message: 'Internal Server Error' });
-    }
-};
+}

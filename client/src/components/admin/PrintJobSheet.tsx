@@ -1,3 +1,4 @@
+import { PrivateFile } from "../ArtworkPreview";
 import { X } from "lucide-react";
 import { Button } from "../ui/button";
 
@@ -6,6 +7,9 @@ export type PrintJobOrder = {
     orderNumber: string;
     state: string;
     createdAt: string;
+    printChoice?: { label: string; basis: string };
+    estimatedReadyDate?: string;
+    estimatedDeliveryDate?: string;
     quantity: number;
     fulfillmentMode: "pickup" | "courier";
     shippingWeightGrams?: number;
@@ -16,7 +20,7 @@ export type PrintJobOrder = {
     };
     customerId?: { name?: string; phone?: string; email?: string };
     designSourceSnapshot?: {
-        source: "admin_template" | "customer_artwork";
+        source: "admin_template" | "customer_artwork" | "studio_request";
         template?: { title: string; code: string; version: number };
         personalizationData?: Record<string, string>;
     };
@@ -49,15 +53,7 @@ function money(paise: number) {
     return `₹${(paise / 100).toFixed(2)}`;
 }
 
-export function PrintJobSheet({
-    order,
-    onClose,
-    onOpenArtwork,
-}: {
-    order: PrintJobOrder;
-    onClose: () => void;
-    onOpenArtwork: (index: number) => void;
-}) {
+export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClose: () => void }) {
     const specifications = order.printSpecificationsSnapshot;
 
     return (
@@ -87,12 +83,25 @@ export function PrintJobSheet({
                 >
                     <header className="print-job-actions mb-6 flex items-start justify-between gap-4 border-b pb-4">
                         <div>
-                            <p className="text-xs font-semibold uppercase tracking-widest text-[#8c624a]">Production copy</p>
-                            <h2 className="mt-1 font-serif text-2xl" id="print-job-title">Print job sheet</h2>
+                            <p className="text-xs font-semibold uppercase tracking-widest text-[#8c624a]">
+                                Production copy
+                            </p>
+                            <h2 className="mt-1 font-serif text-2xl" id="print-job-title">
+                                Print job sheet
+                            </h2>
                         </div>
                         <div className="flex shrink-0 gap-2">
-                            <Button type="button" onClick={() => window.print()}>Print</Button>
-                            <Button type="button" variant="outline" aria-label="Close print job sheet" onClick={onClose}><X className="h-4 w-4" /></Button>
+                            <Button type="button" onClick={() => window.print()}>
+                                Print
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                aria-label="Close print job sheet"
+                                onClick={onClose}
+                            >
+                                <X className="h-4 w-4" />
+                            </Button>
                         </div>
                     </header>
 
@@ -102,7 +111,9 @@ export function PrintJobSheet({
                                 <p className="text-xs uppercase tracking-wide text-[#766a5e]">Order</p>
                                 <p className="mt-1 text-lg font-semibold">{order.orderNumber}</p>
                                 <p>{new Date(order.createdAt).toLocaleString("en-IN")}</p>
-                                <p>{order.state.replaceAll("_", " ")} · {order.quantity} copies</p>
+                                <p>
+                                    {order.state.replaceAll("_", " ")} · {order.quantity} copies
+                                </p>
                             </div>
                             <div>
                                 <p className="text-xs uppercase tracking-wide text-[#766a5e]">Customer</p>
@@ -114,14 +125,43 @@ export function PrintJobSheet({
 
                         <section>
                             <h3 className="font-semibold">Product and design</h3>
-                            <p className="mt-1">{order.productSnapshot.productName} · {order.productSnapshot.categoryName}</p>
-                            {order.productSnapshot.sizeLabel && <p>Product size: {order.productSnapshot.sizeLabel}</p>}
-                            <p>Source: {order.designSourceSnapshot?.source === "admin_template" ? "Admin template" : "Customer artwork"}</p>
-                            {order.designSourceSnapshot?.template && <p>Template: {order.designSourceSnapshot.template.title} ({order.designSourceSnapshot.template.code}, v{order.designSourceSnapshot.template.version})</p>}
-                            {Object.keys(order.designSourceSnapshot?.personalizationData ?? {}).length > 0 && (
+                            <p className="mt-1">
+                                {order.productSnapshot.productName} · {order.productSnapshot.categoryName}
+                            </p>
+                            {order.productSnapshot.sizeLabel && (
+                                <p>Product size: {order.productSnapshot.sizeLabel}</p>
+                            )}
+                            <p dir="auto">
+                                {order.printChoice?.label} {order.printChoice?.basis}
+                            </p>
+                            <p>
+                                Ready {order.estimatedReadyDate} {order.estimatedDeliveryDate}
+                            </p>
+                            <p>
+                                Source:{" "}
+                                {order.designSourceSnapshot?.source === "studio_request"
+                                    ? "Studio design request"
+                                    : order.designSourceSnapshot?.source === "admin_template"
+                                      ? "Admin template"
+                                      : "Customer artwork"}
+                            </p>
+                            {order.designSourceSnapshot?.template && (
+                                <p>
+                                    Template: {order.designSourceSnapshot.template.title} (
+                                    {order.designSourceSnapshot.template.code}, v
+                                    {order.designSourceSnapshot.template.version})
+                                </p>
+                            )}
+                            {Object.keys(order.designSourceSnapshot?.personalizationData ?? {}).length >
+                                0 && (
                                 <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                                    {Object.entries(order.designSourceSnapshot?.personalizationData ?? {}).map(([key, value]) => (
-                                        <div key={key}><dt className="inline font-medium">{key}: </dt><dd className="inline">{value}</dd></div>
+                                    {Object.entries(
+                                        order.designSourceSnapshot?.personalizationData ?? {},
+                                    ).map(([key, value]) => (
+                                        <div key={key}>
+                                            <dt className="inline font-medium">{key}: </dt>
+                                            <dd className="inline">{value}</dd>
+                                        </div>
                                     ))}
                                 </dl>
                             )}
@@ -130,31 +170,68 @@ export function PrintJobSheet({
                         <section>
                             <h3 className="font-semibold">Print specifications</h3>
                             <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                                <div><dt className="inline font-medium">Dimensions: </dt><dd className="inline">{specifications?.dimension ? `${specifications.dimension.label} (${specifications.dimension.width} × ${specifications.dimension.height} ${specifications.dimension.unit})` : "—"}</dd></div>
-                                <div><dt className="inline font-medium">Paper: </dt><dd className="inline">{specifications?.paperGsm ? `${specifications.paperGsm} GSM` : "—"}</dd></div>
-                                <div><dt className="inline font-medium">Finish: </dt><dd className="inline">{specifications?.finish || "—"}</dd></div>
-                                <div><dt className="inline font-medium">Bleed: </dt><dd className="inline">{specifications?.bleedMm === undefined ? "—" : `${specifications.bleedMm} mm`}</dd></div>
+                                <div>
+                                    <dt className="inline font-medium">Dimensions: </dt>
+                                    <dd className="inline">
+                                        {specifications?.dimension
+                                            ? `${specifications.dimension.label} (${specifications.dimension.width} × ${specifications.dimension.height} ${specifications.dimension.unit})`
+                                            : "—"}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt className="inline font-medium">Paper: </dt>
+                                    <dd className="inline">
+                                        {specifications?.paperGsm ? `${specifications.paperGsm} GSM` : "—"}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt className="inline font-medium">Finish: </dt>
+                                    <dd className="inline">{specifications?.finish || "—"}</dd>
+                                </div>
+                                <div>
+                                    <dt className="inline font-medium">Bleed: </dt>
+                                    <dd className="inline">
+                                        {specifications?.bleedMm === undefined
+                                            ? "—"
+                                            : `${specifications.bleedMm} mm`}
+                                    </dd>
+                                </div>
                             </dl>
-                            {specifications?.marginNotes && <p className="mt-2"><span className="font-medium">Margin notes: </span>{specifications.marginNotes}</p>}
+                            {specifications?.marginNotes && (
+                                <p className="mt-2">
+                                    <span className="font-medium">Margin notes: </span>
+                                    {specifications.marginNotes}
+                                </p>
+                            )}
                         </section>
 
                         <section>
                             <h3 className="font-semibold">Customer brief and custom text</h3>
                             <dl className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
                                 {Object.entries(order.customizationData ?? {}).map(([key, value]) => (
-                                    <div key={key} className="break-words"><dt className="font-medium">{key.replaceAll(/([A-Z])/g, " $1")}</dt><dd>{readableValue(value)}</dd></div>
+                                    <div key={key} className="break-words">
+                                        <dt className="font-medium">{key.replaceAll(/([A-Z])/g, " $1")}</dt>
+                                        <dd>{readableValue(value)}</dd>
+                                    </div>
                                 ))}
                             </dl>
                         </section>
 
                         <section>
                             <h3 className="font-semibold">Artwork files</h3>
-                            {order.attachments.length === 0 && <p className="mt-1">No customer-uploaded artwork.</p>}
+                            {order.attachments.length === 0 && (
+                                <p className="mt-1">No customer-uploaded artwork.</p>
+                            )}
                             <ul className="mt-2 space-y-2">
                                 {order.attachments.map((file, index) => (
-                                    <li key={`${file.originalName}-${index}`} className="flex flex-wrap items-center justify-between gap-2">
-                                        <span>{file.originalName} · {file.mimeType} · {(file.sizeBytes / 1024 / 1024).toFixed(1)} MB</span>
-                                        <Button className="print-job-actions" type="button" size="sm" variant="outline" onClick={() => onOpenArtwork(index)}>Open private artwork</Button>
+                                    <li
+                                        key={`${file.originalName}-${index}`}
+                                        className="flex flex-wrap items-center justify-between gap-2"
+                                    >
+                                        <PrivateFile
+                                            file={file}
+                                            path={"/v1/admin/orders/" + order._id + "/attachments/" + index}
+                                        />
                                     </li>
                                 ))}
                             </ul>
@@ -163,15 +240,25 @@ export function PrintJobSheet({
                         {order.fulfillmentMode === "courier" && (
                             <section>
                                 <h3 className="font-semibold">Courier delivery</h3>
-                                {order.shippingAddress && <p className="mt-1">{readableValue(order.shippingAddress)}</p>}
-                                {order.shippingWeightGrams && <p>Shipping weight: {order.shippingWeightGrams} g</p>}
+                                {order.shippingAddress && (
+                                    <p className="mt-1">{readableValue(order.shippingAddress)}</p>
+                                )}
+                                {order.shippingWeightGrams && (
+                                    <p>Shipping weight: {order.shippingWeightGrams} g</p>
+                                )}
                             </section>
                         )}
 
                         <section className="grid gap-3 border-t pt-4 sm:grid-cols-3">
-                            <p>Total: <strong>{money(order.priceSnapshot.totalPaise)}</strong></p>
-                            <p>Advance: <strong>{money(order.priceSnapshot.advancePaise)}</strong></p>
-                            <p>Balance: <strong>{money(order.priceSnapshot.balancePaise)}</strong></p>
+                            <p>
+                                Total: <strong>{money(order.priceSnapshot.totalPaise)}</strong>
+                            </p>
+                            <p>
+                                Advance: <strong>{money(order.priceSnapshot.advancePaise)}</strong>
+                            </p>
+                            <p>
+                                Balance: <strong>{money(order.priceSnapshot.balancePaise)}</strong>
+                            </p>
                         </section>
                     </div>
                 </article>

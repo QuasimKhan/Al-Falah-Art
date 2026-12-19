@@ -37,44 +37,66 @@ export interface IProduct extends Document {
     shippingWeightGrams?: number;
     createdAt: Date;
     updatedAt: Date;
-    designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork';
+    gallery?: string[];
+    estimatedDays?: number;
+    variants?: import('../../../shared/print').PrintVariant[];
+    customSizing?: import('../../../shared/print').CustomSizing;
+    formSchema?: unknown[];
+    slugAliases?: string[];
+    briefType?: 'Wedding Card' | 'Poster/Banner' | 'General';
+    designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork' | 'studio_or_customer_artwork';
     printSpecificationOptions?: IPrintSpecificationOptions;
     pricingSlabs: IPricingSlab[];
     isActive: boolean;
 }
 
-const PricingSlabSchema = new Schema<IPricingSlab>({
-    minQty: { type: Number, required: true, min: 1, validate: Number.isInteger },
-    maxQty: {
-        type: Number,
-        default: null,
-        min: 1,
-        validate: { validator: (value: number | null) => value === null || Number.isInteger(value), message: 'maxQty must be a whole number or null' },
+const PricingSlabSchema = new Schema<IPricingSlab>(
+    {
+        minQty: { type: Number, required: true, min: 1, validate: Number.isInteger },
+        maxQty: {
+            type: Number,
+            default: null,
+            min: 1,
+            validate: {
+                validator: (value: number | null) => value === null || Number.isInteger(value),
+                message: 'maxQty must be a whole number or null',
+            },
+        },
+        unitPricePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
+        pricePerUnit: { type: Number, min: 0 },
     },
-    unitPricePaise: { type: Number, min: 0, validate: Number.isSafeInteger },
-    pricePerUnit: { type: Number, min: 0 },
-}, { _id: false });
+    { _id: false },
+);
 
-const PrintDimensionOptionSchema = new Schema<IPrintDimensionOption>({
-    label: { type: String, required: true, trim: true, maxlength: 100 },
-    width: { type: Number, required: true, min: 0.1 },
-    height: { type: Number, required: true, min: 0.1 },
-    unit: { type: String, enum: ['mm', 'cm', 'in'], required: true },
-}, { _id: false });
-
-const PrintSpecificationOptionsSchema = new Schema<IPrintSpecificationOptions>({
-    dimensions: { type: [PrintDimensionOptionSchema], default: [] },
-    paperGsmOptions: { type: [{ type: Number, min: 1, validate: Number.isSafeInteger }], default: [] },
-    finishes: { type: [{ type: String, trim: true, maxlength: 100 }], default: [] },
-    bleedOptionsMm: { type: [{ type: Number, min: 0, max: 100, validate: Number.isSafeInteger }], default: [] },
-    minimumImageResolutionPx: {
-        type: new Schema({
-            width: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
-            height: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
-        }, { _id: false }),
-        default: undefined,
+const PrintDimensionOptionSchema = new Schema<IPrintDimensionOption>(
+    {
+        label: { type: String, required: true, trim: true, maxlength: 100 },
+        width: { type: Number, required: true, min: 0.1 },
+        height: { type: Number, required: true, min: 0.1 },
+        unit: { type: String, enum: ['mm', 'cm', 'in'], required: true },
     },
-}, { _id: false });
+    { _id: false },
+);
+
+const PrintSpecificationOptionsSchema = new Schema<IPrintSpecificationOptions>(
+    {
+        dimensions: { type: [PrintDimensionOptionSchema], default: [] },
+        paperGsmOptions: { type: [{ type: Number, min: 1, validate: Number.isSafeInteger }], default: [] },
+        finishes: { type: [{ type: String, trim: true, maxlength: 100 }], default: [] },
+        bleedOptionsMm: { type: [{ type: Number, min: 0, max: 100, validate: Number.isSafeInteger }], default: [] },
+        minimumImageResolutionPx: {
+            type: new Schema(
+                {
+                    width: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+                    height: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+                },
+                { _id: false },
+            ),
+            default: undefined,
+        },
+    },
+    { _id: false },
+);
 
 function slugify(value: string): string {
     return value
@@ -85,30 +107,46 @@ function slugify(value: string): string {
         .replace(/^-+|-+$/g, '');
 }
 
-const ProductSchema = new Schema<IProduct>({
-    categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
-    name: { type: String, required: true, trim: true },
-    slug: { type: String, lowercase: true, trim: true, sparse: true, unique: true, index: true },
-    description: { type: String },
-    sizeLabel: { type: String, trim: true },
-    localizedName: { type: new Schema({ en: String, hi: String, ur: String }, { _id: false }), default: undefined },
-    localizedDescription: { type: new Schema({ en: String, hi: String, ur: String }, { _id: false }), default: undefined },
-    seoTitle: { type: String, trim: true, maxlength: 160 },
-    seoDescription: { type: String, trim: true, maxlength: 320 },
-    imageUrl: { type: String, trim: true },
-    shippingWeightGrams: { type: Number, min: 1, validate: Number.isSafeInteger },
-    designSourcePolicy: { type: String, enum: ['admin_template_only', 'template_or_customer_artwork'] },
-    printSpecificationOptions: { type: PrintSpecificationOptionsSchema, default: undefined },
-    pricingSlabs: {
-        type: [PricingSlabSchema],
-        default: [],
-        validate: {
-            validator: (slabs: IPricingSlab[]) => Array.isArray(slabs) && slabs.length > 0,
-            message: 'At least one pricing slab is required',
+const ProductSchema = new Schema<IProduct>(
+    {
+        categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
+        name: { type: String, required: true, trim: true },
+        slug: { type: String, lowercase: true, trim: true, sparse: true, unique: true, index: true },
+        description: { type: String },
+        sizeLabel: { type: String, trim: true },
+        localizedName: { type: new Schema({ en: String, hi: String, ur: String }, { _id: false }), default: undefined },
+        localizedDescription: {
+            type: new Schema({ en: String, hi: String, ur: String }, { _id: false }),
+            default: undefined,
         },
+        seoTitle: { type: String, trim: true, maxlength: 160 },
+        seoDescription: { type: String, trim: true, maxlength: 320 },
+        imageUrl: { type: String, trim: true },
+        shippingWeightGrams: { type: Number, min: 1, validate: Number.isSafeInteger },
+        gallery: { type: [String], default: undefined },
+        estimatedDays: { type: Number, min: 0, max: 365, validate: Number.isInteger },
+        variants: { type: [Schema.Types.Mixed], default: undefined },
+        customSizing: { type: Schema.Types.Mixed },
+        formSchema: { type: [Schema.Types.Mixed], default: undefined },
+        slugAliases: { type: [String], default: undefined },
+        briefType: { type: String, enum: ['Wedding Card', 'Poster/Banner', 'General'] },
+        designSourcePolicy: {
+            type: String,
+            enum: ['admin_template_only', 'template_or_customer_artwork', 'studio_or_customer_artwork'],
+        },
+        printSpecificationOptions: { type: PrintSpecificationOptionsSchema, default: undefined },
+        pricingSlabs: {
+            type: [PricingSlabSchema],
+            default: [],
+            validate: {
+                validator: (slabs: IPricingSlab[]) => Array.isArray(slabs) && slabs.length > 0,
+                message: 'At least one pricing slab is required',
+            },
+        },
+        isActive: { type: Boolean, default: true },
     },
-    isActive: { type: Boolean, default: true },
-}, { timestamps: true });
+    { timestamps: true },
+);
 
 ProductSchema.index({ categoryId: 1, isActive: 1, name: 1, _id: 1 });
 ProductSchema.index({ categoryId: 1, isActive: 1, createdAt: -1, _id: -1 });

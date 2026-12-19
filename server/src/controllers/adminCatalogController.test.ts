@@ -31,6 +31,8 @@ test('category content saved through the admin API appears in admin and public r
     };
     const originalCreate = Category.create;
     const originalFind = Category.find;
+    const originalExists=Category.exists;
+    Category.exists=(()=>Promise.resolve(null)) as unknown as typeof Category.exists;
     let saved: any;
     categoryModel.create = async (data) => {
         const document = new Category(data);
@@ -67,6 +69,7 @@ test('category content saved through the admin API appears in admin and public r
         assert.equal(publicList.body.data[0].metadata.title, 'Wedding Cards');
     } finally {
         categoryModel.create = originalCreate as unknown as typeof categoryModel.create;
+        Category.exists=originalExists;
         categoryModel.find = originalFind as unknown as typeof categoryModel.find;
     }
 });

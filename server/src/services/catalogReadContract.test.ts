@@ -223,6 +223,7 @@ test('all catalog GET routes are public read handlers with no auth middleware', 
 
     assert.deepEqual(routes.map((route) => route.path), [
         '/categories',
+        '/recent',
         '/products',
         '/products/:slug/templates',
         '/products/:slug',

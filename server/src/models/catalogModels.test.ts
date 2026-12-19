@@ -9,7 +9,7 @@ import DesignTemplate from './DesignTemplate';
 import InventoryItem from './InventoryItem';
 import InventoryAdjustment from './InventoryAdjustment';
 import StockReservation from './StockReservation';
-import SiteSettings, { getSiteSettingsSingleton, SITE_SETTINGS_KEY, SiteSettingsSchema } from './SiteSettings';
+import SiteSettings, { singletonUpsert, SITE_SETTINGS_KEY, SiteSettingsSchema } from './SiteSettings';
 
 const categoryId = new mongoose.Types.ObjectId();
 
@@ -226,7 +226,7 @@ test('site settings validate flat and weight delivery and expose a unique single
         fields.key === 1 && options?.unique === true,
     );
     assert.equal(singletonIndex, true);
-    const singletonQuery = getSiteSettingsSingleton();
+    const singletonQuery = singletonUpsert();
     assert.equal(singletonQuery.getFilter().key, SITE_SETTINGS_KEY);
     assert.equal(singletonQuery.getOptions().upsert, true);
 });

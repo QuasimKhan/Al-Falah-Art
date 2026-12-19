@@ -1,3 +1,5 @@
+import {useLiveOrders} from "../lib/liveOrders";
+import {stateLabel} from "../lib/studio";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/axios";
@@ -27,6 +29,7 @@ export function CustomerOrders() {
         isAuthenticated: authenticated,
         isLoading: authLoading,
     } = useAuthStore();
+    useLiveOrders(authenticated);
     const {
         data = [],
         isLoading,
@@ -36,6 +39,7 @@ export function CustomerOrders() {
         enabled: authenticated && !authLoading && Boolean(user?.id),
         queryFn: async () => (await apiClient.get("/v1/orders/me")).data.data,
     });
+    const preference=useQuery({enabled:authenticated,queryKey:['email-preference',user?.id],queryFn:async()=>(await apiClient.get('/v1/mail/preference')).data.data});
     if (authLoading)
         return (
             <div
@@ -76,6 +80,7 @@ export function CustomerOrders() {
                     Browse prints
                 </Link>
             </header>
+            {preference.data?.emailOptIn&&<a className="underline" href={apiClient.defaults.baseURL+'/v1/mail/unsubscribe/'+preference.data.token}>Unsubscribe from promotional emails</a>}
             {isLoading && <p role="status">Loading orders…</p>}
             {isError && (
                 <p role="alert" className="text-red-700">
@@ -110,14 +115,11 @@ export function CustomerOrders() {
                                     {order.productSnapshot.productName}
                                 </h2>
                                 <span className="h-fit shrink-0 rounded-full bg-[#f7f2e9] px-2 py-1 text-xs">
-                                    {order.state.replaceAll("_", " ")}
+                                    {stateLabel(order.state)}
                                 </span>
                             </div>
                             <p className="mt-2 text-sm text-stone-600">
                                 {order.orderNumber} · {order.quantity} copies
-                            </p>
-                            <p className="mt-1 break-all text-xs text-stone-500">
-                                Product ID: {order.productSnapshot.productId}
                             </p>
                             <p className="mt-2 font-semibold">
                                 ₹

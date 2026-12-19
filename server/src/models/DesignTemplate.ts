@@ -8,7 +8,7 @@ export interface IDesignTemplate extends Document {
     title: string;
     previewUrl: string;
     storageKey: string;
-    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg';
+    mimeType: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
     personalizationFields: Array<{ key: string; label: string; required: boolean }>;
     isActive: boolean;
 }
@@ -27,7 +27,7 @@ const DesignTemplateSchema = new Schema<IDesignTemplate>({
     title: { type: String, required: true, trim: true, maxlength: 160 },
     previewUrl: { type: String, required: true, trim: true },
     storageKey: { type: String, required: true, trim: true, immutable: true },
-    mimeType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg'], required: true, immutable: true },
+    mimeType: { type: String, enum: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'], required: true, immutable: true },
     personalizationFields: { type: [PersonalizationFieldSchema], default: [] },
     isActive: { type: Boolean, default: true, required: true },
 }, { timestamps: true });

@@ -11,6 +11,8 @@ export interface IStockReservation extends Document {
     confirmedAt?: Date;
     consumedAt?: Date;
     releasedAt?: Date;
+    failures?: number;
+    retryAt?: Date;
 }
 
 const StockReservationSchema = new Schema<IStockReservation>({
@@ -22,6 +24,7 @@ const StockReservationSchema = new Schema<IStockReservation>({
     confirmedAt: { type: Date },
     consumedAt: { type: Date },
     releasedAt: { type: Date },
+    failures: Number, retryAt: Date,
 }, { timestamps: true });
 
 StockReservationSchema.index({ orderId: 1, inventoryItemId: 1 }, { unique: true });

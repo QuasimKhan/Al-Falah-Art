@@ -1,24 +1,41 @@
 import axios from "axios";
 
 export const apiClient = axios.create({
-    baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+    baseURL: import.meta.env.VITE_API_URL || "http://localhost:5000/api",
     withCredentials: true,
-    headers: {
-        'Content-Type': 'application/json'
-    }
-})
+    timeout: 120_000,
+});
 
 apiClient.interceptors.request.use((config) => {
-    if (typeof document === 'undefined' || ['get', 'head', 'options'].includes(config.method?.toLowerCase() ?? 'get')) {
+    if (
+        typeof document === "undefined" ||
+        ["get", "head", "options"].includes(config.method?.toLowerCase() ?? "get")
+    ) {
         return config;
     }
 
+    if (config.data instanceof FormData) {
+        const photo = config.url?.endsWith("/catalog/uploads");
+        for (const item of config.data.values()) {
+            if (
+                item instanceof File &&
+                (!item.size ||
+                    item.size > (photo ? 10 : 20) * 1024 * 1024 ||
+                    ![
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp",
+                        ...(photo ? [] : ["application/pdf"]),
+                    ].includes(item.type))
+            )
+                throw new Error("Choose a supported file within the size limit");
+        }
+    }
     const csrfCookie = document.cookie
-        .split('; ')
-        .find((cookie) => cookie.startsWith('al-falah.csrf='))
-        ?.slice('al-falah.csrf='.length);
+        .split("; ")
+        .find((cookie) => cookie.startsWith("al-falah.csrf="))
+        ?.slice("al-falah.csrf=".length);
 
-    if (csrfCookie) config.headers.set('X-CSRF-Token', decodeURIComponent(csrfCookie));
+    if (csrfCookie) config.headers.set("X-CSRF-Token", decodeURIComponent(csrfCookie));
     return config;
-})
-
+});

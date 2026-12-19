@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
     BrowserRouter as Router,
     Routes,
@@ -13,23 +13,72 @@ import { createAppQueryClient, type AppInitialData } from "./lib/queryClient";
 import { MainLayout } from "./components/layout/MainLayout";
 import { Home } from "./pages/Home";
 import { Enquiry } from "./pages/Enquiry";
-import { AdminLogin } from "./pages/admin/Login";
 import { AdminLayout } from "./components/layout/AdminLayout";
-import { Dashboard } from "./pages/admin/Dashboard";
-import { TrackOrder } from "./pages/TrackOrder";
-import { EnquiryDetail } from "./pages/admin/EnquiryDetail";
 import { Catalog } from "./pages/Catalog";
 import { ProductDetail } from "./pages/ProductDetail";
 import { Offers } from "./pages/Offers";
-import { AdminCatalog } from "./pages/admin/AdminCatalog";
-import { AdminSettings } from "./pages/admin/AdminSettings";
-import { CustomerOrders } from "./pages/CustomerOrders";
-import { CustomerOrderDetail } from "./pages/CustomerOrderDetail";
-import { AdminOrders } from "./pages/admin/AdminOrders";
-import { AdminCustomers } from "./pages/admin/AdminCustomers";
-import { AdminCustomerProfile } from "./pages/admin/AdminCustomerProfile";
-import { CustomerProfile } from "./pages/CustomerProfile";
 import { RouteErrorBoundary } from "./components/layout/RouteErrorBoundary";
+
+const AdminLogin = lazy(() =>
+    import("./pages/admin/Login").then((module) => ({
+        default: module.AdminLogin,
+    })),
+);
+const Dashboard = lazy(() =>
+    import("./pages/admin/Dashboard").then((module) => ({
+        default: module.Dashboard,
+    })),
+);
+const TrackOrder = lazy(() =>
+    import("./pages/TrackOrder").then((module) => ({
+        default: module.TrackOrder,
+    })),
+);
+const EnquiryDetail = lazy(() =>
+    import("./pages/admin/EnquiryDetail").then((module) => ({
+        default: module.EnquiryDetail,
+    })),
+);
+const AdminCatalog = lazy(() =>
+    import("./pages/admin/AdminCatalog").then((module) => ({
+        default: module.AdminCatalog,
+    })),
+);
+const AdminSettings = lazy(() =>
+    import("./pages/admin/AdminSettings").then((module) => ({
+        default: module.AdminSettings,
+    })),
+);
+const CustomerOrders = lazy(() =>
+    import("./pages/CustomerOrders").then((module) => ({
+        default: module.CustomerOrders,
+    })),
+);
+const CustomerOrderDetail = lazy(() =>
+    import("./pages/CustomerOrderDetail").then((module) => ({
+        default: module.CustomerOrderDetail,
+    })),
+);
+const AdminOrders = lazy(() =>
+    import("./pages/admin/AdminOrders").then((module) => ({
+        default: module.AdminOrders,
+    })),
+);
+const AdminCustomers = lazy(() =>
+    import("./pages/admin/AdminCustomers").then((module) => ({
+        default: module.AdminCustomers,
+    })),
+);
+const AdminCustomerProfile = lazy(() =>
+    import("./pages/admin/AdminCustomerProfile").then((module) => ({
+        default: module.AdminCustomerProfile,
+    })),
+);
+const CustomerProfile = lazy(() =>
+    import("./pages/CustomerProfile").then((module) => ({
+        default: module.CustomerProfile,
+    })),
+);
 
 function ScrollManager() {
     const { pathname, hash } = useLocation();
@@ -98,60 +147,77 @@ const NotFound = () => (
 export function AppRoutes() {
     return (
         <RouteErrorBoundary>
-            <Routes>
-                {/* Public Routes with Layout */}
-                <Route element={<MainLayout />}>
-                    <Route path="/" element={<Home />} />
-                    <Route path="/catalog" element={<Catalog />} />
-                    <Route path="/products/:slug" element={<ProductDetail />} />
-                    <Route path="/offers" element={<Offers />} />
-                    <Route
-                        path="/gallery"
-                        element={<Navigate to="/catalog" replace />}
-                    />
-                    <Route path="/enquiry" element={<Enquiry />} />
-                    <Route
-                        path="/account/orders"
-                        element={<CustomerOrders />}
-                    />
-                    <Route
-                        path="/account/profile"
-                        element={<CustomerProfile />}
-                    />
-                    <Route
-                        path="/account/orders/:id"
-                        element={<CustomerOrderDetail />}
-                    />
-                    <Route
-                        path="/track/:trackingToken"
-                        element={<TrackOrder />}
-                    />
-                </Route>
+            <Suspense
+                fallback={
+                    <p className="p-8 text-center" role="status">
+                        Loading…
+                    </p>
+                }
+            >
+                <Routes>
+                    {/* Public Routes with Layout */}
+                    <Route element={<MainLayout />}>
+                        <Route path="/" element={<Home />} />
+                        <Route path="/catalog" element={<Catalog />} />
+                        <Route
+                            path="/products/:slug"
+                            element={<ProductDetail />}
+                        />
+                        <Route path="/offers" element={<Offers />} />
+                        <Route
+                            path="/gallery"
+                            element={<Navigate to="/catalog" replace />}
+                        />
+                        <Route path="/enquiry" element={<Enquiry />} />
+                        <Route
+                            path="/account/orders"
+                            element={<CustomerOrders />}
+                        />
+                        <Route
+                            path="/account/profile"
+                            element={<CustomerProfile />}
+                        />
+                        <Route
+                            path="/account/orders/:id"
+                            element={<CustomerOrderDetail />}
+                        />
+                        <Route
+                            path="/track/:trackingToken"
+                            element={<TrackOrder />}
+                        />
+                    </Route>
 
-                {/* Admin Routes */}
-                <Route path="/admin/login" element={<AdminLogin />} />
-                <Route element={<AdminLayout />}>
-                    <Route path="/admin" element={<Dashboard />} />
-                    <Route path="/admin/catalog" element={<AdminCatalog />} />
-                    <Route path="/admin/settings" element={<AdminSettings />} />
-                    <Route path="/admin/orders" element={<AdminOrders />} />
-                    <Route
-                        path="/admin/customers"
-                        element={<AdminCustomers />}
-                    />
-                    <Route
-                        path="/admin/customers/:id"
-                        element={<AdminCustomerProfile />}
-                    />
-                    <Route
-                        path="/admin/enquiry/:id"
-                        element={<EnquiryDetail />}
-                    />
-                </Route>
+                    {/* Admin Routes */}
+                    <Route path="/admin/login" element={<AdminLogin />} />
+                    <Route element={<AdminLayout />}>
+                        <Route path="/admin" element={<Dashboard />} />
+                        <Route
+                            path="/admin/catalog"
+                            element={<AdminCatalog />}
+                        />
+                        <Route
+                            path="/admin/settings"
+                            element={<AdminSettings />}
+                        />
+                        <Route path="/admin/orders" element={<AdminOrders />} />
+                        <Route
+                            path="/admin/customers"
+                            element={<AdminCustomers />}
+                        />
+                        <Route
+                            path="/admin/customers/:id"
+                            element={<AdminCustomerProfile />}
+                        />
+                        <Route
+                            path="/admin/enquiry/:id"
+                            element={<EnquiryDetail />}
+                        />
+                    </Route>
 
-                {/* Fallback 404 */}
-                <Route path="*" element={<NotFound />} />
-            </Routes>
+                    {/* Fallback 404 */}
+                    <Route path="*" element={<NotFound />} />
+                </Routes>
+            </Suspense>
         </RouteErrorBoundary>
     );
 }

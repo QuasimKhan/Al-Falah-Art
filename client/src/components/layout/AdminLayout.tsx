@@ -17,10 +17,10 @@ import { getAdminRouteDecision } from "../../lib/access.js";
 import { AccessDenied } from "../auth/AccessDenied";
 
 const adminNavigation = [
-    { to: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
+    { to: "/admin", label: "Home", icon: LayoutDashboard, end: true },
     { to: "/admin/orders", label: "Orders", icon: ClipboardList },
     { to: "/admin/customers", label: "Customers", icon: Users },
-    { to: "/admin/catalog", label: "Catalog & Pricing", icon: FileText },
+    { to: "/admin/catalog", label: "Catalog", icon: FileText },
     { to: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
@@ -94,7 +94,7 @@ export const AdminLayout = () => {
             </aside>
 
             <main className="min-w-0 flex-1">
-                <header className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-4 border-b border-[#e5dace] bg-[#fbf8f2]/95 px-4 backdrop-blur sm:px-8 lg:min-h-16">
+                <header className="sticky top-0 z-20 hidden lg:flex min-h-14 items-center justify-between gap-4 border-b border-[#e5dace] bg-[#fbf8f2]/95 px-4 backdrop-blur sm:px-8 lg:min-h-16">
                     <div><p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8c624a]">Al-Falah Art</p><h1 className="font-serif text-base text-[#3e332a] sm:text-lg">Studio workspace</h1></div>
                     <p className="hidden max-w-56 truncate text-right text-xs text-[#766a5e] sm:block">{user?.name || user?.email}</p>
                 </header>

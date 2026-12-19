@@ -4,16 +4,31 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { renderDocument } from './src/lib/ssrDocument.js';
 
-const dist = fileURLToPath(new URL('./dist/', import.meta.url));
+const dist = resolve(fileURLToPath(new URL('./dist/', import.meta.url)));
 const internalApi = (process.env.INTERNAL_API_URL || 'http://localhost:5000').replace(/\/$/, '');
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const mime = {
+    '.webp': 'image/webp',
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.woff2': 'font/woff2',
+    '.ico': 'image/x-icon',
+};
 const { render } = await import(pathToFileURL(join(dist, 'server/entry-server.js')).href);
 const index = await readFile(join(dist, 'index.html'), 'utf8');
 
 const server = createServer(async (request, response) => {
     let url;
-    try { url = new URL(request.url || '/', 'http://localhost'); }
-    catch { response.writeHead(400); response.end('Invalid request'); return; }
+    try {
+        url = new URL(request.url || '/', 'http://localhost');
+    } catch {
+        response.writeHead(400);
+        response.end('Invalid request');
+        return;
+    }
     if (url.pathname === '/gallery') {
         response.writeHead(308, { location: '/catalog' });
         response.end();
@@ -25,18 +40,34 @@ const server = createServer(async (request, response) => {
             const file = resolve(dist, `.${requestedPath}`);
             if (file !== dist && !file.startsWith(`${dist}${sep}`)) throw new Error('invalid path');
             await stat(file);
-            response.writeHead(200, { 'content-type': mime[extname(file)] || 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable' });
+            response.writeHead(200, {
+                'content-type': mime[extname(file)] || 'application/octet-stream',
+                'cache-control': 'public, max-age=31536000, immutable',
+            });
             response.end(await readFile(file));
-        } catch { response.writeHead(404); response.end('Not found'); }
+        } catch {
+            response.writeHead(404);
+            response.end('Not found');
+        }
         return;
     }
 
     const productMatch = url.pathname.match(/^\/products\/([^/]+)\/?$/);
-    if (productMatch || ['/','/catalog','/offers'].includes(url.pathname)) {
+    if (productMatch || ['/', '/catalog', '/offers'].includes(url.pathname)) {
         try {
             const initialData = {};
-            let metadata = { title: 'Custom Printing & Design', description: 'Custom printing, wedding invitations, posters and design from Al-Falah Art.', canonicalUrl: new URL(url.pathname, process.env.PUBLIC_URL || 'http://localhost:4173').toString() };
-            const getData = async (path) => { const res = await fetch(`${internalApi}/api/v1${path}`, { signal: AbortSignal.timeout(4000) }); if (!res.ok) return undefined; const json = await res.json(); return json?.data; };
+            let metadata = {
+                title: 'Custom Printing & Design',
+                description: 'Custom printing, wedding invitations, posters and design from Al-Falah Art.',
+                canonicalUrl: new URL(url.pathname, process.env.PUBLIC_URL || 'http://localhost:4173').toString(),
+            };
+            const requestData = async (path) => {
+                const res = await fetch(`${internalApi}/api/v1${path}`, { signal: AbortSignal.timeout(4000) });
+                if (res.status === 404) return undefined;
+                if (!res.ok) throw new Error('Catalog request failed');
+                return res.json();
+            };
+            const getData = async (path) => (await requestData(path))?.data;
             if (productMatch) {
                 const slug = decodeURIComponent(productMatch[1]);
                 const product = await getData(`/catalog/products/${encodeURIComponent(slug)}`);
@@ -46,27 +77,68 @@ const server = createServer(async (request, response) => {
                     const notFoundHtml = renderDocument(index, {
                         title: 'Print option unavailable | Al-Falah Art',
                         description: 'The requested print option is unavailable.',
-                        canonicalUrl: new URL(url.pathname, process.env.PUBLIC_URL || 'http://localhost:4173').toString(),
+                        canonicalUrl: new URL(
+                            url.pathname,
+                            process.env.PUBLIC_URL || 'http://localhost:4173',
+                        ).toString(),
                         initialData: notFoundData,
                         contentHtml: notFoundResult.html,
                         noindex: true,
                     });
-                    response.writeHead(404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); response.end(notFoundHtml); return;
+                    response.writeHead(404, {
+                        'content-type': 'text/html; charset=utf-8',
+                        'cache-control': 'no-store',
+                    });
+                    response.end(notFoundHtml);
+                    return;
+                }
+                if(product.slug && product.slug!==slug){
+                    response.writeHead(302,{location:'/products/'+encodeURIComponent(product.slug)+url.search,'cache-control':'no-store'});
+                    response.end();
+                    return;
                 }
                 initialData.product = { slug: product.slug || product.id, value: product };
-                metadata = { title: product.metadata?.title || product.name, description: product.metadata?.description || product.description || '', canonicalUrl: product.metadata?.canonicalUrl || metadata.canonicalUrl };
+                metadata = {
+                    title: product.metadata?.title || product.name,
+                    description: product.metadata?.description || product.description || '',
+                    canonicalUrl: product.metadata?.canonicalUrl || metadata.canonicalUrl,
+                };
             } else if (url.pathname === '/catalog') {
                 const category = url.searchParams.get('category') || '';
-                const [categories, products] = await Promise.all([getData('/catalog/categories'), getData(`/catalog/products${category ? `?category=${encodeURIComponent(category)}` : ''}`)]);
+                const search = url.searchParams.get('q') || '';
+                const sort = url.searchParams.get('sort') || 'name_asc';
+                const params = new URLSearchParams({ category, search, sort, limit: '24' });
+                const [categories, products] = await Promise.all([
+                    getData('/catalog/categories'),
+                    requestData('/catalog/products?' + params),
+                ]);
                 if (!categories || !products) throw new Error('Catalog is unavailable');
-                initialData.categories = categories; initialData.products = { key: category, value: products };
-                metadata = { ...metadata, title: category ? `${categories.find((item) => item.slug === category)?.name || 'Print'} catalog` : 'Print catalog' };
+                initialData.categories = categories;
+                initialData.products = {
+                    key: category,
+                    search,
+                    sort,
+                    value: { items: products.data, ...products.pagination },
+                };
+                metadata = {
+                    ...metadata,
+                    title: category
+                        ? `${categories.find((item) => item.slug === category)?.name || 'Print'} catalog`
+                        : 'Print catalog',
+                };
             } else if (url.pathname === '/') {
-                const [categories, products, storefront] = await Promise.all([getData('/catalog/categories'), getData('/catalog/products'), getData('/catalog/offers')]);
-                if (categories) initialData.categories = categories; if (products) initialData.products = { key: '', value: products }; if (storefront) initialData.storefront = storefront;
+                const [categories, products, storefront] = await Promise.all([
+                    getData('/catalog/categories'),
+                    getData('/catalog/products'),
+                    getData('/catalog/offers'),
+                ]);
+                if (categories) initialData.categories = categories;
+                if (products) initialData.featured = products;
+                if (storefront) initialData.storefront = storefront;
                 if (storefront?.hero?.title) metadata.title = storefront.hero.title;
             } else if (url.pathname === '/offers') {
-                initialData.storefront = await getData('/catalog/offers'); if (!initialData.storefront) throw new Error('Offers unavailable');
+                initialData.storefront = await getData('/catalog/offers');
+                if (!initialData.storefront) throw new Error('Offers unavailable');
             }
             const result = render(`${url.pathname}${url.search}`, initialData);
             const html = renderDocument(index, {
@@ -76,9 +148,15 @@ const server = createServer(async (request, response) => {
                 initialData,
                 contentHtml: result.html,
             });
-            response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60, stale-while-revalidate=300' });
-            response.end(html); return;
-        } catch { /* API rendering can recover on the client; serve the app shell below. */ }
+            response.writeHead(200, {
+                'content-type': 'text/html; charset=utf-8',
+                'cache-control': 'public, max-age=60, stale-while-revalidate=300',
+            });
+            response.end(html);
+            return;
+        } catch {
+            /* API rendering can recover on the client; serve the app shell below. */
+        }
     }
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
     response.end(index);

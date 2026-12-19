@@ -1,16 +1,19 @@
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY package*.json ./
+COPY client/package*.json ./
 RUN npm ci
-COPY . .
+COPY client/ ./
 ARG VITE_API_URL=/api
 ARG VITE_SHOP_WHATSAPP=
 ENV VITE_API_URL=$VITE_API_URL VITE_SHOP_WHATSAPP=$VITE_SHOP_WHATSAPP
+COPY shared/ /shared/
 RUN npm run build
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production PORT=4173
 WORKDIR /app
+COPY client/package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/server.mjs ./server.mjs
 COPY --from=build /app/src/lib/ssrDocument.js ./src/lib/ssrDocument.js
 COPY --from=build /app/dist ./dist

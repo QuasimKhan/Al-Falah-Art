@@ -1,3 +1,5 @@
+import { StudioMark } from "./StudioMark";
+import {LanguagePicker} from './StudioNavigation';
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import {
@@ -7,7 +9,6 @@ import {
     LogOut,
     Menu,
     PackageCheck,
-    Printer,
     ShieldCheck,
     UserRound,
     X,
@@ -24,10 +25,8 @@ const navigationLinks = [
 ];
 
 const desktopLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `relative rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-200 ${
-        isActive
-            ? "bg-white text-[#7c2638] shadow-sm ring-1 ring-[#e5dace]/80"
-            : "text-[#5c534a] hover:text-[#29231f]"
+    `relative py-3 text-sm font-medium transition-colors hover:text-[#84283b] ${
+        isActive ? "text-[#84283b] after:absolute after:bottom-1 after:inset-x-0 after:h-px after:bg-[#a8703a]" : "text-[#5c534a]"
     }`;
 
 const mobileLinkClass = ({ isActive }: { isActive: boolean }) =>
@@ -47,7 +46,7 @@ export const Navbar = () => {
     const queryClient = useQueryClient();
 
     const notifications = useQuery({
-        queryKey: ["notifications"],
+        queryKey: ["notifications",user?.id],
         enabled: isAuthenticated,
         refetchInterval: 30000,
         queryFn: async () => (await apiClient.get("/v1/notifications")).data,
@@ -93,7 +92,7 @@ export const Navbar = () => {
         <div
             role="region"
             aria-label="Order updates"
-            className="absolute right-0 top-13 z-60 flex max-h-[min(72vh,32rem)] w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#e5dace] bg-white/95 text-[#29231f] shadow-[0_20px_50px_-12px_rgba(41,35,31,0.18)] backdrop-blur-xl"
+            className="fixed right-3 top-16 sm:absolute sm:right-0 sm:top-13 z-60 flex max-h-[min(72vh,32rem)] w-[min(23rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-[#e5dace] bg-white/95 text-[#29231f] shadow-[0_20px_50px_-12px_rgba(41,35,31,0.18)] backdrop-blur-xl"
         >
             <div className="flex items-center justify-between border-b border-[#efe7dc] bg-[#fbf8f2]/80 px-4 py-3">
                 <div>
@@ -112,7 +111,7 @@ export const Navbar = () => {
             </div>
 
             <div className="divide-y divide-[#f3ece2] overflow-y-auto p-1.5">
-                {notificationItems.slice(0, 8).map((item: any) => {
+                {notificationItems.slice(0, 8).map((item: {_id:string;title:string;message:string;targetPath:string;readAt?:string;createdAt:string}) => {
                     const isUnread = !item.readAt;
                     return (
                         <button
@@ -186,30 +185,28 @@ export const Navbar = () => {
     );
 
     return (
-        <header className="sticky top-0 z-50 border-b border-[#e6ded2]/90 bg-[#fbf8f2]/90 text-[#29231f] backdrop-blur-md transition-colors">
-            <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:h-17 sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-50 border-b border-[#e6ded2]/90 bg-[#fffcf7]/95 text-[#29231f] backdrop-blur-md transition-colors">
+            <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-1 px-3 sm:h-19 sm:px-6 lg:px-8">
                 {/* Brand Identity */}
                 <Link
                     to="/"
-                    className="group flex min-w-0 shrink-0 items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7c2638]"
+                    className="group flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#7c2638]"
                     onClick={closeMobileMenu}
                 >
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#8a2b3f] to-[#651c2b] text-white shadow-sm ring-1 ring-[#7c2638]/20 transition-transform duration-200 group-hover:scale-[1.03]">
-                        <Printer className="h-5 w-5" />
-                    </span>
+                    <StudioMark className="w-8 max-[355px]:w-6 sm:w-11 text-[#792638]"/>
                     <div className="flex flex-col">
-                        <span className="font-serif text-lg font-medium leading-none tracking-tight text-[#29231f] sm:text-xl">
+                        <span className="font-serif text-[23px] max-[355px]:text-[19px] font-bold leading-none tracking-tight text-[#412028] sm:text-[27px]">
                             Al-Falah Art
                         </span>
-                        <span className="mt-0.5 hidden text-[10px] font-medium uppercase tracking-[0.16em] text-[#85786b] sm:block">
+                        <span className="mt-1 text-[8px] max-[355px]:text-[7px] font-semibold uppercase tracking-[0.26em] text-[#865b39] sm:text-[9px]">
                             Fine Print Studio
                         </span>
                     </div>
                 </Link>
 
-                {/* Desktop Pill Navigation */}
+                {/* Desktop navigation */}
                 <nav
-                    className="hidden items-center gap-1 rounded-full border border-[#e6ded2] bg-[#f4ede2]/80 p-1 lg:flex"
+                    className="hidden items-center gap-5 xl:gap-8 lg:flex"
                     aria-label="Main navigation"
                 >
                     {navigationLinks.map(({ to, label, end }) => (
@@ -233,7 +230,7 @@ export const Navbar = () => {
                 </nav>
 
                 {/* Right Utility & CTA Cluster */}
-                <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+                <div className="flex shrink-0 items-center gap-1 max-[355px]:gap-0 sm:gap-2.5"><LanguagePicker/>
                     {isAuthenticated && (
                         <div ref={notificationRef} className="relative">
                             <button
@@ -317,7 +314,7 @@ export const Navbar = () => {
                             className="inline-flex items-center gap-2 rounded-full bg-[#7c2638] px-4.5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-[#7c2638]/20 transition-all hover:bg-[#64202f] hover:shadow-md active:scale-[0.99]"
                         >
                             <PackageCheck className="h-4 w-4" />
-                            <span>Request a quote</span>
+                            <span>Start an order</span>
                         </Link>
                     </div>
 
@@ -448,7 +445,7 @@ export const Navbar = () => {
                             className="flex w-full items-center justify-center gap-2 rounded-full bg-[#7c2638] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#64202f]"
                         >
                             <PackageCheck className="h-4 w-4" />
-                            Request a quote
+                            Start an order
                         </Link>
                     </div>
                 </div>
