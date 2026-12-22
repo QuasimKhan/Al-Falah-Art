@@ -10,6 +10,7 @@ import cookieParser from 'cookie-parser';
 import { connectDB } from './config/db';
 import { errorHandler } from './middlewares/errorHandler';
 import { randomUUID } from 'node:crypto';
+import morgan from 'morgan';
 
 import mailRoutes, { dispatchCampaign } from './routes/mail';
 import records from './routes/records';
@@ -17,13 +18,12 @@ import catalogRoutes from './routes/catalogRoutes';
 import adminCatalogRoutes from './routes/adminCatalogRoutes';
 import enquiryRoutes from './routes/enquiryRoutes';
 import authRoutes from './routes/authRoutes';
-import { settleRazorpayWebhook } from './controllers/orderPaymentController';
+import { settleRazorpayWebhook, reconcilePending } from './controllers/orderPaymentController';
 import paymentRoutes from './routes/paymentRoutes';
 import orderRoutes from './routes/orderRoutes';
 import adminOrderRoutes from './routes/adminOrderRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import { deliverPendingEmails, publishMilestones } from './services/communications';
-import { reconcilePending } from './controllers/orderPaymentController';
 import { releaseExpiredStockReservations } from './services/stockReservations';
 import customerRoutes from './routes/customerRoutes';
 import adminCustomerRoutes from './routes/adminCustomerRoutes';
@@ -31,53 +31,68 @@ import adminCustomerRoutes from './routes/adminCustomerRoutes';
 export const app = express();
 
 const isProduction = serverEnvironment.NODE_ENV === 'production';
+const allowedOrigin = serverEnvironment.CLIENT_URL.replace(/\/$/, '');
 
 if (isProduction) {
     app.set('trust proxy', 1);
 }
 
-// Middlewares
+// Security headers
 app.use(
     helmet({
         crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
 );
 
+// Logging: human-readable Morgan in dev, structured JSON in production
+if (!isProduction) {
+    app.use(morgan('dev'));
+}
+
 app.use((req, res, next) => {
     const requestId = randomUUID();
     const start = Date.now();
     res.setHeader('X-Request-ID', requestId);
-    if (!req.path.startsWith('/api/v1/catalog/')) res.set('Cache-Control', 'private, no-store');
-    res.on('finish', () =>
-        console.log(
-            JSON.stringify({
-                requestId,
-                method: req.method,
-                route: req.route?.path,
-                status: res.statusCode,
-                ms: Date.now() - start,
-            }),
-        ),
-    );
+    if (!req.path.startsWith('/api/v1/catalog/')) {
+        res.set('Cache-Control', 'private, no-store');
+    }
+    if (isProduction) {
+        res.on('finish', () =>
+            console.log(
+                JSON.stringify({
+                    requestId,
+                    method: req.method,
+                    path: req.originalUrl,
+                    route: req.route?.path,
+                    status: res.statusCode,
+                    ms: Date.now() - start,
+                }),
+            ),
+        );
+    }
     next();
 });
 
+// CORS
 app.use(
     cors({
-        origin: serverEnvironment.CLIENT_URL.replace(/\/$/, ''),
+        origin: allowedOrigin,
         credentials: true,
     }),
 );
 
+// Raw body webhook must stay BEFORE express.json()
 app.post('/api/v1/payments/webhook', express.raw({ type: 'application/json' }), settleRazorpayWebhook);
 
 app.use(express.json());
 app.use(cookieParser());
 
+// Session (used for OAuth flow; safe across dev HTTP and prod HTTPS behind proxy)
 app.use(
     session({
         name: 'al-falah.oauth',
         secret: serverEnvironment.OAUTH_SESSION_SECRET ?? serverEnvironment.JWT_SECRET,
+        proxy: isProduction,
         store: MongoStore.create({
             mongoUrl: serverEnvironment.MONGO_URI,
             collectionName: 'oauth_sessions',
@@ -153,7 +168,9 @@ async function startServer() {
         delivering = true;
         void deliverPendingEmails()
             .catch(() => console.error('[EMAIL_OUTBOX]'))
-            .finally(() => { delivering = false; });
+            .finally(() => {
+                delivering = false;
+            });
     }, 30_000);
     emailWorker.unref();
 
@@ -166,7 +183,7 @@ async function startServer() {
             .finally(() => {
                 campaigning = false;
             });
-    }, 15000).unref();
+    }, 15_000).unref();
 
     let checking = false;
     setInterval(() => {
@@ -177,7 +194,7 @@ async function startServer() {
             .finally(() => {
                 checking = false;
             });
-    }, 15000).unref();
+    }, 15_000).unref();
 
     let reservationWorkerActive = false;
     const reservationWorker = setInterval(() => {
@@ -194,8 +211,9 @@ async function startServer() {
     app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
 }
 
-if (require.main === module)
+if (require.main === module) {
     void startServer().catch((error: unknown) => {
         console.error('[STARTUP]', error instanceof Error ? error.message : error);
         process.exitCode = 1;
     });
+}

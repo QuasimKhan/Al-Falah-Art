@@ -12,12 +12,13 @@ export interface CatalogCategory {
     id: string;
     slug: string;
     name: string;
+    imageUrl?: string;
     briefType?: "Wedding Card" | "Poster/Banner" | "General";
     printFamily?: "card" | "poster_banner" | "custom_print" | "unclassified";
     designSourcePolicy?:
-        | "admin_template_only"
-        | "template_or_customer_artwork"
-        | "studio_or_customer_artwork";
+    | "admin_template_only"
+    | "template_or_customer_artwork"
+    | "studio_or_customer_artwork";
     description?: string;
     isActive?: boolean;
     metadata: CatalogMetadata;
@@ -57,9 +58,9 @@ export interface CatalogProduct {
     imageUrl?: string;
     isActive?: boolean;
     designSourcePolicy?:
-        | "admin_template_only"
-        | "template_or_customer_artwork"
-        | "studio_or_customer_artwork";
+    | "admin_template_only"
+    | "template_or_customer_artwork"
+    | "studio_or_customer_artwork";
     printSpecificationOptions?: {
         dimensions: Array<{ label: string; width: number; height: number; unit: "mm" | "cm" | "in" }>;
         paperGsmOptions: number[];

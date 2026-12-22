@@ -72,22 +72,42 @@ function Hero({ hero }: { hero: StorefrontContent["hero"] }) {
     return (
         <>
             <section className="studio-hero" aria-labelledby="hero-title">
-                <div className={customImage ? "hero-photo" : "hero-photo hero-portrait"}>
+                <div
+                    className={
+                        customImage ? "hero-photo" : "hero-photo hero-portrait"
+                    }
+                >
                     <img
                         fetchPriority="high"
                         src={customImage || mobileHeroPortrait}
-                        srcSet={customImage ? undefined : mobileHeroPortrait + " 768w, " + heroPortrait + " 1536w"}
+                        srcSet={
+                            customImage
+                                ? undefined
+                                : mobileHeroPortrait +
+                                  " 768w, " +
+                                  heroPortrait +
+                                  " 1536w"
+                        }
                         ref={(image) => {
                             // A server-rendered image can fail before React attaches the error handler.
-                            if (customImage && image?.complete && !image.naturalWidth) setFailed(customImage);
+                            if (
+                                customImage &&
+                                image?.complete &&
+                                !image.naturalWidth
+                            )
+                                setFailed(customImage);
                         }}
                         onError={() => setFailed(customImage || "")}
                         sizes="(min-width: 1673px) 970px, (min-width: 800px) 58vw, 100vw"
-                        alt={customImage ? "" : t(
-                            "A man holding an ivory wedding invitation and a burgundy envelope with gold detailing",
-                            "एक व्यक्ति सुनहरी सजावट वाला शादी का कार्ड और गहरा लाल लिफ़ाफ़ा दिखाते हुए",
-                            "ایک شخص سنہری نقش و نگار والا شادی کا کارڈ اور گہرا سرخ لفافہ دکھاتے ہوئے",
-                        )}
+                        alt={
+                            customImage
+                                ? ""
+                                : t(
+                                      "A man holding an ivory wedding invitation and a burgundy envelope with gold detailing",
+                                      "एक व्यक्ति सुनहरी सजावट वाला शादी का कार्ड और गहरा लाल लिफ़ाफ़ा दिखाते हुए",
+                                      "ایک شخص سنہری نقش و نگار والا شادی کا کارڈ اور گہرا سرخ لفافہ دکھاتے ہوئے",
+                                  )
+                        }
                         width="1536"
                         height="1024"
                     />
@@ -301,8 +321,18 @@ function Collections() {
                                 >
                                     <div className="collection-photo">
                                         <CollectionCover
-                                            src={item?.imageUrl || (wedding ? invitationCover : undefined)}
-                                            name={category.name + " " + category.slug}
+                                            src={
+                                                category.imageUrl ||
+                                                item?.imageUrl ||
+                                                (wedding
+                                                    ? invitationCover
+                                                    : undefined)
+                                            }
+                                            name={
+                                                category.name +
+                                                " " +
+                                                category.slug
+                                            }
                                         />
                                     </div>
                                     <strong>
@@ -389,7 +419,11 @@ export function StudioTeam({
     const hasExperience = years != null && years > 0;
     const phone = shop.phone?.replace(/[^+0-9]/g, "");
     const hasTeam =
-        shop.editorName || shop.ownerName || showPortrait || shop.managerName || hasExperience;
+        shop.editorName ||
+        shop.ownerName ||
+        showPortrait ||
+        shop.managerName ||
+        hasExperience;
     if (!hasTeam && (standalone || (!phone && !shop.address))) return null;
     return (
         <section
@@ -397,9 +431,11 @@ export function StudioTeam({
             aria-labelledby="our-studio"
         >
             <div className="team-details">
-                {!standalone && <p className="print-kicker">
-                    <bdi>{shop.name || "Al-Falah Art"}</bdi>
-                </p>}
+                {!standalone && (
+                    <p className="print-kicker">
+                        <bdi>{shop.name || "Al-Falah Art"}</bdi>
+                    </p>
+                )}
                 <h2 id="our-studio">
                     {hasTeam
                         ? t(
@@ -586,7 +622,10 @@ export function Home() {
         >
             {content?.banner && (
                 <Link className="studio-offer" to="/catalog">
-                    <bdi>{content.banner.text}</bdi> {content.banner.couponCode && <strong>{content.banner.couponCode}</strong>}
+                    <bdi>{content.banner.text}</bdi>{" "}
+                    {content.banner.couponCode && (
+                        <strong>{content.banner.couponCode}</strong>
+                    )}
                     <ChevronRight size={16} className="flow-arrow" />
                 </Link>
             )}

@@ -25,6 +25,7 @@ const categoryFields = {
     briefType: z.enum(['Wedding Card', 'Poster/Banner', 'General']).optional(),
     name: z.string().trim().min(1).max(120),
     slug: slug.optional(),
+    imageUrl: z.union([httpsUrl.refine((url) => url.length <= 2048), z.literal('')]).optional(),
     printFamily: z.enum(['card', 'poster_banner', 'custom_print', 'unclassified']).default('unclassified'),
     designSourcePolicy: z
         .enum(['admin_template_only', 'template_or_customer_artwork', 'studio_or_customer_artwork'])
@@ -387,7 +388,7 @@ const settingsFields = {
     grievanceEmail: z.union([z.string().trim().email().max(254), z.literal('')]),
     heroImageUrl: z.union([httpsUrl.refine(url => url.length <= 2048), z.literal('')]),
     managerName: short,
-    managerPhotoUrl: z.union([httpsUrl.refine(url=>url.length<=2048),z.literal('')]),
+    managerPhotoUrl: z.union([httpsUrl.refine(url => url.length <= 2048), z.literal('')]),
     shopLogoUrl: z.union([httpsUrl, z.literal('')]),
     shopEmail: z.union([z.string().email(), z.literal('')]),
     gstNumber: short,
@@ -442,9 +443,9 @@ export interface CouponEligibilityInput {
 export type CouponEligibility =
     | { eligible: true; discountPaise: number }
     | {
-          eligible: false;
-          reason: 'inactive' | 'not_started' | 'expired' | 'exhausted' | 'minimum_not_met' | 'invalid_subtotal';
-      };
+        eligible: false;
+        reason: 'inactive' | 'not_started' | 'expired' | 'exhausted' | 'minimum_not_met' | 'invalid_subtotal';
+    };
 
 export function evaluateCouponEligibility(
     coupon: CouponEligibilityInput,

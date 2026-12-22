@@ -29,6 +29,7 @@ function categoryData(category: ICategory) {
         id: category._id.toString(),
         slug: category.slug,
         name: category.name,
+        imageUrl: category.imageUrl || undefined,
         briefType: briefTypeFor(category), printFamily: category.printFamily,
         designSourcePolicy: category.designSourcePolicy,
         description: category.description || '',
@@ -49,7 +50,7 @@ function productData(product: IProduct, category: ICategory) {
         slug,
         name: product.name,
         description: product.description || '',
-        gallery:product.gallery,estimatedDays:product.estimatedDays,printVariants:product.variants,customSizing:product.customSizing,
+        gallery: product.gallery, estimatedDays: product.estimatedDays, printVariants: product.variants, customSizing: product.customSizing,
         sizeLabel: product.sizeLabel || '',
         imageUrl: product.imageUrl,
         localizedName: product.localizedName,
@@ -65,7 +66,7 @@ function productData(product: IProduct, category: ICategory) {
             briefType: product.briefType ?? briefTypeFor(category), printFamily: category.printFamily,
             designSourcePolicy: category.designSourcePolicy,
             formSchemaVersion: category.formSchemaVersion,
-            formSchema: product.formSchema??category.formSchema,
+            formSchema: product.formSchema ?? category.formSchema,
         },
         pricingSlabs: toPublicPricingSlabs(product.pricingSlabs),
         metadata: createCatalogMetadata(title, description, canonicalUrl(`/products/${slug}`)),
@@ -170,7 +171,7 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
         const stock = await productStock(pageProducts.map(p => p._id));
         const data = (pageProducts as unknown as IProduct[]).flatMap((product) => {
             const category = categoryById.get(product.categoryId.toString());
-            return category ? [{...productData(product, category), variants: stock.get(String(product._id)) ?? []}] : [];
+            return category ? [{ ...productData(product, category), variants: stock.get(String(product._id)) ?? [] }] : [];
         });
         const lastProduct = pageProducts[pageProducts.length - 1];
         const nextCursor = hasMore && lastProduct
@@ -186,31 +187,31 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
 };
 
 // Exact catalog identifiers always take precedence, including deactivated products.
-async function publicProduct(key:string){
-    const exact=await Product.findOne({slug:key}).lean();
-    if(exact)return exact.isActive?exact:null;
-    if(mongoose.isObjectIdOrHexString(key))return Product.findOne({_id:key,isActive:true}).lean();
-    return Product.findOne({slugAliases:key,isActive:true}).lean();
+async function publicProduct(key: string) {
+    const exact = await Product.findOne({ slug: key }).lean();
+    if (exact) return exact.isActive ? exact : null;
+    if (mongoose.isObjectIdOrHexString(key)) return Product.findOne({ _id: key, isActive: true }).lean();
+    return Product.findOne({ slugAliases: key, isActive: true }).lean();
 }
 
-export const getRecentProducts = async (req:Request,res:Response,next:NextFunction) => {
+export const getRecentProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const ids=[...new Set(String(req.query.ids??'').slice(0,512).toLowerCase().split(',').filter(id=>mongoose.isObjectIdOrHexString(id)))].slice(0,4);
-        const products=await Product.find({_id:{$in:ids},isActive:true}).lean();
-        const categories=await Category.find({_id:{$in:products.map(p=>p.categoryId)},isActive:true}).lean();
+        const ids = [...new Set(String(req.query.ids ?? '').slice(0, 512).toLowerCase().split(',').filter(id => mongoose.isObjectIdOrHexString(id)))].slice(0, 4);
+        const products = await Product.find({ _id: { $in: ids }, isActive: true }).lean();
+        const categories = await Category.find({ _id: { $in: products.map(p => p.categoryId) }, isActive: true }).lean();
         const stock = await productStock(products.map(p => p._id));
-        const data=ids.flatMap(id=>{
-            const product=products.find(p=>String(p._id)===id);
-            const category=categories.find(c=>String(c._id)===String(product?.categoryId));
-            return product&&category?[{...productData(product as unknown as IProduct,category as unknown as ICategory), variants: stock.get(id) ?? []}]:[];
+        const data = ids.flatMap(id => {
+            const product = products.find(p => String(p._id) === id);
+            const category = categories.find(c => String(c._id) === String(product?.categoryId));
+            return product && category ? [{ ...productData(product as unknown as IProduct, category as unknown as ICategory), variants: stock.get(id) ?? [] }] : [];
         });
-        res.json({success:true,data});
-    }catch(error){next(error)}
+        res.json({ success: true, data });
+    } catch (error) { next(error) }
 };
 
 export const getProductBySlug = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const product=await publicProduct(String(req.params.slug));
+        const product = await publicProduct(String(req.params.slug));
         if (!product) return next(new AppError('Product not found', 404));
 
         const category = await Category.findOne({ _id: product.categoryId, isActive: true }).lean();
@@ -230,7 +231,7 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
 
 export const getProductTemplates = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const product=await publicProduct(String(req.params.slug));
+        const product = await publicProduct(String(req.params.slug));
         if (!product) throw new AppError('Product not found', 404);
         const category = await Category.findOne({ _id: product.categoryId, isActive: true }).select('_id').lean();
         if (!category) throw new AppError('Product not found', 404);

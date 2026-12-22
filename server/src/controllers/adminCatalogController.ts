@@ -174,7 +174,14 @@ async function validateTemplateRelations(data: Record<string, unknown>, existing
     }
 }
 
-export const adminCategoryHandlers = crudHandlers(Category, categoryCreateSchema, categoryUpdateSchema);
+export const adminCategoryHandlers = crudHandlers(
+    Category,
+    categoryCreateSchema,
+    categoryUpdateSchema,
+    async (data) => {
+        if (data.imageUrl === '') data.imageUrl = undefined;
+    },
+);
 export const adminProductHandlers = crudHandlers(
     Product,
     productCreateSchema,
@@ -230,10 +237,10 @@ export const listAdminInventory: RequestHandler = endpoint(async (req) => ({
     data:
         req.query.history === '1'
             ? await InventoryAdjustment.find({})
-                  .sort({ createdAt: -1 })
-                  .limit(100)
-                  .populate({ path: 'inventoryItemId', populate: { path: 'productId', select: 'name' } })
-                  .lean()
+                .sort({ createdAt: -1 })
+                .limit(100)
+                .populate({ path: 'inventoryItemId', populate: { path: 'productId', select: 'name' } })
+                .lean()
             : await InventoryItem.find({}).populate('productId', 'name slug isActive').sort({ updatedAt: -1 }).lean(),
 }));
 

@@ -21,6 +21,7 @@ function slugify(value: string): string {
 export interface ICategory extends Document {
     name: string;
     slug: string;
+    imageUrl?: string;
     briefType?: 'Wedding Card' | 'Poster/Banner' | 'General';
     printFamily: 'card' | 'poster_banner' | 'custom_print' | 'unclassified';
     designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork' | 'studio_or_customer_artwork';
@@ -40,6 +41,7 @@ const CategorySchema = new Schema<ICategory>(
     {
         name: { type: String, required: true, trim: true },
         slug: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+        imageUrl: { type: String, trim: true, default: undefined },
         briefType: { type: String, enum: ['Wedding Card', 'Poster/Banner', 'General'] },
         printFamily: {
             type: String,
