@@ -16,6 +16,7 @@ const InventoryItemSchema = new Schema<IInventoryItem>({
     reservedQuantity: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, default: 0 },
 }, { timestamps: true });
 
+InventoryItemSchema.index({ createdAt: -1, _id: -1 });
 InventoryItemSchema.index({ productId: 1, variantKey: 1 }, { unique: true });
 
 InventoryItemSchema.pre('validate', function () {

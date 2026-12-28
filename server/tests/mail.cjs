@@ -105,8 +105,8 @@ module.exports = async ({ mongoose, admin, request, sale, job, provider, verify,
             );
             const path = 'mail/campaigns/' + record._id + '/send';
             await request(path, { confirm: false }, admin, 400);
-            await request(path, { confirm: true }, admin);
-            await request(path, { confirm: true }, admin, 409);
+            await request(path, { confirm: true, preview: record.preview }, admin);
+            await request(path, { confirm: true, preview: record.preview }, admin, 409);
             return record._id;
         };
         outcome = 'success';

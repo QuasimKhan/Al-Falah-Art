@@ -5,7 +5,7 @@ import { AUTH_COOKIE_NAME, authCookieOptions } from '../auth/cookies';
 import { readAppToken, signAppToken, verifyCsrfToken } from '../auth/authService';
 import { isAdminAllowlisted } from '../auth/passport';
 import User, { IUser } from '../models/User';
-import { AppError } from '../utils/AppError';
+import { AppError, SessionError } from '../utils/AppError';
 
 interface AuthMiddlewareDependencies {
     jwtSecret: string;
@@ -14,13 +14,21 @@ interface AuthMiddlewareDependencies {
     isAdminAllowlisted: (email: string) => Promise<boolean>;
 }
 
+export function matchesCsrf(req: Request, userId: string, secret: string) {
+    const cookie = req.cookies?.['al-falah.csrf'];
+    const header = req.get('x-csrf-token');
+    if (typeof cookie !== 'string' || !header || !verifyCsrfToken(cookie, userId, secret)) return false;
+    const a = Buffer.from(cookie), b = Buffer.from(header);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function createAuthMiddleware(dependencies: AuthMiddlewareDependencies) {
     const loadCurrentUser = async (req: Request, res: Response): Promise<IUser> => {
         const claims = readAppToken(req.cookies?.[AUTH_COOKIE_NAME], dependencies.jwtSecret);
-        if (!claims) throw new AppError('Not authorized', 401);
+        if (!claims) throw new SessionError('AUTH_REQUIRED');
 
         const user = await dependencies.findUserById(claims.sub);
-        if (!user || !user.isActive) throw new AppError('Not authorized', 401);
+        if (!user || !user.isActive) throw new SessionError('AUTH_REQUIRED');
 
         // The current allowlist is authoritative so removing an admin takes effect
         // without waiting for the browser's signed session to expire.
@@ -58,19 +66,9 @@ export function createAuthMiddleware(dependencies: AuthMiddlewareDependencies) {
     };
 
     const requireCsrf = (req: Request, _res: Response, next: NextFunction) => {
-        const cookieToken = req.cookies?.['al-falah.csrf'];
-        const headerToken = req.get('x-csrf-token');
         const userId = req.user?._id.toString();
-
-        if (!userId || !cookieToken || !headerToken) {
-            return next(new AppError('CSRF token required', 403));
-        }
-
-        const cookieBuffer = Buffer.from(cookieToken);
-        const headerBuffer = Buffer.from(headerToken);
-        const matches = cookieBuffer.length === headerBuffer.length && crypto.timingSafeEqual(cookieBuffer, headerBuffer);
-        if (!matches || !verifyCsrfToken(cookieToken, userId, dependencies.csrfSecret)) {
-            return next(new AppError('Invalid CSRF token', 403));
+        if (!userId || !matchesCsrf(req, userId, dependencies.csrfSecret)) {
+            return next(new SessionError('CSRF_MISMATCH'));
         }
 
         next();

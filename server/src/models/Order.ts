@@ -29,7 +29,7 @@ export interface IOrder extends Document, FinancialFields {
     status?: string;
     stockVariant?: string;
     settlementRevision?: number;
-    pendingMilestones: Array<{ state: OrderState; sequence: number }>;
+    pendingMilestones: Array<{ state: OrderState; sequence: number } & import('../services/workerControl').WorkState>;
     orderNumber: string;
     estimatedReadyDate?: string;
     estimatedDeliveryDate?: string;
@@ -48,8 +48,9 @@ export interface IOrder extends Document, FinancialFields {
         customer: { name: string; phone: string; email?: string };
         product: string;
     };
-    queuedUpdates?: Array<{ key: string; title: string; paid: number; due: number }>;
+    queuedUpdates?: Array<{ key: string; title: string; paid: number; due: number } & import('../services/workerControl').WorkState>;
     trackingToken: string;
+    trackingRenewals?: Array<{ actor: string; at: Date; version: number }>;
     userId: mongoose.Types.ObjectId;
     idempotencyKey?: string;
     requestFingerprint?: string;
@@ -130,6 +131,9 @@ export interface IOrder extends Document, FinancialFields {
         advancePaise: number;
         balancePaise: number;
     };
+    advanceExpiresAt?: Date;
+    expiryFailures?: number;
+    expiryRetryAt?: Date;
     state: OrderState;
     stateHistory: Array<{
         fromState?: OrderState;
@@ -161,7 +165,7 @@ const OrderSchema = new Schema<IOrder>(
         stockVariant: { type: String, immutable: true },
         ...financialFields,
         status: String,
-        pendingMilestones: { type: [new Schema({ state: String, sequence: Number }, { _id: false })], default: [] },
+        pendingMilestones: { type: [new Schema({ state: String, sequence: Number, queuedAt: Date, attempts: Number, retryAt: Date, claim: String, lastError: String }, { _id: false })], default: [] },
         settlementRevision: { type: Number, default: 0 },
         orderNumber: { type: String, required: true, unique: true, immutable: true },
         estimatedReadyDate: String,
@@ -170,6 +174,9 @@ const OrderSchema = new Schema<IOrder>(
         printChoice: { type: Schema.Types.Mixed, immutable: true },
         recordSnapshot: { type: Schema.Types.Mixed, immutable: true },
         queuedUpdates: { type: [Schema.Types.Mixed], default: [] },
+        trackingRenewals: { type: [new Schema({
+            actor: { type: String, required: true }, at: Date, version: Number,
+        }, { _id: false })], default: undefined, select: false },
         trackingToken: { type: String, required: true, unique: true },
         userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
         idempotencyKey: { type: String, trim: true, minlength: 8, maxlength: 128, immutable: true },
@@ -334,6 +341,9 @@ const OrderSchema = new Schema<IOrder>(
             required: true,
             immutable: true,
         },
+        advanceExpiresAt: { type: Date, immutable: true },
+        expiryFailures: Number,
+        expiryRetryAt: Date,
         state: { type: String, enum: ORDER_STATES, default: 'PENDING_ADVANCE', required: true },
         stateHistory: { type: [OrderHistorySchema], default: [] },
     },
@@ -347,6 +357,8 @@ OrderSchema.index(
 );
 OrderSchema.index({ paymentStatus: 1, createdAt: -1, _id: -1 });
 OrderSchema.index({ state: 1, createdAt: -1 });
+OrderSchema.index({ state: 1, advanceExpiresAt: 1, _id: 1 },
+    { partialFilterExpression: { state: 'PENDING_ADVANCE', advanceExpiresAt: { $exists: true } } });
 OrderSchema.index({ customerId: 1, createdAt: -1 });
 
 OrderSchema.methods.isOwnedBy = function (this: IOrder, userId: string | mongoose.Types.ObjectId) {
@@ -401,10 +413,10 @@ OrderSchema.pre('save', async function () {
     else if (this.isModified('state'))
         refreshSummary(
             this,
-            this.amountPaid ?? (await ledger({ orderId: this._id }, this.$session() ?? undefined)).paid,
+            await ledger({ orderId: this._id }, this.$session() ?? undefined),
         );
     if (!this.isNew && this.isModified('state')) {
-        this.pendingMilestones.push({ state: this.state, sequence: this.stateHistory.length });
+        this.pendingMilestones.push({ queuedAt: new Date(), state: this.state, sequence: this.stateHistory.length });
     }
 });
 

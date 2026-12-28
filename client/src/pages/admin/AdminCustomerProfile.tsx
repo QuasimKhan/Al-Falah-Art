@@ -29,7 +29,7 @@ export function AdminCustomerProfile() {
             <div className="grid gap-4 sm:grid-cols-3">
                 <Metric title="Orders" value={String(data.orders.length)} />
                 <Metric title="Settled spend" value={`₹${(data.settledPaise / 100).toFixed(2)}`} />
-                <Metric title="Outstanding dues" value={`₹${(data.duesPaise / 100).toFixed(2)}`} />
+                <Metric title="Outstanding dues" value={data.paymentReview ? "Under review" : `₹${(data.duesPaise / 100).toFixed(2)}`} />
             </div>
             <section className="rounded-xl border bg-white p-5">
                 <h2 className="font-serif text-xl">Saved addresses</h2>

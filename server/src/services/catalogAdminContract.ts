@@ -1,3 +1,5 @@
+import { MAX_TIERS, tierIssue } from '../../../shared/tiers.mjs';
+import { checkedPaise, percentageOf } from './money';
 import { z } from 'zod';
 import { customFormSchema } from './customFormSchema';
 
@@ -36,7 +38,6 @@ const categoryFields = {
     localizedDescription: localizedText.optional(),
     seoTitle: z.string().trim().max(160).optional(),
     seoDescription: z.string().trim().max(320).optional(),
-    formSchemaVersion: z.number().int().min(1).optional(),
     formSchema: formSchema.optional(),
     isActive: z.boolean().default(true),
 };
@@ -67,22 +68,10 @@ const pricingSlab = z
 const pricingSlabs = z
     .array(pricingSlab)
     .min(1)
-    .max(50)
+    .max(MAX_TIERS)
     .superRefine((slabs, context) => {
-        const ordered = [...slabs].sort((left, right) => left.minQty - right.minQty);
-        ordered.forEach((slab, index) => {
-            if (slab.maxQty !== undefined && slab.maxQty !== null && slab.maxQty < slab.minQty) {
-                context.addIssue({
-                    code: 'custom',
-                    path: [index, 'maxQty'],
-                    message: 'maxQty must be at least minQty',
-                });
-            }
-            const next = ordered[index + 1];
-            if (next && (slab.maxQty === undefined || slab.maxQty === null || slab.maxQty >= next.minQty)) {
-                context.addIssue({ code: 'custom', path: [index, 'maxQty'], message: 'Pricing ranges cannot overlap' });
-            }
-        });
+        const issue = tierIssue(slabs);
+        if (issue) context.addIssue({ code: 'custom', path: [issue.index, issue.field], message: issue.message });
     });
 const printSpecificationOptions = z
     .object({
@@ -200,7 +189,11 @@ const productFields = {
 };
 export const productCreateSchema = z.object(productFields).strict();
 export const productUpdateSchema = z
-    .object({ ...productFields, isActive: productFields.isActive.removeDefault() })
+    .object({ ...productFields, isActive: productFields.isActive.removeDefault(),
+        shippingWeightGrams: productFields.shippingWeightGrams.nullable(),
+        stockMoves: z.array(z.strictObject({
+            from: short.min(1).max(64), to: short.min(1).max(64), quantity: z.number().int().nonnegative(),
+        })).max(100).optional() })
     .partial()
     .strict()
     .refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update');
@@ -232,22 +225,25 @@ const templateFields = {
                     key: z
                         .string()
                         .trim()
-                        .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/),
+                        .max(64)
+                        .regex(/^[a-zA-Z][a-zA-Z0-9_]*$/)
+                        .refine(key => !['constructor', 'prototype'].includes(key), 'Choose another key'),
                     label: z.string().trim().min(1).max(120),
                     required: z.boolean().default(false),
                 })
                 .strict(),
         )
         .max(100)
+        .refine(fields => new Set(fields.map(field => field.key)).size === fields.length,
+            'Each personalisation question needs a unique key')
         .default([]),
+    replace: z.object({ id: objectId, expectedVersion: z.number().int().nonnegative() }).strict().optional(),
     isActive: z.boolean().default(true),
 };
 export const templateCreateSchema = z.object(templateFields).strict();
 export const templateUpdateSchema = z
     .object({
         title: templateFields.title.optional(),
-        previewUrl: templateFields.previewUrl.optional(),
-        personalizationFields: templateFields.personalizationFields.removeDefault().optional(),
         isActive: templateFields.isActive.removeDefault().optional(),
     })
     .strict()
@@ -257,6 +253,7 @@ export const inventoryAdjustmentSchema = z
     .object({
         productId: objectId,
         variantKey: z.string().trim().toLowerCase().min(1).max(64).default('default'),
+        openStock: z.boolean().optional(),
         delta: z
             .number()
             .int()
@@ -326,6 +323,8 @@ function validateCouponAmounts(value: Partial<z.infer<z.ZodObject<typeof couponF
             });
         }
     }
+    if (value.discountType === 'fixed' && value.maximumDiscountPaise !== undefined)
+        context.addIssue({ code: 'custom', path: ['maximumDiscountPaise'], message: 'Only percentages can have a saving cap' });
     if (value.discountType === 'fixed' && (value.discountPaise === undefined || value.discountPercent !== undefined)) {
         context.addIssue({
             code: 'custom',
@@ -339,11 +338,14 @@ function validateCouponAmounts(value: Partial<z.infer<z.ZodObject<typeof couponF
 }
 export const couponCreateSchema = z.object(couponFields).strict().superRefine(validateCouponAmounts);
 export const couponUpdateSchema = z
-    .object({ ...couponFields, isActive: couponFields.isActive.removeDefault() })
+    .object({ ...couponFields, isActive: couponFields.isActive.removeDefault(),
+        maximumDiscountPaise: couponFields.maximumDiscountPaise.nullable(),
+        maxRedemptions: couponFields.maxRedemptions.nullable() })
     .partial()
     .strict()
     .superRefine((value, context) => {
-        validateCouponAmounts(value, context);
+        validateCouponAmounts({ ...value, maximumDiscountPaise: value.maximumDiscountPaise ?? undefined,
+            maxRedemptions: value.maxRedemptions ?? undefined }, context);
         if (
             (value.discountPercent !== undefined || value.discountPaise !== undefined) &&
             value.discountType === undefined
@@ -376,6 +378,7 @@ const settingsFields = {
     expectedVersion: z.number().int().nonnegative(),
     shopName: short.min(1),
     ownerName: short,
+    ownerIsFounder: z.boolean(),
     ownerExperienceYears: z.number().int().min(0).max(100).nullable(),
     editorName: z.string().trim().max(80),
     shopHours: z.string().trim().max(160),
@@ -408,12 +411,12 @@ const settingsFields = {
     shopAddress: z.string().trim().max(500).optional(),
 };
 export const settingsUpdateSchema = z
-    .object({
-        ...Object.fromEntries(Object.entries(settingsFields).map(([key, schema]) => [key, schema.optional()])),
-    })
+    .object(settingsFields)
+    .partial()
+    .required({ expectedVersion: true })
     .strict()
     .superRefine((value, context) => {
-        if (Object.keys(value).length === 0)
+        if (Object.keys(value).length <= 1)
             context.addIssue({ code: 'custom', message: 'Provide at least one field to update' });
         if (
             typeof value.maximumDeliveryChargePaise === 'number' &&
@@ -462,14 +465,16 @@ export function evaluateCouponEligibility(
     if (subtotalPaise < coupon.minimumSubtotalPaise) return { eligible: false, reason: 'minimum_not_met' };
     const calculated =
         coupon.discountType === 'percentage'
-            ? Math.round((subtotalPaise * coupon.discountValue) / 100)
-            : coupon.discountValue;
-    const capped = Math.min(calculated, coupon.maximumDiscountPaise ?? calculated, subtotalPaise);
+            ? percentageOf(subtotalPaise, coupon.discountValue)
+            : checkedPaise(coupon.discountValue);
+    const capped = Math.min(calculated, checkedPaise(coupon.maximumDiscountPaise ?? calculated), subtotalPaise);
     return { eligible: true, discountPaise: capped };
 }
 
 export function couponInputToModel(value: Record<string, unknown>): Record<string, unknown> {
     const { discountType, discountPercent, discountPaise, ...rest } = value;
+    if (rest.maximumDiscountPaise === null) rest.maximumDiscountPaise = undefined;
+    if (rest.maxRedemptions === null) rest.maxRedemptions = undefined;
     const discountValue = discountType === 'percentage' ? discountPercent : discountPaise;
     return {
         ...rest,

@@ -1,13 +1,19 @@
 import axios from "axios";
 
-export const apiBase = (
-    import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "/api" : "http://localhost:5000/api")
-).replace(/\/$/, "");
+import { checkApiResponse } from "./origins.js";
+
+// Validated at build time, including the production SSR bundle.
+export const apiBase = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "/api" : "http://localhost:5000/api");
 
 export const apiClient = axios.create({
     baseURL: apiBase,
     withCredentials: true,
     timeout: 120_000,
+});
+
+apiClient.interceptors.response.use(checkApiResponse, error => {
+    if (error.response) checkApiResponse(error.response);
+    return Promise.reject(error);
 });
 
 let memoryCsrfToken: string | null = null;
@@ -38,7 +44,8 @@ apiClient.interceptors.request.use((config) => {
                         ...(photo ? [] : ["application/pdf"]),
                     ].includes(item.type))
             )
-                throw new Error("Choose a supported file within the size limit");
+                throw new Error(photo ? "Choose a non-empty JPG, PNG or WebP image up to 10 MiB."
+                    : "Choose a non-empty PDF, JPG, PNG or WebP file up to 20 MiB.");
         }
     }
 

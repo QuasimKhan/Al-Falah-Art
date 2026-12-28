@@ -58,3 +58,11 @@ export function startingPrint(product) {
         (a, b) => a.tier.minQty - b.tier.minQty || a.tier.unitPricePaise - b.tier.unitPricePaise,
     )[0];
 }
+export function distinctProducts(pages) {
+    const seen = new Set();
+    return pages.flatMap(page => page.items.filter(item => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+    }));
+}

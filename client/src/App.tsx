@@ -1,3 +1,5 @@
+import { refreshViews } from "./lib/refresh";
+import { scrollBehavior } from "./lib/motion";
 import { lazy, Suspense, useEffect, useState } from "react";
 import {
     BrowserRouter as Router,
@@ -6,17 +8,22 @@ import {
     Navigate,
     Link,
     useLocation,
+    useParams,
 } from "react-router-dom";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { historicalLink } from "../../shared/returnPath.mjs";
+import { getSamples } from "./lib/catalog";
+import { useQuery, QueryClientProvider } from "@tanstack/react-query";
 import { ArrowLeft, Compass } from "lucide-react";
 import { createAppQueryClient, type AppInitialData } from "./lib/queryClient";
-import { useAuthStore } from "./store/useAuthStore";
+import { apiClient } from "./lib/axios";
+import { bindSessionCache, useAuthStore } from "./store/useAuthStore";
 import { MainLayout } from "./components/layout/MainLayout";
 import { Home } from "./pages/Home";
 import { Enquiry } from "./pages/Enquiry";
 import { AdminLayout } from "./components/layout/AdminLayout";
 import { Catalog } from "./pages/Catalog";
 import { ProductDetail } from "./pages/ProductDetail";
+import { routeKind, updateIndexing } from "./lib/routePolicy";
 import { shopPages } from "./lib/shopPages";
 import { ShopInformation } from "./pages/ShopInformation";
 import { RouteErrorBoundary } from "./components/layout/RouteErrorBoundary";
@@ -89,7 +96,7 @@ function ScrollManager() {
         if (hash) {
             const target = document.getElementById(hash.slice(1));
             if (target) {
-                target.scrollIntoView({ behavior: "smooth" });
+                target.scrollIntoView({ behavior: scrollBehavior() });
                 return;
             }
         }
@@ -99,7 +106,12 @@ function ScrollManager() {
     return null;
 }
 
-const NotFound = () => (
+function NotFound() {
+    useEffect(() => {
+        document.title = "Page not found | Al-Falah Art";
+        updateIndexing(document.head, true);
+    }, []);
+    return (
     <main className="flex min-h-[80vh] items-center justify-center bg-[#fbf8f2] px-5 py-16 text-[#29231f]">
         <section className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-[#e5dace] bg-white p-8 text-center shadow-[0_24px_60px_-15px_rgba(41,35,31,0.1)] sm:p-11">
             <div
@@ -144,9 +156,31 @@ const NotFound = () => (
             </div>
         </section>
     </main>
-);
+    );
+}
+
+function HistoricalCatalog() {
+    const { category, sample } = useParams();
+    const { search } = useLocation();
+    const reference = useQuery({
+        queryKey: ["catalog-sample", sample],
+        queryFn: async () => (await getSamples(undefined, sample))[0] ?? null,
+        enabled: Boolean(sample),
+    });
+    if (sample && reference.isPending) return <p role="status">Opening catalog…</p>;
+    if (sample && reference.isError)
+        return <p role="alert">Unable to load the design. <button onClick={() => void reference.refetch()}>Retry</button></p>;
+    if (sample && !reference.data) return <NotFound />;
+    return <Navigate to={historicalLink(new URLSearchParams(search), category, reference.data ?? undefined)} replace />;
+}
 
 export function AppRoutes() {
+    const { pathname } = useLocation();
+    const kind = routeKind(pathname, shopPages);
+    useEffect(() => {
+        if (kind === "private") updateIndexing(document.head, true);
+    }, [kind, pathname]);
+    if (kind === "missing") return <NotFound />;
     return (
         <RouteErrorBoundary>
             <Suspense
@@ -165,12 +199,14 @@ export function AppRoutes() {
                             path="/products/:slug"
                             element={<ProductDetail />}
                         />
-                        <Route path="/offers" element={<Navigate to="/catalog" replace />} />
+                        <Route path="/offers" element={<HistoricalCatalog />} />
                         {shopPages.map(page => <Route key={page.path} path={page.path} element={<ShopInformation page={page} />} />)}
                         <Route
                             path="/gallery"
-                            element={<Navigate to="/catalog" replace />}
+                            element={<HistoricalCatalog />}
                         />
+                        <Route path="/gallery/:sample" element={<HistoricalCatalog />} />
+                        <Route path="/categories/:category" element={<HistoricalCatalog />} />
                         <Route path="/enquiry" element={<Enquiry />} />
                         <Route
                             path="/account/orders"
@@ -235,20 +271,43 @@ function consumeInitialData(): AppInitialData | undefined {
     return data;
 }
 
+function SessionNotice() {
+    const notice = useAuthStore(state => state.notice);
+    const session = useAuthStore(state => state.session);
+    const retry = useAuthStore(state => state.retryCleanup);
+    const dismiss = useAuthStore(state => state.dismissNotice);
+    return notice ? (
+        <div role="alert" className="bg-amber-100 p-4 text-center text-stone-900">
+            {notice}
+            {session === "offline" && (
+                <button type="button" className="min-h-10 px-3 underline"
+                    onClick={() => void useAuthStore.getState().checkAuth(apiClient)}>Retry connection</button>
+            )}
+            {retry && <button type="button" className="min-h-10 px-3 underline" onClick={retry}>Retry cleanup</button>}
+            {session !== "offline" && <button type="button" className="min-h-10 px-3 underline" onClick={dismiss}>Dismiss</button>}
+        </div>
+    ) : null;
+}
+
 function App() {
+    const account = useAuthStore(state => state.accountGeneration);
     const [queryClient] = useState(() =>
         createAppQueryClient(consumeInitialData()),
     );
 
-    useEffect(() => useAuthStore.subscribe((state, previous) => {
-        if (previous.user && previous.user.id !== state.user?.id) queryClient.clear();
-    }), [queryClient]);
+    useEffect(() => bindSessionCache(queryClient), [queryClient]);
+    useEffect(() => {
+        const refresh = () => void refreshViews(queryClient, "reconnect", useAuthStore.getState().user?.id);
+        window.addEventListener("online", refresh);
+        return () => window.removeEventListener("online", refresh);
+    }, [queryClient]);
 
     return (
         <QueryClientProvider client={queryClient}>
             <Router>
+                <SessionNotice />
                 <ScrollManager />
-                <AppRoutes />
+                <AppRoutes key={account} />
             </Router>
         </QueryClientProvider>
     );

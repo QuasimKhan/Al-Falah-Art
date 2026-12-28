@@ -15,7 +15,8 @@ module.exports = async ({ mongoose, request, customer, artwork }) => {
     await request(old, undefined, customer, 404);
     assert.equal((await request('catalog/products/purple-card')).designSourcePolicy, undefined);
     assert.deepEqual(await request('catalog/products/purple-card/templates'), []);
-    const place = (product, source, customizationData, expected) => {
+    const place = async (product, source, customizationData, expected) => {
+        const quote = await request('orders/estimate', { productId: product.id, quantity: 100, fulfillmentMode: 'pickup' });
         const form = source === 'customer_artwork' ? artwork('attachments') : new FormData();
         for (const [k, v] of Object.entries({
             productId: product.id,
@@ -25,6 +26,7 @@ module.exports = async ({ mongoose, request, customer, artwork }) => {
             phone: '9876543210',
             designSelection: { source },
             customizationData,
+            expectedRevision: quote.revision,
             expectedTotalPaise: 200000,
             expectedAdvancePaise: 100000,
         }))

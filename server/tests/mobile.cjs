@@ -140,7 +140,7 @@ module.exports = async function checkMobile({
             await staff.route('**/api/v1/admin/orders?*', async (route) => {
                 const response = await route.fetch();
                 const result = await response.json();
-                for (const order of result.data) order.customerId.phone = '';
+                for (const order of result.data) order.recordSnapshot.customer.phone = '';
                 await route.fulfill({ response, json: result });
             });
             await staff.goto(url + '/admin/orders?q=' + encodeURIComponent(job.orderNumber));
@@ -153,6 +153,8 @@ module.exports = async function checkMobile({
         await status(staff, 'Partially Paid');
         const article = staff.locator('article').filter({ hasText: job.orderNumber });
         await article.getByText('Contact, dates and records').click();
+        assert.equal(await article.locator('a[href^="https://wa.me/"]').count(), 0);
+        await article.getByLabel('Confirm recipient for').check();
         assert.equal(await article.getByText('Call', { exact: true }).getAttribute('href'), 'tel:+919876543210');
         for (const [lang, greeting] of [
             ['ur', 'السلام'],
@@ -270,7 +272,10 @@ module.exports = async function checkMobile({
             .locator('input[type=file]')
             .setInputFiles({ name: 'empty.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(0) });
         await page.getByText('Select up to five non-empty', { exact: false }).waitFor();
-        assert.ok((await page.locator('body').innerText()).includes('banner.pdf'));
+        assert.ok(!(await page.locator('body').innerText()).includes('banner.pdf'));
+        assert.equal(await page.getByText('View in New Tab').count(), 0);
+        await button('Continue').click();
+        await page.getByText('Choose your artwork first.').waitFor();
         await page
             .locator('input[type=file]')
             .setInputFiles({ name: 'banner.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
@@ -373,6 +378,9 @@ module.exports = async function checkMobile({
                 .locator('input[type=file]')
                 .setInputFiles({ name: 'ready.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
             if (!own) {
+                await button('Design for me').click();
+                await button('Upload artwork').click();
+                assert.equal(await page.getByText('ready.pdf').count(), 0);
                 await button('Design for me').click();
                 for (const [id, value] of Object.entries({
                     groomName: 'علی',
@@ -494,7 +502,7 @@ module.exports = async function checkMobile({
         await button('Edit print options').first().click();
         await page.getByLabel('Paper weights (GSM)').waitFor();
         await check('inventory');
-        await page.route('https://assets.invalid/portrait.webp', (route) =>
+        await page.route('https://assets.invalid/al-falah-art/catalog/*.webp', (route) =>
             route.fulfill({ body: webp, contentType: 'image/webp' }),
         );
         await page.goto(url + '/admin/settings');

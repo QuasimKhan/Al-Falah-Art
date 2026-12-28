@@ -1,3 +1,4 @@
+import { tierIssue } from '../../../shared/tiers.mjs';
 import mongoose, { Schema, Document } from 'mongoose';
 
 export interface IPricingSlab {
@@ -42,6 +43,9 @@ export interface IProduct extends Document {
     variants?: import('../../../shared/print').PrintVariant[];
     customSizing?: import('../../../shared/print').CustomSizing;
     formSchema?: unknown[];
+    stockRevision?: number;
+    formRevision?: number;
+    inheritedAt?: number;
     slugAliases?: string[];
     briefType?: 'Wedding Card' | 'Poster/Banner' | 'General';
     designSourcePolicy?: 'admin_template_only' | 'template_or_customer_artwork' | 'studio_or_customer_artwork';
@@ -132,6 +136,9 @@ const ProductSchema = new Schema<IProduct>(
         variants: { type: [Schema.Types.Mixed], default: undefined },
         customSizing: { type: Schema.Types.Mixed },
         formSchema: { type: [Schema.Types.Mixed], default: undefined },
+        stockRevision: Number,
+        formRevision: { type: Number, min: 1, validate: Number.isSafeInteger },
+        inheritedAt: { type: Number, min: 1, validate: Number.isSafeInteger },
         slugAliases: { type: [String], default: undefined },
         briefType: { type: String, enum: ['Wedding Card', 'Poster/Banner', 'General'] },
         designSourcePolicy: {
@@ -152,6 +159,7 @@ const ProductSchema = new Schema<IProduct>(
     { timestamps: true },
 );
 
+ProductSchema.index({ createdAt: -1, _id: -1 });
 ProductSchema.index({ categoryId: 1, isActive: 1, name: 1, _id: 1 });
 ProductSchema.index({ categoryId: 1, isActive: 1, createdAt: -1, _id: -1 });
 ProductSchema.index({ name: 'text', description: 'text' });
@@ -160,18 +168,15 @@ ProductSchema.pre('validate', function () {
     if (this.isNew && !this.slug && this.name) this.slug = slugify(this.name);
 
     const slabs = this.pricingSlabs ?? [];
-    const orderedSlabs = [...slabs].sort((left, right) => left.minQty - right.minQty);
-    for (const [index, slab] of orderedSlabs.entries()) {
-        if (slab.maxQty !== null && slab.maxQty !== undefined && slab.maxQty < slab.minQty) {
-            this.invalidate(`pricingSlabs.${index}.maxQty`, 'maxQty must be greater than or equal to minQty');
-        }
-        if (slab.unitPricePaise === undefined && slab.pricePerUnit === undefined) {
+    const issue = tierIssue(slabs);
+    if (issue) this.invalidate(`pricingSlabs.${issue.index}.${issue.field}`, issue.message);
+    for (const [index, slab] of slabs.entries()) {
+        if (slab.unitPricePaise === undefined && slab.pricePerUnit === undefined)
             this.invalidate(`pricingSlabs.${index}.unitPricePaise`, 'A paise or legacy rupee unit price is required');
-        }
-        const nextSlab = orderedSlabs[index + 1];
-        if (nextSlab && (slab.maxQty === null || slab.maxQty === undefined || slab.maxQty >= nextSlab.minQty)) {
-            this.invalidate(`pricingSlabs.${index}.maxQty`, 'Pricing slab ranges cannot overlap');
-        }
+    }
+    for (const [row, variant] of (this.variants ?? []).entries()) {
+        const invalid = tierIssue(variant.tiers);
+        if (invalid) this.invalidate(`variants.${row}.tiers.${invalid.index}.${invalid.field}`, invalid.message);
     }
 });
 

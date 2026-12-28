@@ -1,5 +1,6 @@
+import { useLabels } from "../lib/labels";
 import {useLiveOrders} from "../lib/liveOrders";
-import {stateLabel} from "../lib/studio";
+import {stateLabel, useLanguage} from "../lib/studio";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/axios";
@@ -11,6 +12,8 @@ import { Loader2 } from "lucide-react";
 interface CustomerOrder {
     _id: string;
     orderNumber: string;
+    paymentSummary: { settledPaise: number; outstandingPaise: number };
+    paymentReview: boolean;
     quantity: number;
     state: string;
     productSnapshot: {
@@ -24,9 +27,12 @@ interface CustomerOrder {
 }
 
 export function CustomerOrders() {
+    const tr = useLabels();
+    const { locale } = useLanguage();
     const {
         user,
         isAuthenticated: authenticated,
+        session,
         isLoading: authLoading,
     } = useAuthStore();
     useLiveOrders(authenticated);
@@ -40,6 +46,8 @@ export function CustomerOrders() {
         queryFn: async () => (await apiClient.get("/v1/orders/me")).data.data,
     });
     const preference=useQuery({enabled:authenticated,queryKey:['email-preference',user?.id],queryFn:async()=>(await apiClient.get('/v1/mail/preference')).data.data});
+    if (!user && session === "offline")
+        return <section className="p-6" role="status">{tr("Waiting for a connection to check your account.")}</section>;
     if (authLoading)
         return (
             <div
@@ -52,16 +60,14 @@ export function CustomerOrders() {
     if (!authenticated)
         return (
             <section className="mx-auto max-w-xl p-10 text-center">
-                <h1 className="font-serif text-3xl">Your orders</h1>
+                <h1 className="font-serif text-3xl">{tr("Your orders")}</h1>
                 <p className="my-4 text-stone-600">
-                    Sign in with Google to view your print orders and proofs.
-                </p>
+                    {tr("Sign in with Google to view your print orders and proofs.")}</p>
                 <a
                     href={googleSignInUrl("/account/orders")}
                     className="inline-flex rounded-md bg-[#7c2638] px-4 py-2 text-white"
                 >
-                    Continue with Google
-                </a>
+                    {tr("Continue with Google")}</a>
             </section>
         );
     return (
@@ -69,33 +75,29 @@ export function CustomerOrders() {
             <header className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <p className="text-xs uppercase tracking-widest text-[#8b6a3e]">
-                        Customer dashboard
-                    </p>
-                    <h1 className="font-serif text-3xl">Your orders</h1>
+                        {tr("Customer dashboard")}</p>
+                    <h1 className="font-serif text-3xl">{tr("Your orders")}</h1>
                 </div>
                 <Link
                     to="/catalog"
                     className="rounded-md border px-3 py-2 text-sm"
                 >
-                    Browse prints
-                </Link>
+                    {tr("Browse prints")}</Link>
             </header>
-            {preference.data?.emailOptIn&&<a className="underline" href={apiClient.defaults.baseURL+'/v1/mail/unsubscribe/'+preference.data.token}>Unsubscribe from promotional emails</a>}
-            {isLoading && <p role="status">Loading orders…</p>}
+            {preference.data?.emailOptIn&&<a className="underline" href={apiClient.defaults.baseURL+'/v1/mail/unsubscribe/'+preference.data.token}>{tr("Unsubscribe from promotional emails")}</a>}
+            {isLoading && <p role="status">{tr("Loading orders…")}</p>}
             {isError && (
                 <p role="alert" className="text-red-700">
-                    Orders could not be loaded. Please refresh and try again.
-                </p>
+                    {tr("Orders could not be loaded. Please refresh and try again.")}</p>
             )}
             {!isLoading && !isError && data.length === 0 && (
                 <div className="rounded-xl border bg-white p-8 text-center">
-                    <p>You have not placed an order yet.</p>
+                    <p>{tr("You have not placed an order yet.")}</p>
                     <Link
                         to="/catalog"
                         className="mt-4 inline-flex rounded-md bg-[#7c2638] px-4 py-2 text-white"
                     >
-                        Explore the catalog
-                    </Link>
+                        {tr("Explore the catalog")}</Link>
                 </div>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
@@ -112,27 +114,27 @@ export function CustomerOrders() {
                         <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-start justify-between gap-2">
                                 <h2 className="min-w-0 wrap-break-word font-serif text-lg sm:text-xl">
-                                    {order.productSnapshot.productName}
+                                    <bdi>{order.productSnapshot.productName}</bdi>
                                 </h2>
                                 <span className="h-fit shrink-0 rounded-full bg-[#f7f2e9] px-2 py-1 text-xs">
-                                    {stateLabel(order.state)}
+                                    {stateLabel(order.state, locale)}
                                 </span>
                             </div>
                             <p className="mt-2 text-sm text-stone-600">
-                                {order.orderNumber} · {order.quantity} copies
-                            </p>
+                                <bdi dir="ltr">{order.orderNumber}</bdi> · {order.quantity} {tr("copies")}</p>
                             <p className="mt-2 font-semibold">
-                                ₹
-                                {(order.priceSnapshot.totalPaise / 100).toFixed(
-                                    2,
-                                )}
+                                <bdi dir="ltr">₹{(order.priceSnapshot.totalPaise / 100).toFixed(2)}</bdi>
+                            </p>
+                            <p className="mt-1 text-sm text-stone-700">
+                                {tr("Paid")} <bdi dir="ltr">₹{(order.paymentSummary.settledPaise / 100).toFixed(2)}</bdi> ·{" "}
+                                {order.paymentReview ? tr("Payment under review") :
+                                    <>{tr("Remaining")} <bdi dir="ltr">₹{(order.paymentSummary.outstandingPaise / 100).toFixed(2)}</bdi></>}
                             </p>
                             <Link
                                 to={`/account/orders/${order._id}`}
                                 className="mt-3 inline-flex text-sm font-semibold text-[#7c2638] underline"
                             >
-                                View order and proofs
-                            </Link>
+                                {tr("View order and proofs")}</Link>
                         </div>
                     </article>
                 ))}

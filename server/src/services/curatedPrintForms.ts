@@ -77,6 +77,13 @@ const weddingSchema = z
 
 export type WeddingFormData = z.infer<typeof weddingSchema>;
 
+function fieldErrors(error: z.ZodError) {
+    const pairs = error.issues.map(issue => [
+        String(issue.path[0] ?? '_form'), issue.code === 'unrecognized_keys' ? 'Remove unsupported fields' : issue.message,
+    ]);
+    return { valid: false as const, errors: pairs.map(pair => pair[1]), fields: Object.fromEntries(pairs) as Record<string, string> };
+}
+
 export function validateWeddingForm(input: unknown) {
     const normalized =
         input && typeof input === 'object' && !Array.isArray(input) ? { ...(input as Record<string, unknown>) } : input;
@@ -89,7 +96,7 @@ export function validateWeddingForm(input: unknown) {
         delete (normalized as Record<string, unknown>).brideName;
     }
     const result = weddingSchema.safeParse(normalized);
-    if (!result.success) return { valid: false as const, errors: result.error.issues.map((issue) => issue.message) };
+    if (!result.success) return fieldErrors(result.error);
     const data = structuredClone(result.data);
     if (!data.printBrideName) delete data.brideName;
     return { valid: true as const, data };
@@ -108,10 +115,10 @@ export function validatePosterForm(input: unknown, selectedSize?: string) {
     if (selectedSize) {
         const fields = posterSchema.omit({ posterSize: true }).safeParse(input);
         if (!fields.success)
-            return { valid: false as const, errors: fields.error.issues.map((issue) => issue.message) };
+            return fieldErrors(fields.error);
         return { valid: true as const, data: { ...fields.data, posterSize: selectedSize } };
     }
     const result = posterSchema.safeParse(input);
-    if (!result.success) return { valid: false as const, errors: result.error.issues.map((issue) => issue.message) };
+    if (!result.success) return fieldErrors(result.error);
     return { valid: true as const, data: structuredClone(result.data) };
 }

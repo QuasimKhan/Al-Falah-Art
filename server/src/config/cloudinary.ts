@@ -19,7 +19,7 @@ const fileFilter: multer.Options['fileFilter'] = (_req, file, callback) => {
 export const privateReferenceUpload = multer({
     storage: multer.memoryStorage(),
     fileFilter,
-    limits: { fileSize: 20 * 1024 * 1024, files: 5 },
+    limits: { fields: 40, parts: 45, fieldNameSize: 80, fieldSize: 128 * 1024, fileSize: 20 * 1024 * 1024, files: 5 },
 });
 export const catalogImageUpload = multer({
     storage: multer.memoryStorage(),
@@ -28,6 +28,6 @@ export const catalogImageUpload = multer({
             return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));
         callback(null, true);
     },
-    limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    limits: { fields: 40, parts: 45, fieldNameSize: 80, fieldSize: 128 * 1024, fileSize: 10 * 1024 * 1024, files: 1 },
 });
 export const privateCloudinary = cloudinary;

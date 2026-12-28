@@ -1,8 +1,13 @@
+import { localDate } from "../lib/orderMessages";
+import { useLabels } from "../lib/labels";
+import { carrierDestination } from "../../../shared/carrier.mjs";
+import { refreshViews } from "../lib/refresh";
+import { runCheckout } from "../lib/checkout";
 import { FilePicker, PrivateFile, type FileInfo } from "../components/ArtworkPreview";
 import { useLiveOrders } from "../lib/liveOrders";
 import { verifyCheckout } from "../lib/payment";
 import { PaymentSummary } from "../components/PaymentSummary";
-import { messageFor, stateLabel } from "../lib/studio";
+import { messageFor, stateLabel, useLanguage } from "../lib/studio";
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,31 +21,6 @@ import { ProductImage } from "../components/catalog/ProductImage";
 import { AccessDenied } from "../components/auth/AccessDenied";
 import { Loader2 } from "lucide-react";
 
-declare global {
-    interface Window {
-        Razorpay?: new (options: Record<string, unknown>) => {
-            open: () => void;
-            on: (event: string, callback: () => void) => void;
-        };
-    }
-}
-
-const orderStateLabels: Record<string, string> = {
-    PENDING_ADVANCE: "Order placed · advance due",
-    ARTWORK_REVIEW: "Artwork review",
-    DESIGNING: "Design in progress",
-    PROOF_SHARED: "Proof ready for review",
-    REVISION_REQUESTED: "Revision requested",
-    APPROVED_FOR_PRINT: "Proof approved",
-    PRINTING: "In press",
-    QUALITY_CHECK: "Quality check",
-    READY_FOR_PICKUP: "Ready for pickup",
-    READY_FOR_DISPATCH: "Ready to dispatch",
-    DISPATCHED: "Dispatched",
-    COMPLETED: "Completed",
-    CANCELLED: "Cancelled",
-};
-
 function OrderTimeline({
     order,
 }: {
@@ -50,12 +30,14 @@ function OrderTimeline({
         stateHistory?: Array<{ toState: string; occurredAt?: string; note?: string }>;
     };
 }) {
+    const tr = useLabels();
+    const { locale } = useLanguage();
     const history = order.stateHistory?.length
         ? order.stateHistory
         : [{ toState: order.state, occurredAt: order.createdAt }];
     return (
         <section className="rounded-xl border bg-white p-5 order-2">
-            <h2 className="font-serif text-xl">Order timeline</h2>
+            <h2 className="font-serif text-xl">{tr("Order timeline")}</h2>
             <ol className="mt-4 space-y-4">
                 {history.map(
                     (event: { toState: string; occurredAt?: string; note?: string }, index: number) => (
@@ -68,7 +50,7 @@ function OrderTimeline({
                             />
                             <div className="min-w-0">
                                 <p className="font-medium">
-                                    {orderStateLabels[event.toState] ?? stateLabel(event.toState)}
+                                    {stateLabel(event.toState, locale)}
                                 </p>
                                 {event.note && (
                                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-stone-600">
@@ -80,7 +62,7 @@ function OrderTimeline({
                                         className="mt-1 block text-xs text-stone-500"
                                         dateTime={event.occurredAt}
                                     >
-                                        {new Date(event.occurredAt).toLocaleString("en-IN")}
+                                        <bdi>{localDate(event.occurredAt, locale, true)}</bdi>
                                     </time>
                                 )}
                             </div>
@@ -93,9 +75,11 @@ function OrderTimeline({
 }
 
 export function CustomerOrderDetail() {
+    const tr = useLabels();
+    const { locale } = useLanguage();
     const { id = "" } = useParams();
     const queryClient = useQueryClient();
-    const { user, isAuthenticated, isLoading: authLoading } = useAuthStore();
+    const { user, isAuthenticated, session, isLoading: authLoading } = useAuthStore();
     useLiveOrders(isAuthenticated);
     const [comment, setComment] = useState("");
     const query = useQuery({
@@ -120,8 +104,7 @@ export function CustomerOrderDetail() {
             apiClient.patch(`/v1/orders/${id}/proofs/${proofId}/decision`, { decision: value, comment }),
         onSuccess: () => {
             setComment("");
-            void queryClient.invalidateQueries({ queryKey: ["order", user?.id, id] });
-            void queryClient.invalidateQueries({ queryKey: ["order-proofs", user?.id, id] });
+            void refreshViews(queryClient, "orders", user?.id);
         },
     });
     const [verifying, setVerifying] = useState("");
@@ -138,74 +121,46 @@ export function CustomerOrderDetail() {
             }),
         onSuccess: () => {
             void query.refetch();
-            void queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+            void refreshViews(queryClient, "orders", user?.id);
         },
     });
     const pay = async (purpose: "advance" | "balance") => {
         setNotice("");
         setPaying(true);
-        const scriptReady =
-            window.Razorpay ||
-            (await new Promise<boolean>((resolve) => {
-                const script = document.createElement("script");
-                script.src = "https://checkout.razorpay.com/v1/checkout.js";
-                script.onload = () => resolve(true);
-                script.onerror = () => resolve(false);
-                document.body.appendChild(script);
-            }));
-        if (!scriptReady || !window.Razorpay) {
-            setPaying(false);
-            setNotice("Payment checkout could not load. Try again.");
-            return;
-        }
-        let payment: { keyId: string; orderId: string; amount: number; currency: string };
         try {
-            payment = (
-                await apiClient.post(
-                    `/v1/orders/${id}/payments`,
-                    { purpose },
-                    {
+            setNotice(await runCheckout({
+                scope: [user?.id, id, purpose].join(":"),
+                name: query.data?.recordSnapshot?.shop?.shopName || tr("Print studio"),
+                description: `${tr(purpose)} · ${query.data?.orderNumber}`,
+                prepare: async () => {
+                    const latest = await query.refetch({ throwOnError: true });
+                    if (latest.data?.state !== query.data?.state || latest.data?.paymentReview ||
+                        latest.data?.verificationPending || latest.data?.paymentRetryAllowed === false ||
+                        !(latest.data?.balanceDue > 0) || latest.data?.balanceDue !== query.data?.balanceDue)
+                        throw Error("The payment status changed. Review the order before paying.");
+                    return (await apiClient.post(`/v1/orders/${id}/payments`, { purpose }, {
                         headers: { "Idempotency-Key": (attempt.current ||= crypto.randomUUID()) },
-                    },
-                )
-            ).data.data;
-        } catch (error) {
-            setPaying(false);
-            if ((error as { response?: { status: number } }).response?.status === 409) attempt.current = "";
-            const message = (error as { response?: { data?: { message?: string } } })?.response?.data
-                ?.message;
-            setNotice(message || "Payment checkout could not be started. Try again.");
-            return;
-        }
-        try {
-            const checkout = new window.Razorpay({
-                modal: { ondismiss: () => setPaying(false) },
-                key: payment.keyId,
-                order_id: payment.orderId,
-                amount: payment.amount,
-                currency: payment.currency,
-                name: query.data?.recordSnapshot?.shop?.shopName || "Print studio",
-                description: `${purpose} · ${query.data?.orderNumber}`,
-                theme: { color: "#7c2638" },
-                handler: async (response: Record<string, string>) => {
-                    setVerifying(query.data?.state);
-                    setNotice(await verifyCheckout(queryClient, ["order", user?.id, id], response));
-                    setVerifying("");
-                    setPaying(false);
-                    attempt.current = "";
+                    })).data.data;
                 },
-            });
-            checkout.on("payment.failed", () => {
-                setPaying(false);
-                attempt.current = "";
-                setNotice("Payment was not completed. Check your payment status before retrying.");
-            });
-            checkout.open();
-        } catch {
+                verify: async response => {
+                    setVerifying(query.data?.state);
+                    try {
+                        return await verifyCheckout(queryClient, ["order", user?.id, id], response);
+                    } finally {
+                        setVerifying("");
+                        attempt.current = "";
+                    }
+                },
+            }));
+        } catch (error) {
+            if ((error as { response?: { status: number } }).response?.status === 409) attempt.current = "";
+            setNotice(messageFor(error, "Payment checkout could not be started. Try again."));
+        } finally {
             setPaying(false);
-            setNotice("Unable to open checkout. Please try again.");
         }
     };
+    if (!user && session === "offline")
+        return <section className="p-6" role="status">{tr("Waiting for a connection to check your account.")}</section>;
     if (authLoading)
         return (
             <div role="status" className="flex min-h-[50vh] items-center justify-center text-[#7c2638]">
@@ -215,20 +170,16 @@ export function CustomerOrderDetail() {
     if (!isAuthenticated)
         return (
             <section className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-center justify-center px-5 py-12 text-center">
-                <h1 className="font-serif text-3xl text-[#332921]">Sign in to view this order</h1>
+                <h1 className="font-serif text-3xl text-[#332921]">{tr("Sign in to view this order")}</h1>
                 <p className="mt-3 text-sm leading-6 text-[#766a5e]">
-                    Use the Google account that placed the order to view its details, payment status, and
-                    proofs.
-                </p>
+                    {tr("Use the Google account that placed the order to view its details, payment status, and proofs.")}</p>
                 <a
                     className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-[#7c2638] px-5 text-sm font-semibold text-white"
                     href={googleSignInUrl(`/account/orders/${id}`)}
                 >
-                    Continue with Google
-                </a>
+                    {tr("Continue with Google")}</a>
                 <Link to="/account/orders" className="mt-4 text-sm font-medium text-[#7c2638] underline">
-                    All orders
-                </Link>
+                    {tr("All orders")}</Link>
             </section>
         );
     if (query.isLoading)
@@ -238,39 +189,35 @@ export function CustomerOrderDetail() {
                 className="flex min-h-[50vh] items-center justify-center gap-3 text-sm text-[#766a5e]"
             >
                 <Loader2 className="h-5 w-5 animate-spin text-[#7c2638]" />
-                Loading order…
-            </div>
+                {tr("Loading order…")}</div>
         );
     if (query.isError || !query.data) {
         const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
         if (status === 401)
             return (
                 <section className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-center justify-center px-5 py-12 text-center">
-                    <h1 className="font-serif text-3xl text-[#332921]">Sign in required</h1>
+                    <h1 className="font-serif text-3xl text-[#332921]">{tr("Sign in required")}</h1>
                     <p className="mt-3 text-sm leading-6 text-[#766a5e]">
-                        Your session has expired. Sign in with the Google account that placed this order.
-                    </p>
+                        {tr("Your session has expired. Sign in with the Google account that placed this order.")}</p>
                     <a
                         className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-[#7c2638] px-5 text-sm font-semibold text-white"
                         href={googleSignInUrl(`/account/orders/${id}`)}
                     >
-                        Continue with Google
-                    </a>
+                        {tr("Continue with Google")}</a>
                 </section>
             );
         if (status === 403 || status === 404 || (!query.isError && !query.data))
             return (
                 <AccessDenied
-                    title="Not authorized to view this order"
-                    message="This order is not linked to the signed-in account, or it is no longer available."
+                    title={tr("Not authorized to view this order")}
+                    message={tr("This order is not linked to the signed-in account, or it is no longer available.")}
                     backTo="/account/orders"
-                    backLabel="Back to my orders"
+                    backLabel={tr("Back to my orders")}
                 />
             );
         return (
             <p role="alert" className="mx-auto max-w-xl px-5 py-12 text-center text-sm text-[#9b293b]">
-                We couldn’t load this order. Please refresh and try again.
-            </p>
+                {tr("We couldn’t load this order. Please refresh and try again.")}</p>
         );
     }
     const order = query.data;
@@ -279,13 +226,13 @@ export function CustomerOrderDetail() {
         import.meta.env.VITE_SHOP_WHATSAPP || storefront.data?.shop?.phone || "",
         order.orderNumber,
         order.state,
-        "customer",
+        "customer", undefined, locale,
     );
     const balanceReady = order.state === "READY_FOR_PICKUP" || order.state === "READY_FOR_DISPATCH";
     return (
         <section className="mx-auto max-w-4xl flex flex-col gap-5 px-4 py-10">
             <Link to="/account/orders" className="text-sm text-[#7c2638] underline">
-                ← All orders
+                <span className="inline-block rtl:rotate-180" aria-hidden="true">←</span> {tr("All orders")}
             </Link>
             <header className="flex flex-col gap-4 rounded-xl bg-[#332721] p-5 text-white sm:flex-row sm:items-center sm:p-6">
                 {order.productSnapshot.imageUrl && (
@@ -296,17 +243,15 @@ export function CustomerOrderDetail() {
                     />
                 )}
                 <div className="min-w-0">
-                    <p className="text-sm text-[#d8b879]">{order.orderNumber}</p>
+                    <p className="text-sm text-[#d8b879]"><bdi dir="ltr">{order.orderNumber}</bdi></p>
                     <h1 className="mt-1 break-words font-serif text-2xl sm:text-3xl">
-                        {order.productSnapshot.productName}
+                        <bdi>{order.productSnapshot.productName}</bdi>
                     </h1>
                     <p className="mt-2">
-                        {orderStateLabels[order.state] ?? stateLabel(order.state)} · {order.quantity} copies
-                    </p>
+                        {stateLabel(order.state, locale)} · {order.quantity} {tr("copies")}</p>
                     {order.state === "CANCELLED" && (
                         <p className="mt-2 text-sm text-[#f3c8c8]">
-                            This order was cancelled and its inventory hold was released.
-                        </p>
+                            {tr("This order was cancelled and its inventory hold was released.")}</p>
                     )}
                     <Link
                         className="mt-3 inline-block underline"
@@ -317,20 +262,19 @@ export function CustomerOrderDetail() {
                             order.quantity
                         }
                     >
-                        Order this print again
-                    </Link>
+                        {tr("Order this print again")}</Link>
                 </div>
             </header>
 
-            {(verifying === order.state || order.verificationPending) &&
-                order.paymentSummary?.outstandingPaise > 0 && (
+            {order.reviewedCaptureRefunded && !order.paymentReview && (
+                <p role="status">{tr("The extra or unmatched payment was refunded. Check the remaining balance before paying.")}</p>
+            )}
+            {(verifying === order.state || order.verificationPending) && (
                     <p role="status">
-                        Waiting for payment verification. Status refreshes automatically. Contact the studio
-                        if this continues.
-                    </p>
+                        {tr("Waiting for payment verification. Status refreshes automatically. Contact the studio if this continues.")}</p>
                 )}
-            {notice && <p role="status">{notice}</p>}
-            {update.isError && <p role="alert">{messageFor(update.error)}</p>}
+            {notice && <p role="status">{tr(notice, "Check the order status before retrying.")}</p>}
+            {update.isError && <p role="alert">{tr(messageFor(update.error), "Check the form and try again.")}</p>}
             {order.state === "ARTWORK_CHANGES_REQUIRED" && (
                 <form
                     className="panel"
@@ -339,12 +283,11 @@ export function CustomerOrderDetail() {
                         update.mutate({ kind: "artwork", body: new FormData(e.currentTarget) });
                     }}
                 >
-                    <h2>Send corrected artwork</h2>
-                    {update.isPending && <progress max={100} value={progress} aria-label="Artwork upload" />}
+                    <h2>{tr("Send corrected artwork")}</h2>
+                    {update.isPending && <progress max={100} value={progress} aria-label={tr("Artwork upload")} />}
                     <p>{order.stateHistory.at(-1)?.note}</p>
                     <label>
-                        One PDF, JPG, PNG or WebP up to 20 MB
-                        <FilePicker
+                        {tr("One PDF, JPG, PNG or WebP up to 20 MiB")}<FilePicker
                             name="artwork"
                             type="file"
                             required
@@ -352,44 +295,37 @@ export function CustomerOrderDetail() {
                         />
                     </label>
                     <button className="primary" disabled={update.isPending}>
-                        Upload correction
-                    </button>
+                        {tr("Upload correction")}</button>
                 </form>
             )}
             {order.state === "REFUND_PENDING" && (
-                <p>Cancellation accepted. The studio will verify your refund with the payment provider.</p>
+                <p>{tr("Cancellation accepted. The studio will verify your refund with the payment provider.")}</p>
             )}
             {order.paymentReview && (
                 <p role="status">
-                    Your payment is under review. Please wait for the studio before paying again.
-                </p>
+                    {tr("Your payment is under review. Please wait for the studio before paying again.")}</p>
             )}
             {order.holdExpiresAt && (
-                <p>Stock reserved until {new Date(order.holdExpiresAt).toLocaleString("en-IN")}</p>
+                <p>{tr("Advance payment due by")} <bdi>{localDate(order.holdExpiresAt, locale, true)}</bdi></p>
             )}
             {order.checkoutActive && order.balanceDue > 0 && (
                 <p>
-                    Checkout started. If you already paid, wait for verification. Otherwise you can resume
-                    checkout below.
-                </p>
+                    {tr("Checkout started. If you already paid, wait for verification. Otherwise you can resume checkout below.")}</p>
             )}
 
             <section className={order.state === "PROOF_SHARED" ? "panel border-[#b88b58]" : "panel order-1"}>
-                <h2 className="font-serif text-xl">Design proofs</h2>
+                <h2 className="font-serif text-xl">{tr("Design proofs")}</h2>
                 {proofsQuery.isLoading && (
                     <p role="status" className="mt-3 text-sm text-stone-600">
-                        Loading proofs…
-                    </p>
+                        {tr("Loading proofs…")}</p>
                 )}
                 {proofsQuery.isError && (
                     <p role="alert" className="mt-3 text-sm text-red-700">
-                        Proofs could not be loaded. Refresh to try again.
-                    </p>
+                        {tr("Proofs could not be loaded. Refresh to try again.")}</p>
                 )}
                 {!proofsQuery.isLoading && !proofsQuery.isError && !proofsQuery.data?.length && (
                     <p className="mt-3 text-sm text-stone-600">
-                        The designer will add your proof here after the artwork review.
-                    </p>
+                        {tr("The designer will add your proof here after the artwork review.")}</p>
                 )}
                 <div className="mt-4 space-y-3">
                     {proofsQuery.data?.map(
@@ -405,8 +341,8 @@ export function CustomerOrderDetail() {
                             <article key={proof._id} className="rounded-lg border p-4">
                                 <div className="flex flex-wrap items-center justify-between gap-3">
                                     <p className="font-medium">
-                                        Proof version {proof.version} ·{" "}
-                                        {proof.customerDecision.replaceAll("_", " ")}
+                                        {tr("Proof version")} {proof.version} ·{" "}
+                                        {tr(proof.customerDecision.replaceAll("_", " "))}
                                     </p>
                                     <PrivateFile
                                         file={proof}
@@ -414,21 +350,20 @@ export function CustomerOrderDetail() {
                                     />
                                 </div>
                                 {proof.adminNote && (
-                                    <p className="mt-2 text-sm">Designer note: {proof.adminNote}</p>
+                                    <p className="mt-2 text-sm">{tr("Designer note:")} {proof.adminNote}</p>
                                 )}
                                 {proof.customerComment && (
-                                    <p className="mt-2 text-sm">Your note: {proof.customerComment}</p>
+                                    <p className="mt-2 text-sm">{tr("Your note:")} {proof.customerComment}</p>
                                 )}
                             </article>
                         ),
                     )}
                 </div>
-                {decision.isError && <p role="alert">{messageFor(decision.error)}</p>}
+                {decision.isError && <p role="alert">{tr(messageFor(decision.error), "Check the form and try again.")}</p>}
                 {latestProof?.customerDecision === "pending" && order.state === "PROOF_SHARED" && (
                     <div className="mt-5 space-y-3 border-t pt-4">
                         <label className="block text-sm font-medium">
-                            Revision notes (required to request changes)
-                            <textarea
+                            {tr("Revision notes (required to request changes)")}<textarea
                                 className="mt-1 min-h-24 w-full rounded border p-3"
                                 value={comment}
                                 onChange={(event) => setComment(event.target.value)}
@@ -446,8 +381,7 @@ export function CustomerOrderDetail() {
                                     })
                                 }
                             >
-                                Request changes
-                            </Button>
+                                {tr("Request changes")}</Button>
                             <label className="flex w-full gap-3 items-center">
                                 <input
                                     type="checkbox"
@@ -455,23 +389,21 @@ export function CustomerOrderDetail() {
                                     checked={checked === latestProof._id}
                                     onChange={(e) => setChecked(e.target.checked ? latestProof._id : "")}
                                 />
-                                I checked spelling, names, dates and layout on this version.
-                            </label>
+                                {tr("I checked spelling, names, dates and layout on this version.")}</label>
                             <Button
                                 disabled={decision.isPending || checked !== latestProof._id}
                                 onClick={() =>
                                     decision.mutate({ proofId: latestProof._id, decision: "approved" })
                                 }
                             >
-                                Approve for print
-                            </Button>
+                                {tr("Approve for print")}</Button>
                         </div>
                     </div>
                 )}
             </section>
             <div className="grid gap-5 sm:grid-cols-2">
                 <article className="rounded-xl border bg-white p-5">
-                    <h2 className="font-serif text-xl">Payment summary</h2>
+                    <h2 className="font-serif text-xl">{tr("Payment summary")}</h2>
                     <PaymentSummary order={order} />
                     {order.attachments?.map((file: FileInfo, i: number) => (
                         <PrivateFile key={i} file={file} path={"/v1/orders/" + id + "/attachments/" + i} />
@@ -485,11 +417,12 @@ export function CustomerOrderDetail() {
                                     paying ||
                                     order.verificationPending ||
                                     order.paymentReview ||
+                                    order.paymentRetryAllowed === false ||
                                     verifying === order.state
                                 }
                                 onClick={() => void pay("advance")}
                             >
-                                Pay advance securely · ₹{(order.priceSnapshot.advancePaise / 100).toFixed(2)}
+                                {tr("Pay advance securely")} · <bdi dir="ltr">₹{(order.priceSnapshot.advancePaise / 100).toFixed(2)}</bdi>
                             </Button>
                         )}
                     {balanceReady &&
@@ -500,31 +433,30 @@ export function CustomerOrderDetail() {
                                     paying ||
                                     order.verificationPending ||
                                     order.paymentReview ||
+                                    order.paymentRetryAllowed === false ||
                                     verifying === order.state
                                 }
                                 onClick={() => void pay("balance")}
                             >
-                                Pay outstanding balance
-                            </Button>
+                                {tr("Pay outstanding balance")}</Button>
                         )}
                 </article>
                 <article className="rounded-xl border bg-white p-5">
-                    <h2 className="font-serif text-xl">Delivery</h2>
+                    <h2 className="font-serif text-xl">{tr("Delivery")}</h2>
                     <p className="mt-3">
-                        {order.fulfillmentMode === "pickup" ? "Shop pickup" : "Courier delivery"}
+                        {order.fulfillmentMode === "pickup" ? tr("Shop pickup") : tr("Courier delivery")}
                     </p>
                     {order.deliveryTracking?.trackingNumber && (
                         <p className="mt-2 text-sm">
-                            {order.deliveryTracking.carrier}: {order.deliveryTracking.trackingNumber}
-                            {order.deliveryTracking.trackingUrl && (
+                            {order.deliveryTracking.carrier}: <bdi dir="ltr">{order.deliveryTracking.trackingNumber}</bdi>
+                            {carrierDestination(order.deliveryTracking.trackingUrl) && (
                                 <a
                                     className="ml-2 underline"
-                                    href={order.deliveryTracking.trackingUrl}
+                                    href={carrierDestination(order.deliveryTracking.trackingUrl) ?? undefined}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                 >
-                                    Track parcel
-                                </a>
+                                    {tr("Track parcel")}</a>
                             )}
                         </p>
                     )}
@@ -535,8 +467,7 @@ export function CustomerOrderDetail() {
                             target="_blank"
                             rel="noreferrer"
                         >
-                            Chat with the studio on WhatsApp
-                        </a>
+                            {tr("Chat with the studio on WhatsApp")}</a>
                     )}
                 </article>
             </div>
@@ -550,7 +481,7 @@ export function CustomerOrderDetail() {
                 "APPROVED_FOR_PRINT",
             ].includes(order.state) && (
                 <details className="panel">
-                    <summary>Request cancellation</summary>
+                    <summary>{tr("Request cancellation")}</summary>
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
@@ -561,20 +492,17 @@ export function CustomerOrderDetail() {
                         }}
                     >
                         <label>
-                            Tell the studio why you want to cancel
-                            <textarea name="note" required maxLength={1000} />
+                            {tr("Tell the studio why you want to cancel")}<textarea dir="auto" name="note" required maxLength={1000} />
                         </label>
                         <button className="secondary mt-3" disabled={update.isPending}>
-                            Stop production and request cancellation
-                        </button>
+                            {tr("Stop production and request cancellation")}</button>
                     </form>
                 </details>
             )}
             <OrderTimeline order={order} />
             {user && (
                 <p className="order-3 text-xs text-stone-500">
-                    Signed in as {user.email}. Order updates refresh automatically.
-                </p>
+                    {tr("Signed in as")} <bdi dir="ltr">{user.email}</bdi>{tr(". Order updates refresh automatically.")}</p>
             )}
         </section>
     );

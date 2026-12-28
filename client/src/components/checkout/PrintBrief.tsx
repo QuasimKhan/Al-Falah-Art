@@ -1,3 +1,4 @@
+import { useLabels } from "../../lib/labels";
 import { useLanguage, useWords } from "../../lib/studio";
 import { FormSchemaRenderer } from "../forms/FormSchemaRenderer";
 import type { CatalogProduct } from "../../lib/catalog";
@@ -13,13 +14,15 @@ export function PrintBrief({
     product,
     brief,
     set,
-    printReady,
+    printReady, issues,
 }: {
+    issues: Record<string, string>;
     printReady: boolean;
     product: CatalogProduct;
     brief: Brief;
     set: (value: Brief) => void;
 }) {
+    const tr = useLabels();
     const { copy, fields, directions } = brief;
     const { locale } = useLanguage();
     const t = useWords();
@@ -30,11 +33,13 @@ export function PrintBrief({
         const text = ["text", "textarea"].includes(type);
         const props = {
             id: key,
+            "aria-invalid": !!issues[key],
+            "aria-describedby": issues[key] ? key + "-error" : undefined,
             value: String(copy[key] ?? ""),
             required,
             dir: directions[key] || "auto",
             maxLength:
-                key === "venue" ? 2000 : key === "textContent" ? 20000 : type === "textarea" ? 8000 : 240,
+                key === "mainHeading" ? 500 : key === "venue" ? 2000 : key === "textContent" ? 20000 : type === "textarea" ? 8000 : 240,
             onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
                 update(key, e.target.value),
         };
@@ -42,7 +47,7 @@ export function PrintBrief({
             <div key={key} className="brief-input">
                 <div className="flex items-center justify-between gap-2">
                     <label htmlFor={key}>
-                        {label}
+                        {tr(label)}
                         {required ? " *" : ""}
                     </label>
                     {text && (
@@ -51,24 +56,27 @@ export function PrintBrief({
                             value={props.dir}
                             onChange={(e) => direction(key, e.target.value as Direction)}
                         >
-                            <option value="auto">Auto</option>
-                            <option value="rtl">RTL</option>
-                            <option value="ltr">LTR</option>
+                            <option value="auto">{tr("Auto")}</option>
+                            <option value="rtl">{tr("RTL")}</option>
+                            <option value="ltr">{tr("LTR")}</option>
                         </select>
                     )}
                 </div>
                 {type === "textarea" ? <textarea {...props} rows={3} /> : <input {...props} type={type} />}
+                {issues[key] && <p id={key + "-error"} role="alert">{tr(issues[key], "Check this field.")}</p>}
             </div>
         );
     };
     const select = (key: string, label: string, options: string[]) => (
         <label>
-            {label}
-            <select value={String(copy[key] || options[0])} onChange={(e) => update(key, e.target.value)}>
+            {tr(label)}
+            <select id={key} aria-invalid={!!issues[key]} aria-describedby={issues[key] ? key + "-error" : undefined}
+                value={String(copy[key] || options[0])} onChange={(e) => update(key, e.target.value)}>
                 {options.map((o) => (
-                    <option key={o}>{o}</option>
+                    <option key={o} value={o}>{tr(o)}</option>
                 ))}
             </select>
+            {issues[key] && <span id={key + "-error"} role="alert">{tr(issues[key], "Check this field.")}</span>}
         </label>
     );
     return (
@@ -106,7 +114,7 @@ export function PrintBrief({
                     {input("venue", t("Venue", "स्थान", "مقام"), "textarea")}
                     {select("rsvpWording", "RSVP", ["Muntazir", "Azeezan"])}
                     <details>
-                        <summary>Programme & family details</summary>
+                        <summary>{tr("Programme & family details")}</summary>
                         {["Barat", "Nikah", "Rukhsati", "Walima"].map((name) =>
                             input("program" + name + "Time", name, "time", false),
                         )}
@@ -125,9 +133,10 @@ export function PrintBrief({
             )}
             {Boolean(product.category.formSchema?.length) && (
                 <section className="panel">
-                    <h2>Print details</h2>
+                    <h2>{tr("Print details")}</h2>
                     <FormSchemaRenderer
                         fields={product.category.formSchema}
+                        errors={Object.fromEntries(product.category.formSchema.map(field => [field.key, issues["custom-" + field.key] && tr(issues["custom-" + field.key], "Check this field.")]))}
                         values={fields}
                         locale={locale}
                         version={product.category.formSchemaVersion}
@@ -147,6 +156,7 @@ export function CopyPreview({
     brief: Brief;
     personalization: Record<string, string>;
 }) {
+    const tr = useLabels();
     const t = useWords();
     if (
         !Object.values({ ...brief.copy, ...brief.fields, ...personalization }).some(
@@ -157,7 +167,7 @@ export function CopyPreview({
     return (
         <section className="panel">
             <h2>{t("Check your wording", "अपनी लिखावट जाँचें", "متن کی جانچ کریں")}</h2>
-            <p>Content preview only. You’ll receive a separate design proof for approval.</p>
+            <p>{tr("Content preview only. You’ll receive a separate design proof for approval.")}</p>
             <div className="paper-preview">
                 {Object.entries({ ...brief.copy, ...brief.fields, ...personalization }).map(
                     ([key, value]) =>

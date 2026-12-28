@@ -15,7 +15,10 @@ module.exports = async ({
     publishMilestones,
 }) => {
     const { Product, Order, Payment, EmailJob, Customer } = mongoose.models;
-    const api = (path, data) => request('admin/' + path, data, admin, 200, 'PUT');
+    const api = async (path, data) => {
+        const current = await request('admin/' + path, undefined, admin);
+        return request('admin/' + path, { expectedVersion: current.__v, ...data }, admin, 200, 'PUT');
+    };
     const category = await request('admin/catalog/categories', { name: 'Sign printing' }, admin, 201);
     const duplicate = await request('admin/catalog/categories', { name: 'Sign printing' }, admin, 201);
     assert.notEqual(category.slug, duplicate.slug);
@@ -94,6 +97,7 @@ module.exports = async ({
         emailOptIn: true,
         designSelection: { source: 'studio_request' },
         expectedRevision: quote.revision,
+        expectedTotalPaise: quote.totalPaise, expectedAdvancePaise: quote.advancePaise,
         shippingAddress: {
             recipientName: 'Test',
             phone: '9876543210',
@@ -108,6 +112,8 @@ module.exports = async ({
     await place(409);
     const refreshed = await request('orders/estimate', order);
     body.expectedRevision = refreshed.revision;
+    body.expectedTotalPaise = refreshed.totalPaise;
+    body.expectedAdvancePaise = refreshed.advancePaise;
     const sale = await place();
     const job = await Order.findById(sale.id);
     assert.equal(job.printChoice.ratePaise, 3000);
@@ -136,7 +142,9 @@ module.exports = async ({
     const exportUrl = url + '/api/v1/records/export?format=csv&id=' + sale.id;
     const report = await fetch(exportUrl, { headers: { cookie: 'jwt=' + admin.jwt } });
     assert.match(await report.text(), /'=1\+1/);
-    await request('records/' + sale.id + '/renew', {}, admin);
+    const renewal = { legacy: false, expectedVersion: (await Order.findById(sale.id)).__v };
+    await request('records/' + sale.id + '/renew', renewal, admin);
+    await request('records/' + sale.id + '/renew', renewal, admin, 409);
     await request(track, undefined, customer, 404);
     assert.equal((await fetch(url + '/api/v1/records/receipt/' + job.trackingToken)).status, 404);
     const create = provider.orders.create;
@@ -245,6 +253,7 @@ module.exports = async ({
         {
             ...posterOrder,
             expectedRevision: estimate.revision,
+            expectedTotalPaise: estimate.totalPaise, expectedAdvancePaise: estimate.advancePaise,
             contactName: 'Test Print',
             phone: '9876543210',
             designSelection: { source: 'studio_request' },

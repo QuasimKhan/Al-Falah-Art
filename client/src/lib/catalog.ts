@@ -1,81 +1,8 @@
 import type { CatalogPage } from "../../../shared/print";
 import { apiClient } from "./axios";
 
-export interface CatalogMetadata {
-    title: string;
-    description: string;
-    canonicalUrl: string;
-}
-
-export interface CatalogCategory {
-    localizedName?: Partial<Record<"hi" | "en" | "ur", string>>;
-    id: string;
-    slug: string;
-    name: string;
-    imageUrl?: string;
-    briefType?: "Wedding Card" | "Poster/Banner" | "General";
-    printFamily?: "card" | "poster_banner" | "custom_print" | "unclassified";
-    designSourcePolicy?:
-    | "admin_template_only"
-    | "template_or_customer_artwork"
-    | "studio_or_customer_artwork";
-    description?: string;
-    isActive?: boolean;
-    metadata: CatalogMetadata;
-}
-
-export interface PricingSlab {
-    minQty: number;
-    maxQty: number | null;
-    unitPricePaise: number;
-}
-
-export interface CatalogFormField {
-    key: string;
-    label: string | { en?: string; hi?: string; ur?: string };
-    type: "text" | "textarea" | "number" | "date" | "time" | "select" | "checkbox";
-    required?: boolean;
-    direction?: "auto" | "ltr" | "rtl";
-    options?: Array<{ value: string; label: string | { en?: string; hi?: string; ur?: string } }>;
-    minLength?: number;
-    maxLength?: number;
-    minimum?: number;
-    maximum?: number;
-}
-
-export interface CatalogProduct {
-    gallery?: string[];
-    printVariants?: import("../../../shared/print").PrintVariant[];
-    customSizing?: import("../../../shared/print").CustomSizing;
-    estimatedDays?: number;
-    localizedName?: CatalogCategory["localizedName"];
-    localizedDescription?: CatalogCategory["localizedName"];
-    id: string;
-    slug: string;
-    name: string;
-    description: string;
-    sizeLabel?: string;
-    imageUrl?: string;
-    isActive?: boolean;
-    designSourcePolicy?:
-    | "admin_template_only"
-    | "template_or_customer_artwork"
-    | "studio_or_customer_artwork";
-    printSpecificationOptions?: {
-        dimensions: Array<{ label: string; width: number; height: number; unit: "mm" | "cm" | "in" }>;
-        paperGsmOptions: number[];
-        finishes: string[];
-        bleedOptionsMm: number[];
-        minimumImageResolutionPx?: { width: number; height: number };
-    };
-    category: Pick<
-        CatalogCategory,
-        "id" | "slug" | "name" | "localizedName" | "briefType" | "designSourcePolicy"
-    > & { formSchemaVersion: number; formSchema: CatalogFormField[] };
-    variants?: Array<{ key: string; available: number }>;
-    pricingSlabs: PricingSlab[];
-    metadata: CatalogMetadata;
-}
+export type { CatalogCategory, CatalogProduct, PricingSlab, CatalogFormField, CatalogMetadata } from "../../../shared/print";
+import type { CatalogCategory, CatalogProduct, CatalogMetadata } from "../../../shared/print";
 
 export interface DesignSample {
     id: string;
@@ -105,6 +32,7 @@ export interface StorefrontContent {
         phone?: string;
         address?: string;
         ownerName?: string;
+        ownerIsFounder?: boolean;
         ownerExperienceYears?: number;
         email?: string;
         tagline?: string;
@@ -156,8 +84,9 @@ export async function getProductPage(input: {
     sort?: "name_asc" | "name_desc" | "newest";
     cursor?: string;
     limit?: number;
-}): Promise<CatalogProductPage> {
+}, signal?: AbortSignal): Promise<CatalogProductPage> {
     const response = await apiClient.get<ApiEnvelope<CatalogProduct[]>>("/v1/catalog/products", {
+        signal,
         params: {
             ...input,
             ...(input.sort === "name_asc" ? { sort: undefined } : {}),
@@ -177,9 +106,9 @@ export async function getProduct(slug: string) {
     return response.data.data;
 }
 
-export async function getSamples(category?: string) {
+export async function getSamples(category?: string, sample?: string) {
     const response = await apiClient.get<ApiEnvelope<DesignSample[]>>("/v1/catalog/samples", {
-        params: category ? { category } : undefined,
+        params: { category, sample },
     });
     return response.data.data;
 }

@@ -120,4 +120,5 @@ test('admin mutation middleware requires the matching user-bound CSRF cookie and
     middleware.requireCsrf(missingHeader, {} as Response, (error?: unknown) => { csrfError.value = error; });
     assert.ok(csrfError.value instanceof AppError);
     assert.equal(csrfError.value.statusCode, 403);
+    assert.equal((csrfError.value as AppError & { code: string }).code, 'CSRF_MISMATCH');
 });

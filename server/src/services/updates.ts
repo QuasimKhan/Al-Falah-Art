@@ -17,6 +17,7 @@ const milestones: Record<string, string> = {
     'Awaiting Payment': 'Design approved',
 };
 export function queueUpdate(job: IOrder | IEnquiry) {
+    if (job.$locals.reconcilingRefund) return;
     const modern = 'state' in job;
     const stage = modern ? job.state : job.status;
     let title = '';
@@ -25,8 +26,6 @@ export function queueUpdate(job: IOrder | IEnquiry) {
     else if (job.isModified('amountPaid') && job.amountPaid) title = 'Payment confirmed';
     else if (job.isModified(modern ? 'state' : 'status')) title = milestones[stage] ?? stage.replaceAll('_', ' ');
     if (!title) return;
-    job.queuedUpdates = [
-        ...(job.queuedUpdates ?? []),
-        { key: randomUUID(), title, paid: job.amountPaid ?? 0, due: job.balanceDue ?? 0 },
-    ];
+    job.queuedUpdates ??= [];
+    job.queuedUpdates.push({ key: randomUUID(), queuedAt: new Date(), title, paid: job.amountPaid ?? 0, due: job.balanceDue ?? 0 });
 }

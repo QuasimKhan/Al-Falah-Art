@@ -1,0 +1,12 @@
+{
+  "category": {
+    "name": "Cards", "slug": "cards", "formSchemaVersion": 3,
+    "localizedDescription": { "hi": "कार्ड", "ur": "کارڈ" },
+    "formSchema": [{ "key": "title", "type": "text", "label": { "en": "Title", "ur": "عنوان" } }]
+  },
+  "variant": {
+    "id": "blue", "stockKey": "blue", "reference": "blue", "label": "Blue",
+    "width": 6, "height": 4, "unit": "inch",
+    "tiers": [{ "minQty": 10, "maxQty": null, "unitPricePaise": 125 }]
+  }
+}

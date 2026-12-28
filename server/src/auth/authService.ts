@@ -2,17 +2,6 @@ import crypto from 'node:crypto';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { UserRole } from '../models/User';
 
-const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-
-export interface OAuthStateSession {
-    googleOAuthState?: {
-        value: string;
-        expiresAt: number;
-        returnTo?: string;
-    };
-    googleOAuthReturnTo?: string;
-}
-
 export interface AppTokenClaims extends JwtPayload {
     sub: string;
     role: UserRole;
@@ -29,35 +18,7 @@ export function isAllowlistedEmail(email: string, allowlist: readonly string[]):
     return allowlist.some((entry) => normalizeEmail(entry) === normalizedEmail);
 }
 
-export function normalizeClientReturnTo(value: unknown): string | undefined {
-    if (value === '/' || value === '/enquiry' || value === '/account/orders' || value === '/account/profile' || value === '/admin/login') return value;
-    if (typeof value === 'string' && /^\/account\/orders\/[a-f\d]{24}$/i.test(value)) return value;
-    return undefined;
-}
-
-export function createOAuthState(session: OAuthStateSession, now = Date.now(), returnTo?: unknown): string {
-    const value = crypto.randomBytes(32).toString('hex');
-    const safeReturnTo = normalizeClientReturnTo(returnTo);
-    session.googleOAuthState = {
-        value,
-        expiresAt: now + OAUTH_STATE_TTL_MS,
-        ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
-    };
-    return value;
-}
-
-export function consumeOAuthState(session: OAuthStateSession, returnedValue: unknown, now = Date.now()): boolean {
-    const savedState = session.googleOAuthState;
-    delete session.googleOAuthState;
-
-    if (!savedState || savedState.expiresAt < now || typeof returnedValue !== 'string') {
-        return false;
-    }
-
-    const expected = Buffer.from(savedState.value, 'utf8');
-    const received = Buffer.from(returnedValue, 'utf8');
-    return expected.length === received.length && crypto.timingSafeEqual(expected, received);
-}
+export { normalizeClientReturnTo } from '../../../shared/returnPath.mjs';
 
 export function signAppToken(userId: string, role: UserRole, secret: string): string {
     return jwt.sign({ role }, secret, {

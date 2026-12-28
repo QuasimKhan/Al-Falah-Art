@@ -1,3 +1,5 @@
+import { useLanguage } from "../../lib/studio";
+import { useLabels } from "../../lib/labels";
 import { useQuery } from "@tanstack/react-query";
 import { TicketPercent } from "lucide-react";
 import { formatRupees, getStorefrontContent } from "../../lib/catalog";
@@ -14,6 +16,8 @@ interface Props {
 }
 
 export function CheckoutCoupons({ code, input, subtotal, discount, change, apply, disabled }: Props) {
+    const tr = useLabels();
+    const { locale } = useLanguage();
     const t = useWords();
     const coupons = useQuery({
         queryKey: ["storefront-content"],
@@ -30,8 +34,7 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
             </legend>
             {coupons.isError && (
                 <button type="button" className="underline text-sm" onClick={() => void coupons.refetch()}>
-                    Could not load coupons. Retry
-                </button>
+                    {tr("Could not load coupons. Retry")}</button>
             )}
             {offers.length > 0 && (
                 <div className="grid gap-2 max-h-72 overflow-auto">
@@ -47,15 +50,14 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
                                         {offer.discountType === "percentage"
                                             ? offer.discountPercent + "%"
                                             : formatRupees(offer.discountPaise ?? 0)}{" "}
-                                        off
-                                        {offer.maximumDiscountPaise
-                                            ? " up to " + formatRupees(offer.maximumDiscountPaise)
+                                        {tr("off")} {offer.maximumDiscountPaise
+                                            ? " " + tr("up to") + " " + formatRupees(offer.maximumDiscountPaise)
                                             : ""}
                                     </div>
                                     <small>
-                                        {min ? "Min. " + formatRupees(min) + " · " : ""}Ends{" "}
+                                        {min ? tr("Minimum") + " " + formatRupees(min) + " · " : ""}{tr("Ends")}{" "}
                                         {new Date(Date.parse(offer.validUntil) - 1).toLocaleDateString(
-                                            "en-IN",
+                                            locale + "-IN",
                                             {
                                                 day: "numeric",
                                                 month: "short",
@@ -66,14 +68,13 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
                                     </small>
                                     {short && (
                                         <small className="block">
-                                            Add {formatRupees(min - subtotal)} in prints to qualify
-                                        </small>
+                                            {tr("Add")} <bdi dir="ltr">{formatRupees(min - subtotal)}</bdi> {tr("in prints to qualify")}</small>
                                     )}
                                 </div>
                                 <button
                                     className="min-h-11 px-2 font-semibold text-[#79253a] disabled:text-stone-500"
                                     type="button"
-                                    aria-label={(active ? "Remove " : "Apply ") + offer.code}
+                                    aria-label={(active ? tr("Remove ") : tr("Apply ")) + offer.code}
                                     disabled={short && !active}
                                     onClick={() => apply(active ? "" : offer.code)}
                                 >
@@ -112,7 +113,7 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
             </div>
             {code && discount !== undefined && (
                 <p role="status" className="text-sm">
-                    Applied {code}. You save {formatRupees(discount)}.
+                    {tr("Applied")} <bdi dir="ltr">{code}</bdi>{tr(". You save")} <bdi dir="ltr">{formatRupees(discount)}</bdi>.
                 </p>
             )}
         </fieldset>

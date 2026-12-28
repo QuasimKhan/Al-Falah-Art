@@ -1,3 +1,4 @@
+import { useLabels } from "../../lib/labels";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { SizeChoice } from "../../../../shared/print";
 export function SizePicker({
@@ -9,15 +10,17 @@ export function SizePicker({
     choice: SizeChoice;
     change: (v: SizeChoice) => void;
 }) {
+    const tr = useLabels();
     const rows = product.printVariants ?? [];
     const rules = product.customSizing;
     const selected = rows.find((v) => v.id === choice.variantId);
     const width = choice.width ?? selected?.width ?? 0,
         height = choice.height ?? selected?.height ?? 0;
+    const invalidPrecision = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) > 1e-6;
     const scale = Math.max(width, height, 1);
     return (
         <fieldset className="space-y-4">
-            <legend className="font-semibold">Choose size and material</legend>
+            <legend className="font-semibold">{tr("Choose size and material")}</legend>
             <div className="grid gap-2 sm:grid-cols-2">
                 {rows.map((v) => (
                     <button
@@ -60,33 +63,36 @@ export function SizePicker({
                                 )
                             }
                         />{" "}
-                        Enter custom dimensions
-                    </label>
+                        {tr("Enter custom dimensions")}</label>
                     {choice.width !== undefined && (
                         <>
                             <p className="text-sm">
-                                Width {rules.minWidth}–{rules.maxWidth} inches · Height {rules.minHeight}–
-                                {rules.maxHeight} inches.{" "}
+                                {tr("Width")} {rules.minWidth}–{rules.maxWidth} {tr("inches · Height")} {rules.minHeight}–
+                                {rules.maxHeight} {tr("inches.")}{" "}
                                 {rules.method === "area"
-                                    ? "Priced per square foot."
-                                    : "Priced by the smallest sheet that fits."}
+                                    ? tr("Priced per square foot.")
+                                    : tr("Priced by the smallest matching sheet with a rate for your quantity.")}
                             </p>
+                            {(invalidPrecision(width) || invalidPrecision(height)) && (
+                                <p role="alert">{tr("Use at most two decimal places for each dimension.")}</p>
+                            )}
                             <div className="grid grid-cols-3 gap-2">
                                 {(["width", "height"] as const).map((k) => (
                                     <label key={k}>
-                                        {k === "width" ? "Width" : "Height"}
-                                        <input
+                                        {k === "width" ? tr("Width") : tr("Height")}
+                                        <input dir="ltr"
                                             type="number"
                                             required
                                             min={
-                                                (k === "width" ? rules.minWidth : rules.minHeight) /
-                                                (choice.unit === "ft" ? 12 : 1)
+                                                Math.ceil((k === "width" ? rules.minWidth : rules.minHeight) * 100 /
+                                                    (choice.unit === "ft" ? 12 : 1) - 1e-8) / 100
                                             }
                                             max={
                                                 (k === "width" ? rules.maxWidth : rules.maxHeight) /
                                                 (choice.unit === "ft" ? 12 : 1)
                                             }
-                                            step="any"
+                                            step="0.01"
+                                            aria-invalid={invalidPrecision(choice[k] ?? 0)}
                                             value={choice[k] || ""}
                                             onChange={(e) =>
                                                 change({ ...choice, [k]: Number(e.target.value) })
@@ -95,15 +101,14 @@ export function SizePicker({
                                     </label>
                                 ))}
                                 <label>
-                                    Unit
-                                    <select
+                                    {tr("Unit")}<select
                                         value={choice.unit}
                                         onChange={(e) =>
                                             change({ ...choice, unit: e.target.value as "ft" | "inch" })
                                         }
                                     >
-                                        <option value="inch">inches</option>
-                                        <option value="ft">feet</option>
+                                        <option value="inch">{tr("inches")}</option>
+                                        <option value="ft">{tr("feet")}</option>
                                     </select>
                                 </label>
                             </div>

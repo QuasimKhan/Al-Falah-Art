@@ -1,3 +1,9 @@
+import { adminOptions } from "../../lib/adminPages";
+import { stockName, stockPlan } from "../../../../shared/stockKeys.mjs";
+import { MAX_TIERS, tierIssue } from "../../../../shared/tiers.mjs";
+import { rupeesToPaise } from "../../lib/paise.js";
+import { changeInheritance, editLabel, hasLabel, labelText } from "./questionLabels";
+import { useCatalogSave } from "./useCatalogSave";
 import { ProductImage } from "../catalog/ProductImage";
 import { useState } from "react";
 import type { PrintVariant, CustomSizing } from "../../../../shared/print";
@@ -6,6 +12,7 @@ import { apiClient } from "../../lib/axios";
 import { messageFor } from "../../lib/studio";
 
 export interface Setup {
+    __v: number;
     _id: string;
     imageUrl?: string;
     gallery?: string[];
@@ -34,12 +41,16 @@ const limits: CustomSizing = {
     maxHeight: 48,
     rotate: true,
 };
+function productPhotos(product: Setup) {
+    return product.gallery?.length ? product.gallery : product.imageUrl ? [product.imageUrl] : [];
+}
+
 export function VariantEditor({ product, refresh }: { product: Setup; refresh: () => Promise<unknown> }) {
+    const catalogSave = useCatalogSave();
+    const [baseline, setBaseline] = useState(product);
     const [rows, set] = useState(product.variants ?? []);
     const [days, setDays] = useState(String(product.estimatedDays ?? ""));
-    const [photos, setPhotos] = useState(
-        product.gallery?.length ? product.gallery : product.imageUrl ? [product.imageUrl] : [],
-    );
+    const [photos, setPhotos] = useState(() => productPhotos(product));
     const [rules, configure] = useState(product.customSizing);
     const [fields, setFields] = useState(product.formSchema);
     const [busy, wait] = useState(false);
@@ -56,7 +67,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                     !["image/png", "image/jpeg", "image/webp"].includes(f.type),
             )
         )
-            return notice("Choose up to 12 photos, at most 10 MB each.");
+            return notice("Choose up to 12 photos, at most 10 MiB each.");
         wait(true);
         try {
             for (const file of files) {
@@ -81,6 +92,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
     return (
         <details className="col-span-full rounded-xl border p-3 min-w-0">
             <summary className="cursor-pointer py-2 font-medium">Photos, sizes, prices and questions</summary>
+            {catalogSave.dialog}
             <form
                 className="setup-form space-y-4"
                 onInvalidCapture={(event) => {
@@ -90,12 +102,36 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                 onSubmit={async (e) => {
                     e.preventDefault();
                     if (busy) return;
+                    if (fields?.some(field => !hasLabel(field)))
+                        return notice("Enter each question in at least one language.");
+                    for (const row of rows) {
+                        const source = row.sharedRatesFrom ? rows.find(r => r.id === row.sharedRatesFrom) : row;
+                        if (!source || source.sharedRatesFrom) return notice("Choose a direct price list for " + row.label);
+                        const issue = tierIssue(source.tiers);
+                        if (issue) return notice(row.label + " · " + issue.message);
+                    }
                     if (rules && !rows.length) return notice("Add a size or material to set custom rates.");
                     wait(true);
                     try {
-                        await apiClient.put("/v1/admin/catalog/products/" + product._id, {
+                        const sizes = rows.map(row => ({ ...row, stockKey: stockName(row.stockKey) }));
+                        let stockMoves;
+                        if (JSON.stringify(baseline.variants ?? []) !== JSON.stringify(sizes)) {
+                            const inventory: { variantKey: string; onHandQuantity: number; reservedQuantity: number }[] =
+                                await adminOptions(apiClient, "/v1/admin/inventory", { productId: product._id });
+                            const plan = stockPlan(baseline.variants ?? [], sizes, inventory);
+                            if (plan.affected.some(item => item.reservedQuantity > 0))
+                                return notice("Finish or release existing reservations before changing stock names.");
+                            if (plan.moves.length) {
+                                const summary = plan.moves.map(move => move.from + " → " + move.to + " · " + move.quantity + " units");
+                                if (!confirm(["Transfer these stock counts when saving?", ...summary].join("\n"))) return;
+                                stockMoves = plan.moves;
+                            }
+                        }
+                        const original = { ...baseline, gallery: productPhotos(baseline), variants: baseline.variants ?? [] };
+                        const { record, message } = await catalogSave.save<Setup>("/v1/admin/catalog/products/" + product._id, original, {
                             gallery: photos,
-                            variants: rows.map((row) => {
+                            stockMoves,
+                            variants: sizes.map((row) => {
                                 const shared = rows.find((item) => item.id === row.sharedRatesFrom);
                                 return shared ? { ...row, tiers: shared.tiers } : row;
                             }),
@@ -103,8 +139,14 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                             estimatedDays: days === "" ? null : Number(days),
                             formSchema: fields ?? null,
                         });
+                        setBaseline(record);
+                        set(record.variants ?? []);
+                        setPhotos(productPhotos(record));
+                        setDays(String(record.estimatedDays ?? ""));
+                        configure(record.customSizing ?? undefined);
+                        setFields(record.formSchema ?? undefined);
                         await refresh();
-                        notice("Product options saved.");
+                        notice(message === "Changes saved." ? "Product options saved." : message);
                     } catch (e) {
                         notice(messageFor(e, "Check the fields and try again."));
                     } finally {
@@ -112,6 +154,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                     }
                 }}
             >
+                <p className="text-sm">Choose Save product options to apply changes to preparation time, photos, questions, sizes and prices.</p>
                 <label>
                     Usually ready in how many days?
                     <input
@@ -184,7 +227,11 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                         Customer questions
                         <select
                             value={fields ? "own" : "inherit"}
-                            onChange={(e) => setFields(e.target.value === "own" ? [] : undefined)}
+                            onChange={(e) => setFields(changeInheritance(
+                                fields,
+                                e.target.value === "inherit",
+                                () => confirm("Discard the product questions and use the category questions instead?"),
+                            ))}
                         >
                             <option value="inherit">Use category questions</option>
                             <option value="own">Use only the questions below</option>
@@ -192,21 +239,24 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                     </label>
                     {fields?.map((f, i) => (
                         <div className="flex flex-wrap gap-2" key={f.key}>
-                            <label>
-                                Question
-                                <input
-                                    required
-                                    dir="auto"
-                                    value={typeof f.label === "string" ? f.label : f.label.en}
-                                    onChange={(e) =>
-                                        setFields(
-                                            fields.map((x) =>
-                                                x === f ? { ...x, label: e.target.value } : x,
-                                            ),
-                                        )
-                                    }
-                                />
-                            </label>
+                            <fieldset className="grid w-full gap-2 sm:grid-cols-3">
+                                <legend>Question {i + 1} · Enter at least one language</legend>
+                                {(["en", "hi", "ur"] as const).map(language => (
+                                    <label key={language}>
+                                        {{ en: "English", hi: "हिन्दी", ur: "اردو" }[language]}
+                                        <input
+                                            lang={language}
+                                            dir={language === "ur" ? "rtl" : "ltr"}
+                                            maxLength={typeof f.label === "string" && language === "en" ? 160 : 1000}
+                                            value={labelText(f, language)}
+                                            onChange={event => setFields(fields.map(item =>
+                                                item === f ? editLabel(item, language, event.target.value) : item,
+                                            ))}
+                                        />
+                                    </label>
+                                ))}
+                                {!hasLabel(f) && <p role="alert">Enter a question in at least one language.</p>}
+                            </fieldset>
                             <label>
                                 <input
                                     type="checkbox"
@@ -418,11 +468,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                                                                           ...t,
                                                                           [k]:
                                                                               k === "unitPricePaise"
-                                                                                  ? Math.round(
-                                                                                        e.target
-                                                                                            .valueAsNumber *
-                                                                                            100,
-                                                                                    )
+                                                                                  ? rupeesToPaise(e.target.valueAsNumber)
                                                                                   : e.target.value
                                                                                     ? Number(e.target.value)
                                                                                     : null,
@@ -446,10 +492,13 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                                         )}
                                     </div>
                                 ))}
+                            {!v.sharedRatesFrom && tierIssue(v.tiers) && (
+                                <p role="alert" className="col-span-full text-red-800">{tierIssue(v.tiers)?.message}</p>
+                            )}
                             {!v.sharedRatesFrom && (
                                 <button
                                     type="button"
-                                    disabled={v.tiers.length >= 10}
+                                    disabled={v.tiers.length >= MAX_TIERS}
                                     onClick={() => {
                                         const last = v.tiers.at(-1);
                                         const next = last ? (last.maxQty ?? last.minQty) + 1 : 1;

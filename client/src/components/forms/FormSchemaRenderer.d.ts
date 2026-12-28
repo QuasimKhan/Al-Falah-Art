@@ -28,3 +28,6 @@ export declare function FormSchemaRenderer(props: {
     directionOverrides?: Record<string, "auto" | "ltr" | "rtl">;
     onDirectionChange?: (key: string, direction: "auto" | "ltr" | "rtl") => void;
 }): ReactElement;
+export declare function compatibleAnswers(previous: FormFieldDefinition[], current: FormFieldDefinition[],
+    answers: Record<string, unknown>): Record<string, unknown>;
+export function focusIssue(form: HTMLFormElement | null, issues: Record<string, string>): void;

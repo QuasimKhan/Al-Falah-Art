@@ -1,41 +1,66 @@
+import { callLink, chatLink } from "../../lib/whatsapp";
+import { refreshViews } from "../../lib/refresh";
+import { confirmedTrackingLink, contactRecipient, orderContact, type ContactJob } from "../../lib/orderContact";
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient, apiBase } from "../../lib/axios";
-import { messageFor, stateLabel } from "../../lib/studio";
-import { formatRupees } from "../../lib/catalog";
+import { messageFor, type Locale } from "../../lib/studio";
+import { orderMessage } from "../../lib/orderMessages";
 const base = apiBase + "/v1/records/export?";
-export function ExportPanel({ state, payment }: { state: string; payment: string }) {
-    const [from, start] = useState(""),
-        [to, end] = useState("");
-    const url = base + new URLSearchParams({ state, payment, from, to });
+export function ExportPanel({ state, payment, q, legacy = false }: {
+    state: string; payment: string; q: string; legacy?: boolean;
+}) {
+    const [from, start] = useState("");
+    const [to, end] = useState("");
+    const [all, setAll] = useState(false);
+    const [open, setOpen] = useState(false);
+    const scope = all ? "all" : legacy ? "enquiries" : "orders";
+    const input = new URLSearchParams({ scope, from, to, ...(!all && { state, payment, q }) }).toString();
+    const invalid = !!from && !!to && from > to;
+    const preview = useQuery({
+        queryKey: ["admin-export", input],
+        enabled: open && !invalid,
+        queryFn: async ({ signal }) => (await apiClient.get("/v1/records/export?" + input + "&preview=1", { signal }))
+            .data.data as { count: number; selection: string; overLimit: boolean },
+        staleTime: 0, retry: false,
+    });
     return (
-        <details className="panel">
+        <details className="panel" onToggle={event => setOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer">Download order history</summary>
-            <p>
-                Uses the selected queue and payment filters, across all pages. Dates use Indian time. Limit
-                500 orders.
-            </p>
+            <label>Include
+                <select value={all ? "all" : "current"} onChange={event => setAll(event.target.value === "all")}>
+                    <option value="current">Current {legacy ? "enquiry" : "order"} results · all pages</option>
+                    <option value="all">All history · orders and legacy enquiries</option>
+                </select>
+            </label>
+            <p>{all ? "Ignores search, stage and payment filters." :
+                [q && "Search “" + q + "”", state || "All stages", payment || "Any payment"].filter(Boolean).join(" · ")}</p>
+            <p>Created dates in Indian time. Up to 500 records.</p>
             <div className="flex flex-wrap items-end gap-3">
-                <label>
-                    From
-                    <input type="date" value={from} onChange={(e) => start(e.target.value)} />
-                </label>
-                <label>
-                    Through
-                    <input type="date" min={from} value={to} onChange={(e) => end(e.target.value)} />
-                </label>
-                <a href={url + "&format=pdf"} className="secondary" target="_blank" rel="noreferrer">
-                    Download PDF
-                </a>
-                <a href={url + "&format=csv"} className="secondary" target="_blank" rel="noreferrer">
-                    Download CSV
-                </a>
+                <label>From<input type="date" value={from} onChange={e => start(e.target.value)} /></label>
+                <label>Through<input type="date" min={from} value={to} onChange={e => end(e.target.value)} /></label>
+                <button type="button" className="secondary" disabled={invalid || preview.isFetching}
+                    onClick={() => void preview.refetch()}>Refresh preview</button>
             </div>
+            {invalid ? <p role="alert">Choose an end date on or after the start date.</p>
+                : preview.isError ? <p role="alert">{messageFor(preview.error)}</p>
+                : !preview.data || preview.isFetching ? <p role="status">Counting records…</p>
+                : preview.data.overLimit ? <p role="alert">More than 500 records. Choose a shorter range.</p>
+                : !preview.data.count ? <p role="status">No matching records.</p>
+                : <div className="work-actions">
+                    <p role="status">{preview.data.count} matching records</p>
+                    {["print", "pdf", "csv"].map(format =>
+                        <a key={format} href={base + input + "&selection=" + preview.data.selection + "&format=" + format}
+                            className="secondary" target="_blank" rel="noreferrer">
+                            {format === "print" ? "Print" : "Download " + format.toUpperCase()}
+                        </a>)}
+                </div>}
         </details>
     );
 }
-type Job = {
+type Job = ContactJob & {
     legacy?: boolean;
+    paymentReview?: boolean;
     _id: string;
     __v: number;
     trackingToken: string;
@@ -44,50 +69,64 @@ type Job = {
     fulfillmentMode: string;
     estimatedReadyDate?: string;
     estimatedDeliveryDate?: string;
-    customerId?: { phone?: string };
     paymentSummary: { outstandingPaise: number };
 };
 export function ContactActions({ job }: { job: Job }) {
-    const [lang, setLang] = useState("en"),
-        [notice, say] = useState("");
+    const recipient = contactRecipient(job);
+    const identity = JSON.stringify([job._id, orderContact(job), job.customerId, job.trackingToken]);
+    return <ContactPanel key={identity} job={job} {...recipient} />;
+}
+
+function ContactPanel({ job, phone, conflict }: { job: Job; phone: string; conflict: boolean }) {
+    const [confirmed, setConfirmed] = useState(false);
+    const [lang, setLang] = useState<Locale>("en"),
+        [notice, say] = useState<string | null>("");
     const cache = useQueryClient();
-    const raw = (job.customerId?.phone || "").replace(/[^0-9]/g, "").replace(/^0/, "");
-    const phone = /^[0-9]{10,15}$/.test(raw) ? (raw.length === 10 ? "91" : "") + raw : "";
-    const link = job.trackingToken ? location.origin + "/track/" + encodeURIComponent(job.trackingToken) : "";
-    const info = [
-        job.orderNumber,
-        stateLabel(job.state),
-        formatRupees(job.paymentSummary.outstandingPaise),
-        job.estimatedDeliveryDate || job.estimatedReadyDate || "—",
-    ];
-    const labels =
-        lang === "hi"
-            ? ["नमस्ते! ऑर्डर", "स्थिति", "बाकी", "अनुमानित तारीख"]
-            : lang === "ur"
-              ? ["السلام علیکم! آرڈر", "حالت", "بقایا", "متوقع تاریخ"]
-              : ["Salaam! Order", "Status", "Remaining", "Estimated date"];
-    const text = labels
-        .map((v, i) => v + " " + info[i])
-        .concat(link)
-        .join("\n");
+    const renew = useMutation({
+        mutationFn: () => apiClient.post("/v1/records/" + job._id + "/renew", {
+            legacy: Boolean(job.legacy), expectedVersion: job.__v ?? 0,
+        }),
+        onSettled: async () => {
+            await cache.cancelQueries({ queryKey: job.legacy ? ["admin-enquiry", job._id] : ["admin-orders"] });
+            await refreshViews(cache, "orders");
+        },
+    });
+    const link = confirmedTrackingLink(job, confirmed && renew.isIdle, location.origin);
+    const text = orderMessage({
+        orderNumber: job.orderNumber, status: job.state, role: "admin", locale: lang, link,
+        paymentReview: Boolean(job.paymentReview), outstandingPaise: job.paymentSummary.outstandingPaise,
+        date: job.estimatedDeliveryDate || job.estimatedReadyDate,
+    });
     return (
         <details className="my-3">
             <summary className="cursor-pointer py-2 font-semibold">Contact, dates and records</summary>
+            {phone ? (
+                <>
+                    {conflict && <p role="alert">The current customer profile differs from this order. Check the original recipient before sharing.</p>}
+                    <label className="flex gap-2 items-center my-2">
+                        <input type="checkbox" checked={confirmed} onChange={(event) => {
+                            setConfirmed(event.target.checked);
+                            say("");
+                        }} />
+                        <span>Confirm recipient for <bdi>{job.orderNumber}</bdi> — <bdi>{orderContact(job)?.name}</bdi> <bdi>+{phone}</bdi></span>
+                    </label>
+                </>
+            ) : <p>No valid phone number saved on this order. Verify the original contact before sharing.</p>}
             <div className="work-actions">
-                <select aria-label="Message language" value={lang} onChange={(e) => setLang(e.target.value)}>
+                <select aria-label="Message language" value={lang} onChange={(e) => setLang(e.target.value as Locale)}>
                     <option value="en">English</option>
                     <option value="hi">हिन्दी</option>
                     <option value="ur">اردو</option>
                 </select>
-                {phone ? (
+                {confirmed && phone && (
                     <>
-                        <a className="secondary" href={"tel:+" + phone}>
+                        <a className="secondary" href={callLink("+" + phone)}>
                             Call
                         </a>
-                        {link && (
+                        {renew.isIdle && (
                             <a
                                 className="secondary"
-                                href={"https://wa.me/" + phone + "?text=" + encodeURIComponent(text)}
+                                href={chatLink("+" + phone, text)}
                                 target="_blank"
                                 rel="noreferrer"
                             >
@@ -95,10 +134,8 @@ export function ContactActions({ job }: { job: Job }) {
                             </a>
                         )}
                     </>
-                ) : (
-                    <span>No valid phone number</span>
                 )}
-                {link ? (
+                {link && (
                     <button
                         className="secondary"
                         onClick={async () => {
@@ -106,19 +143,30 @@ export function ContactActions({ job }: { job: Job }) {
                                 await navigator.clipboard.writeText(link);
                                 say("Copied");
                             } catch {
-                                say(link);
+                                say(null);
                             }
                         }}
                     >
                         Copy tracking link
                     </button>
-                ) : (
-                    <span>Tracking link unavailable</span>
                 )}
-                <a className="secondary" href={base + "id=" + job._id + "&format=pdf"}>
+                {!job.trackingToken && <span>Tracking link unavailable</span>}
+                <button type="button" className="secondary" disabled={renew.isPending || renew.isSuccess}
+                    onClick={() => {
+                        if (!window.confirm("Renew the link for " + job.orderNumber +
+                            "? All previous tracking and receipt links will stop working immediately. No message will be sent.")) return;
+                        setConfirmed(false);
+                        say("");
+                        renew.mutate();
+                    }}>
+                    {renew.isPending ? "Renewing…" : "Renew tracking link"}
+                </button>
+                {renew.isError && <p role="alert">{messageFor(renew.error)} Refresh before sharing a link.</p>}
+                {renew.isSuccess && <p role="status">Link renewed. Refresh this record before sharing again.</p>}
+                <a className="secondary" href={base + "scope=" + (job.legacy ? "enquiries" : "orders") + "&id=" + job._id + "&format=pdf"}>
                     Order PDF
                 </a>
-                <a className="secondary" href={base + "id=" + job._id + "&format=csv"}>
+                <a className="secondary" href={base + "scope=" + (job.legacy ? "enquiries" : "orders") + "&id=" + job._id + "&format=csv"}>
                     CSV
                 </a>
             </div>
@@ -155,9 +203,7 @@ export function ContactActions({ job }: { job: Job }) {
                         } catch (err) {
                             say(messageFor(err));
                         }
-                        void cache.invalidateQueries({
-                            queryKey: job.legacy ? ["admin-enquiry", job._id] : ["admin-orders"],
-                        });
+                        void refreshViews(cache, "orders");
                     }}
                 >
                     <label>
@@ -183,7 +229,7 @@ export function ContactActions({ job }: { job: Job }) {
                 </form>
             )}
             <p className="break-all select-all" role="status">
-                {notice}
+                {notice ?? link}
             </p>
         </details>
     );

@@ -96,7 +96,7 @@
     height: 5px;
     background: linear-gradient(#bc8d56, #bc8d56) center/100% 1px no-repeat;
 }
-.home-page :is(h1, h2, h3, .category-showcase strong, .studio-person bdi) {
+.home-page :is(h1, h2, h3:where(:not(.card-title)), .category-showcase strong, .studio-person bdi) {
     font-family: var(--font-serif);
     letter-spacing: -0.035em;
     font-weight: 600;
@@ -267,6 +267,11 @@
     grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
     gap: 1.5rem;
 }
+@media (min-width: 880px) {
+    .print-section .product-grid:has(> :nth-child(3):last-child) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
 .print-process {
     background: #4a1e29;
     color: #fff7ef;
@@ -309,14 +314,21 @@
 .print-process a {
     display: inline-flex;
     align-items: center;
-    padding: 12px 3px;
+    justify-content: center;
+    max-width: 100%;
+    min-height: 48px;
+    padding: 12px 20px;
     gap: 10px;
-    font-size: 14px;
-    border-top: 1px solid #dcb78066;
+    border-radius: 999px;
+    font: 600 15px/1.5 var(--font-sans);
+    color: #4a1e29;
+    background: #fff3dc;
+    overflow-wrap: anywhere;
 }
-.print-process a:hover {
-    color: #f3c985;
-}
+.print-process a svg { flex: none; }
+.print-process a:hover { background: #ffe3b8; }
+.print-process a:active { background: #f4ce98; }
+.print-process a:focus-visible { outline: 3px solid #fff3dc; outline-offset: 4px; }
 .studio-team h2 {
     font-family: var(--font-serif);
     font-size: clamp(1.65rem, 4vw, 2.3rem);
@@ -390,12 +402,12 @@
     max-height: 360px;
 }
 .home-page:is([lang="ur"], [lang="hi"])
-    :is(h1, h2, h3, em, strong, .print-kicker, .studio-person bdi) {
+    :is(h1, h2, h3:where(:not(.card-title)), em, strong, .print-kicker, .studio-person bdi) {
     letter-spacing: 0;
     font-style: normal;
     line-height: 1.45;
 }
-.home-page:is([lang="ur"], [lang="hi"]) :is(h1, h2, h3) {
+.home-page:is([lang="ur"], [lang="hi"]) :is(h1, h2, h3:where(:not(.card-title))) {
     font-size: clamp(24px, 5vw, 36px);
 }
 .home-page:is([lang="ur"], [lang="hi"]) h1 {
@@ -410,7 +422,7 @@
         li,
         h1,
         h2,
-        h3,
+        h3:where(:not(.card-title)),
         em,
         strong,
         bdi,

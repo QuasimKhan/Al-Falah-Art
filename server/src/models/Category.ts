@@ -70,6 +70,7 @@ CategorySchema.pre('validate', function (this: ICategory) {
     }
 });
 
+CategorySchema.index({ createdAt: -1, _id: -1 });
 const Category = mongoose.model<ICategory>('Category', CategorySchema);
 export default Category;
 

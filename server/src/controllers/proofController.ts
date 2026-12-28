@@ -1,3 +1,5 @@
+import { linkAssets } from '../services/assetLifecycle';
+import { proofView } from '../services/orderViews';
 import { lockOrder } from '../services/orderLocks';
 import { cleanupPrivateArtworkAssets, uploadPrivateArtwork } from '../services/privateAssets';
 import type { Request, Response, NextFunction } from 'express';
@@ -16,7 +18,7 @@ export async function uploadOrderProof(req: Request, res: Response, next: NextFu
     let createdProof: { id: string; version: number } | undefined;
     try {
         if (!file) throw new AppError('Choose a PDF, PNG, or JPG proof file', 400);
-        const uploaded = (asset = await uploadPrivateArtwork(file));
+        const uploaded = (asset = await uploadPrivateArtwork(file, req.user!._id));
         const session = await mongoose.startSession();
         try {
             await session.withTransaction(async () => {
@@ -39,6 +41,7 @@ export async function uploadOrderProof(req: Request, res: Response, next: NextFu
                             .session(session)
                     )?.version ?? 0;
                 const mimeType = file.mimetype as 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+                await linkAssets([uploaded.publicId], req.user!._id, session);
                 const [proof] = await Proof.create(
                     [
                         {
@@ -134,7 +137,7 @@ export async function listOrderProofs(req: Request, res: Response, next: NextFun
         const order = await Order.findOne(filter).select('_id');
         if (!order) throw new AppError('Order not found', 404);
         const proofs = await Proof.find({ orderId: order._id }).sort({ version: -1 }).lean();
-        res.json({ success: true, data: proofs.map(({ storageKey: _key, ...proof }) => proof) });
+        res.json({ success: true, data: proofs.map(proofView) });
     } catch (error) {
         next(error);
     }

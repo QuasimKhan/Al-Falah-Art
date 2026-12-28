@@ -1,3 +1,7 @@
+import { localDate, stateLabel } from "../lib/orderMessages";
+import { useLanguage } from "../lib/studio";
+import { useLabels } from "../lib/labels";
+import { rupeesToPaise } from "../lib/paise.js";
 import { apiBase } from "../lib/axios";
 import { formatRupees } from "../lib/catalog";
 
@@ -9,6 +13,8 @@ type RecordSummary = {
     estimatedDeliveryDate?: string;
     printChoice?: { label: string; basis: string };
     paymentStatus?: string;
+    paymentReview?: boolean;
+    waivedPaise?: number;
     amountPaid?: number;
     balanceDue?: number;
     paymentSummary?: { settledPaise: number; outstandingPaise: number };
@@ -25,22 +31,24 @@ type RecordSummary = {
     }[];
 };
 export function PaymentSummary({ order }: { order: RecordSummary }) {
+    const tr = useLabels();
+    const { locale } = useLanguage();
     const closed = ["CANCELLED", "REFUNDED", "REFUND_PENDING", "REFUND PENDING", "Cancelled"].includes(order.state || order.status || "");
     const pickup = order.fulfillmentMode === "pickup" || order.deliveryMode === "Pickup";
     const charge =
         order.priceSnapshot?.deliveryChargePaise ??
-        Math.round((order.pricingSnapshot?.deliveryCharge ?? 0) * 100);
+        rupeesToPaise(order.pricingSnapshot?.deliveryCharge ?? 0);
     const total =
-        order.priceSnapshot?.totalPaise ?? Math.round((order.pricingSnapshot?.totalPayable ?? 0) * 100);
+        order.priceSnapshot?.totalPaise ?? rupeesToPaise(order.pricingSnapshot?.totalPayable ?? 0);
     const paid = order.amountPaid ?? order.paymentSummary?.settledPaise ?? 0;
     const due = order.balanceDue ?? order.paymentSummary?.outstandingPaise ?? Math.max(0, total - paid);
     return (
         <section
             className="my-3 min-w-0 rounded-xl bg-stone-50 p-3 text-sm text-stone-800"
-            aria-label="Payment summary"
+            aria-label={tr("Payment summary")}
         >
             <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span>{pickup ? "Shop Pickup: Free (₹0)" : "Home Delivery · " + formatRupees(charge)}</span>
+                <span>{pickup ? tr("Shop Pickup: Free (₹0)") : <>{tr("Home Delivery")} · <bdi dir="ltr">{formatRupees(charge)}</bdi></>}</span>
                 <strong
                     className={
                         "rounded-full px-3 py-1 " +
@@ -49,14 +57,17 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
                             : "bg-amber-100 text-amber-950")
                     }
                 >
-                    {closed ? (order.state || order.status)?.replaceAll("_"," ") : order.paymentStatus || "Checking payment"}
+                    {closed ? stateLabel(order.state || order.status || "", locale) : tr(order.paymentStatus || "Checking payment")}
                 </strong>
             </div>
+            {order.paymentReview && <p role="alert">{tr("Payment under review. Do not pay or collect again.")}</p>}
             <dl className="flex flex-wrap justify-between gap-2 py-3 tabular-nums">
-                {Object.entries({ Total: total, Paid: paid, Remaining: due }).map(([label, value]) => (
+                {Object.entries({ Total: total, Paid: paid,
+                    ...(order.waivedPaise ? { Waived: order.waivedPaise } : {}),
+                    [order.paymentReview ? tr("Under review") : tr("Remaining")]: due }).map(([label, value]) => (
                     <div key={label}>
-                        <dt>{label}</dt>
-                        <dd className="font-semibold">{formatRupees(value)}</dd>
+                        <dt>{tr(label)}</dt>
+                        <dd className="font-semibold"><bdi dir="ltr">{formatRupees(value)}</bdi></dd>
                     </div>
                 ))}
             </dl>
@@ -67,24 +78,24 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
             )}
             {!closed && order.estimatedReadyDate && (
                 <p>
-                    Ready by {order.estimatedReadyDate}
-                    {order.estimatedDeliveryDate && " · Delivery by " + order.estimatedDeliveryDate}
+                    {tr("Ready by")} <bdi>{localDate(order.estimatedReadyDate, locale)}</bdi>
+                    {order.estimatedDeliveryDate && <> · {tr("Delivery by")} <bdi>{localDate(order.estimatedDeliveryDate, locale)}</bdi></>}
                 </p>
             )}
             <details>
                 <summary className="cursor-pointer py-2">
-                    Transaction History ({order.transactionHistory?.length ?? 0})
+                    {tr("Transaction History (")} {order.transactionHistory?.length ?? 0})
                 </summary>
                 {order.transactionHistory?.map((p, i) => (
                     <div className="border-t py-2 break-all" key={i}>
                         <strong>
-                            {formatRupees(p.amountPaise)} · {p.status}
+                            <bdi dir="ltr">{formatRupees(p.amountPaise)}</bdi> · {tr(p.status.toLowerCase())}
                         </strong>{" "}
                         · {p.method}
                         <br />
-                        {p.reference}
+                        <bdi dir="ltr">{p.reference}</bdi>
                         <br />
-                        {new Date(p.at).toLocaleString("en-IN")}
+                        <bdi>{localDate(p.at, locale, true)}</bdi>
                     </div>
                 ))}
             </details>
@@ -94,6 +105,7 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
 }
 
 export function ReceiptLinks({ token }: { token: string }) {
+    const tr = useLabels();
     const url =
         apiBase +
         "/v1/records/receipt/" +
@@ -101,11 +113,9 @@ export function ReceiptLinks({ token }: { token: string }) {
     return (
         <div className="flex flex-wrap gap-3 underline my-2">
             <a target="_blank" rel="noreferrer" href={url}>
-                View &amp; print receipt
-            </a>
+                {tr("View & print receipt")}</a>
             <a target="_blank" rel="noreferrer" href={url + "?format=pdf"}>
-                Download PDF
-            </a>
+                {tr("Download PDF")}</a>
         </div>
     );
 }

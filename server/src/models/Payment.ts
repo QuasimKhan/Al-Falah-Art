@@ -4,11 +4,36 @@ export type PaymentStatus = 'pending' | 'verified' | 'failed' | 'refunded' | 'Pe
 export type PaymentPurpose = 'advance' | 'balance' | 'delivery' | 'full';
 export type OfflinePaymentMethod = 'cash' | 'upi' | 'card' | 'bank_transfer';
 
+export interface Reversal {
+    refundId: string;
+    amountPaise: number;
+    at: Date;
+    outcome: 'review' | 'waive' | 'recollect' | 'cancellation';
+    decidedBy?: mongoose.Types.ObjectId;
+    decidedAt?: Date;
+    reason?: string;
+}
+
+const ReversalSchema = new Schema<Reversal>({
+    refundId: { type: String, required: true, immutable: true },
+    amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
+    at: { type: Date, required: true, immutable: true },
+    outcome: { type: String, required: true, enum: ['review', 'waive', 'recollect', 'cancellation'] },
+    decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    decidedAt: Date,
+    reason: { type: String, maxlength: 500 },
+}, { _id: false });
+
 export interface IPayment extends Document {
     createdAt: Date;
     verificationPending?: boolean;
+    debitClaim?: 'checking' | 'review' | 'refunded';
     leaseUntil?: Date;
     checkAfter?: Date;
+    pollClaim?: string;
+    pollUntil?: Date;
+    pollFailures?: number;
+    pollError?: 'refund' | 'capture';
     orderId?: mongoose.Types.ObjectId;
     enquiryId?: mongoose.Types.ObjectId;
     userId?: mongoose.Types.ObjectId;
@@ -29,6 +54,10 @@ export interface IPayment extends Document {
     method?: 'razorpay' | OfflinePaymentMethod;
     verifiedAt?: Date;
     refundedAt?: Date;
+    reversals?: Reversal[];
+    refundIssue?: string;
+    refundSignals?: string[];
+    refundCheckAfter?: Date;
     expiresAt?: Date;
     recordedBy?: mongoose.Types.ObjectId;
 }
@@ -36,8 +65,10 @@ export interface IPayment extends Document {
 const PaymentSchema = new Schema<IPayment>(
     {
         verificationPending: Boolean,
+        debitClaim: { type: String, enum: ['checking', 'review', 'refunded'] },
         leaseUntil: Date,
         checkAfter: Date,
+        pollClaim: String, pollUntil: Date, pollFailures: Number, pollError: String,
         orderId: { type: Schema.Types.ObjectId, ref: 'Order', immutable: true },
         enquiryId: { type: Schema.Types.ObjectId, ref: 'Enquiry', immutable: true },
         userId: { type: Schema.Types.ObjectId, ref: 'User', immutable: true },
@@ -62,12 +93,18 @@ const PaymentSchema = new Schema<IPayment>(
         method: { type: String, enum: ['razorpay', 'cash', 'upi', 'card', 'bank_transfer'] },
         verifiedAt: { type: Date },
         refundedAt: Date,
+        reversals: { type: [ReversalSchema], default: undefined },
+        refundIssue: String,
+        refundSignals: { type: [String], default: undefined },
+        refundCheckAfter: Date,
         expiresAt: { type: Date },
         recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     },
     { timestamps: true },
 );
 
+PaymentSchema.index({ 'reversals.refundId': 1 }, { unique: true, sparse: true });
+PaymentSchema.index({ refundCheckAfter: 1, status: 1 });
 PaymentSchema.index({ orderId: 1, status: 1, createdAt: -1 });
 PaymentSchema.index({ enquiryId: 1, status: 1, createdAt: -1 });
 PaymentSchema.index(
@@ -101,9 +138,10 @@ PaymentSchema.index(
     },
 );
 PaymentSchema.index({ status: 1, checkAfter: 1 });
+PaymentSchema.index({ debitClaim: 1, checkAfter: 1 }, { sparse: true });
 PaymentSchema.pre('validate', function (this: IPayment) {
-    if (!this.orderId && !this.enquiryId) {
-        this.invalidate('orderId', 'A payment must reference an order or a legacy enquiry');
+    if (Boolean(this.orderId) === Boolean(this.enquiryId)) {
+        this.invalidate('orderId', 'A payment must reference exactly one order or legacy enquiry');
     }
     if (this.amountPaise === undefined && this.amount === undefined) {
         this.invalidate('amountPaise', 'A payment amount is required');

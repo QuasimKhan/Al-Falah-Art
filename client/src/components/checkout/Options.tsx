@@ -1,3 +1,4 @@
+import { useLabels } from "../../lib/labels";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { PrintOptions } from "../../../../shared/print";
 import { formatRupees } from "../../lib/catalog";
@@ -11,18 +12,19 @@ export function Options({
     value: PrintOptions;
     update: (options: PrintOptions) => void;
 }) {
+    const tr = useLabels();
     const options = product.printSpecificationOptions;
     if (!options) return null;
     const field = (key: keyof PrintOptions, title: string, values: (number | string)[]) =>
         values?.length ? (
             <label>
-                {title}
+                {tr(title)}
                 <select
                     required
                     value={value[key]}
                     onChange={(e) => update({ ...value, [key]: e.target.value })}
                 >
-                    <option value="">Choose {title.toLowerCase()}</option>
+                    <option value="">{tr("Choose")} {tr(title)}</option>
                     {values.map((v) => (
                         <option key={v} value={v}>
                             {v}
@@ -42,8 +44,7 @@ export function Options({
             {field("finish", "Finish", options.finishes)}
             {field("bleedMm", "Bleed (mm)", options.bleedOptionsMm)}
             <label>
-                Margin notes (optional)
-                <input
+                {tr("Margin notes (optional)")}<input dir="auto"
                     maxLength={2000}
                     value={value.marginNotes}
                     onChange={(e) => update({ ...value, marginNotes: e.target.value })}
@@ -53,16 +54,16 @@ export function Options({
     );
 }
 export function PriceTiers({ product }: { product: CatalogProduct }) {
+    const tr = useLabels();
     return (
         <details>
-            <summary>Quantity pricing</summary>
+            <summary>{tr("Quantity pricing")}</summary>
             {product.pricingSlabs.map((s) => (
                 <div className="price-row" key={s.minQty}>
                     <span>
                         {s.minQty}
-                        {s.maxQty ? "–" + s.maxQty : "+"} copies
-                    </span>
-                    <strong>{formatRupees(s.unitPricePaise)} each</strong>
+                        {s.maxQty ? "–" + s.maxQty : "+"} {tr("copies")}</span>
+                    <strong><bdi dir="ltr">{formatRupees(s.unitPricePaise)}</bdi> {tr("each")}</strong>
                 </div>
             ))}
         </details>

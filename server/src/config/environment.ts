@@ -4,10 +4,42 @@ const optionalText = z.string().trim().min(1).optional();
 const optionalMail=z.preprocess(x=>typeof x==='string'&&!x.trim()?undefined:x,optionalText);
 const optionalPort = z.coerce.number().int().min(1).max(65535).optional();
 
+const origin = z.string().url().refine(raw => {
+    try {
+        const parsed = new URL(raw);
+        return ['http:', 'https:'].includes(parsed.protocol) &&
+            (raw === parsed.origin || raw === parsed.origin + '/');
+    } catch { return false; }
+}, 'use a canonical HTTP or HTTPS origin without a path').transform(raw => new URL(raw).origin);
+
+export const requestLimits = z.object({
+    catalog: z.number().int().positive().default(360),
+    estimate: z.number().int().positive().default(90),
+    signIn: z.number().int().positive().default(12),
+    callback: z.number().int().positive().default(60),
+    tracking: z.number().int().positive().default(120),
+    checkout: z.number().int().positive().default(20),
+    verify: z.number().int().positive().default(60),
+    receipt: z.number().int().positive().default(60),
+    export: z.number().int().positive().default(10),
+    upload: z.number().int().positive().default(20),
+    stream: z.number().int().positive().default(30),
+    read: z.number().int().positive().default(300),
+    write: z.number().int().positive().default(90),
+}).strict();
+
 const environmentSchema = z.object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    REQUESTS_PER_MINUTE: z.preprocess(raw => {
+        if (typeof raw !== 'string') return raw;
+        try { return JSON.parse(raw); } catch { return null; }
+    }, requestLimits.prefault({})),
+    BASE_QUOTE_COMPAT_UNTIL: z.iso.datetime().optional(),
+    SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
+    UPLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
-    CLIENT_URL: z.string().url().default('http://localhost:5173').transform(url => url.replace(/\/+$/, '')),
+    CLIENT_URL: origin.default('http://localhost:5173'),
+    PUBLIC_API_ORIGIN: origin.optional(),
     MONGO_URI: z.string().trim().regex(/^mongodb(?:\+srv)?:\/\//, 'must be a MongoDB connection URI'),
     JWT_SECRET: z.string().min(32, 'must contain at least 32 characters'),
     CSRF_SECRET: z.string().min(32, 'must contain at least 32 characters').optional(),
@@ -35,6 +67,16 @@ const environmentSchema = z.object({
     SMTP_PASSWORD: optionalMail,
     SMTP_FROM: optionalMail,
 }).superRefine((value, context) => {
+    const production = value.NODE_ENV === 'production';
+    const api = value.PUBLIC_API_ORIGIN ?? (production ? value.CLIENT_URL : 'http://localhost:' + value.PORT);
+    for (const [field, raw] of Object.entries({ CLIENT_URL: value.CLIENT_URL, PUBLIC_API_ORIGIN: api })) {
+        if (!URL.canParse(raw)) continue;
+        const url = new URL(raw);
+        if (production && (url.protocol !== 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+            context.addIssue({ code: 'custom', path: [field], message: 'a public HTTPS origin is required' });
+    }
+    if (value.GOOGLE_CALLBACK_URL && value.GOOGLE_CALLBACK_URL !== api + '/api/v1/auth/google/callback')
+        context.addIssue({ code: 'custom', path: ['GOOGLE_CALLBACK_URL'], message: 'must match the external API origin and /api/v1/auth/google/callback exactly' });
     const credentialGroups: Array<[string, Array<keyof typeof value>]> = [
         ['Google OAuth', ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_CALLBACK_URL', 'OAUTH_SESSION_SECRET']],
         ['Cloudinary', ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']],
@@ -67,7 +109,7 @@ const environmentSchema = z.object({
             context.addIssue({
                 code: 'custom',
                 path: ['ADMIN_EMAIL_ALLOWLIST'],
-                message: `contains an invalid email address: ${email}`,
+                message: 'contains an invalid email address',
             });
         }
     }
@@ -81,6 +123,7 @@ const environmentSchema = z.object({
 });
 
 export type ServerEnvironment = z.infer<typeof environmentSchema> & {
+    apiOrigin: string;
     adminEmails: string[];
     csrfSecret: string;
 };
@@ -96,6 +139,8 @@ export function parseServerEnvironment(source: NodeJS.ProcessEnv | Record<string
 
     return {
         ...result.data,
+        apiOrigin: result.data.PUBLIC_API_ORIGIN ?? (result.data.NODE_ENV === 'production'
+            ? result.data.CLIENT_URL : 'http://localhost:' + result.data.PORT),
         adminEmails: result.data.ADMIN_EMAIL_ALLOWLIST
             .split(',')
             .map((email) => email.trim().toLowerCase())

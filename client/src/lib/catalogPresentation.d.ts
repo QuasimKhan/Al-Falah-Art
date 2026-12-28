@@ -19,3 +19,4 @@ export declare function startingPrint(product: CatalogProduct): {
     stockKey: string;
     variantId?: string;
 } | undefined;
+export function distinctProducts(pages: { items: CatalogProduct[] }[]): CatalogProduct[];

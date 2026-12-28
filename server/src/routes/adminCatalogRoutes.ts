@@ -1,3 +1,4 @@
+import { uploadSlot } from '../middlewares/capacity';
 import { Router } from 'express';
 import {
     adminCategoryHandlers,
@@ -17,8 +18,8 @@ import { uploadCatalogImage } from '../controllers/adminCatalogController';
 
 const router = Router();
 router.use(protectAdmin);
-router.post('/catalog/uploads', requireCsrf, catalogImageUpload.single('image'), uploadCatalogImage);
-router.post('/catalog/templates/upload', requireCsrf, privateReferenceUpload.single('template'), uploadDesignTemplateAsset);
+router.post('/catalog/uploads', requireCsrf, uploadSlot, catalogImageUpload.single('image'), uploadCatalogImage);
+router.post('/catalog/templates/upload', requireCsrf, uploadSlot, privateReferenceUpload.single('template'), uploadDesignTemplateAsset);
 
 function mountCrud(path: string, handlers: typeof adminCategoryHandlers) {
     router.get(path, handlers.list);

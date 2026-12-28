@@ -1,6 +1,7 @@
-const DRAFT_KEY = "al-falah:order-draft:v1";
-const ORDER_TYPES = new Set(["Wedding Card", "Poster/Banner", "General"]);
-const DELIVERY_MODES = new Set(["Pickup", "Delivery"]);
+import { hasStock } from "./catalogPresentation.js";
+
+const prefix = "al-falah:resume:";
+const ttl = 10 * 60 * 1000;
 
 export function getOrderDraftStorage() {
     try {
@@ -12,57 +13,71 @@ export function getOrderDraftStorage() {
     }
 }
 
-function cleanText(value, maxLength = 120) {
-    return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+function clean(value) {
+    const { productId, variant, source, deliveryMode, offerCode, quantity, formVersion, policy, revision,
+        choice, options: { dimensionLabel, paperGsm, finish, bleedMm } } = value;
+    if (![productId, variant, source, offerCode, policy, revision, dimensionLabel, paperGsm, finish, bleedMm]
+        .every(item => typeof item === "string" && item.length <= 256)
+        || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(formVersion)
+        || !["Delivery", "Pickup"].includes(deliveryMode)) throw Error("Invalid print choices");
+    let size;
+    if (choice) {
+        const { variantId, width, height, unit } = choice;
+        if (typeof variantId !== "string" || (width != null || height != null || unit != null)
+            && !(Number.isFinite(width) && Number.isFinite(height) && ["ft", "inch"].includes(unit))) {
+            throw Error("Invalid size");
+        }
+        size = { variantId, width, height, unit };
+    }
+    return { productId, variant, source, deliveryMode, offerCode, quantity, formVersion, policy, revision,
+        choice: size, options: { dimensionLabel, paperGsm, finish, bleedMm, marginNotes: "" } };
 }
 
-export function createOrderDraft(values, resumeToDetails = false) {
-    const quantity = Number(values.quantity);
-    return {
-        version: 1,
-        type: ORDER_TYPES.has(values.type) ? values.type : "Wedding Card",
-        productId: cleanText(values.productId, 100),
-        designId: cleanText(values.designId, 100),
-        quantity:
-            Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 100,
-        deliveryMode: DELIVERY_MODES.has(values.deliveryMode)
-            ? values.deliveryMode
-            : "Pickup",
-        offerCode: cleanText(values.offerCode, 32),
-        resumeToDetails: Boolean(resumeToDetails),
+export function saveOrderDraft(storage, values) {
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join("");
+    try {
+        storage?.setItem(prefix + nonce, JSON.stringify({ created: Date.now(), draft: clean(values) }));
+    } catch { /* The return can still open the product and explain the missing draft. */ }
+    return nonce;
+}
+
+// Reading must be pure for React strict mode. Delete in the mounting effect.
+export function readOrderDraft(storage, params) {
+    const nonce = params.get("resume");
+    if (!/^[a-f0-9]{32}$/.test(nonce) || params.get("auth") !== "signed-in" || params.has("quantity")) return null;
+    try {
+        const { created, draft } = JSON.parse(storage?.getItem(prefix + nonce));
+        const age = Date.now() - created;
+        if (!Number.isSafeInteger(created) || age < 0 || age >= ttl || draft.productId !== params.get("productId")) return null;
+        return clean(draft);
+    } catch { return null; }
+}
+
+export function clearOrderDraft(storage, nonce) {
+    try {
+        if (/^[a-f0-9]{32}$/.test(nonce)) storage?.removeItem(prefix + nonce);
+    } catch { /* Optional browser storage. */ }
+}
+
+export function eligibleDraft(draft, product) {
+    const policy = product.designSourcePolicy || product.category.designSourcePolicy;
+    const sources = {
+        studio_or_customer_artwork: ["studio_request", "customer_artwork"],
+        template_or_customer_artwork: ["admin_template", "customer_artwork"],
+        admin_template_only: ["admin_template"],
     };
-}
-
-export function saveOrderDraft(storage, values, resumeToDetails = false) {
-    if (!storage) return false;
-    try {
-        storage.setItem(
-            DRAFT_KEY,
-            JSON.stringify(createOrderDraft(values, resumeToDetails)),
-        );
-        return true;
-    } catch {
-        return false;
+    if (!draft || draft.productId !== product.id || draft.formVersion !== product.category.formSchemaVersion
+        || policy !== draft.policy || !sources[policy]?.includes(draft.source)) return null;
+    const size = product.printVariants?.find(v => v.id === draft.choice?.variantId);
+    if ((product.printVariants?.length || draft.choice) && !size) return null;
+    if (!hasStock(product, size?.stockKey ?? draft.variant, draft.quantity)) return null;
+    if (!size) {
+        const spec = product.printSpecificationOptions ?? {};
+        const options = { dimensionLabel: spec.dimensions?.map(d => d.label), paperGsm: spec.paperGsmOptions,
+            finish: spec.finishes, bleedMm: spec.bleedOptionsMm };
+        for (const [key, values] of Object.entries(options)) {
+            if (values?.length ? !values.map(String).includes(draft.options[key]) : draft.options[key]) return null;
+        }
     }
-}
-
-export function readOrderDraft(storage) {
-    if (!storage) return null;
-    try {
-        const raw = storage.getItem(DRAFT_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || parsed.version !== 1) return null;
-        return createOrderDraft(parsed, parsed.resumeToDetails);
-    } catch {
-        return null;
-    }
-}
-
-export function clearOrderDraft(storage) {
-    try {
-        storage?.removeItem(DRAFT_KEY);
-    } catch {
-        // Storage can be disabled by the browser; the current form remains usable.
-    }
+    return draft;
 }

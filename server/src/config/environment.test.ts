@@ -74,3 +74,22 @@ test('normalizes the administrator allowlist', () => {
 
     assert.deepEqual(result.adminEmails, ['owner@example.com', 'staff@example.com']);
 });
+
+test('validates the public origin, external callback and split-host configuration as one profile', () => {
+    const callback = '/api/v1/auth/google/callback';
+    const google = { GOOGLE_CLIENT_ID: 'google', GOOGLE_CLIENT_SECRET: 'fixture', OAUTH_SESSION_SECRET: 'a'.repeat(32) };
+    const local = { ...validEnvironment, ...google, GOOGLE_CALLBACK_URL: 'http://localhost:5000' + callback };
+    assert.equal(parseServerEnvironment(local).apiOrigin, 'http://localhost:5000');
+    const prod = { ...local, NODE_ENV: 'production', CLIENT_URL: 'https://shop.example.org',
+        GOOGLE_CALLBACK_URL: 'https://shop.example.org' + callback, ADMIN_EMAIL_ALLOWLIST: 'staff@example.org',
+        CLOUDINARY_CLOUD_NAME: 'a', CLOUDINARY_API_KEY: 'a', CLOUDINARY_API_SECRET: 'a',
+        RAZORPAY_KEY_ID: 'a', RAZORPAY_KEY_SECRET: 'a', RAZORPAY_WEBHOOK_SECRET: 'a' };
+    assert.equal(parseServerEnvironment(prod).apiOrigin, prod.CLIENT_URL);
+    const separate = { ...prod, PUBLIC_API_ORIGIN: 'https://api.example.net' };
+    assert.throws(() => parseServerEnvironment(separate), /GOOGLE_CALLBACK_URL/);
+    assert.equal(parseServerEnvironment({ ...separate, GOOGLE_CALLBACK_URL: separate.PUBLIC_API_ORIGIN + callback }).apiOrigin,
+        separate.PUBLIC_API_ORIGIN);
+    for (const CLIENT_URL of [undefined, 'https://user@host.test', 'https://shop.example.org/dir', 'http://shop.example.org', 'https://shop.example.org?x'])
+        assert.throws(() => parseServerEnvironment({ ...prod, CLIENT_URL }), /CLIENT_URL/);
+    assert.throws(() => parseServerEnvironment({ ...prod, GOOGLE_CALLBACK_URL: prod.GOOGLE_CALLBACK_URL + '/' }), /GOOGLE_CALLBACK_URL/);
+});

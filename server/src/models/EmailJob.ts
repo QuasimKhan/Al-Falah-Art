@@ -15,6 +15,9 @@ export interface IEmailJob extends Document {
     uncertain?: boolean;
     eventKey?: string;
     lockedUntil?: Date;
+    dispatchStartedAt?: Date;
+    claim?: string;
+    decisions?: Array<{ actor: mongoose.Types.ObjectId; at: Date; outcome: string; evidence: string }>;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -35,6 +38,9 @@ const EmailJobSchema = new Schema<IEmailJob>(
         deliveredAt: { type: Date },
         lastError: { type: String, maxlength: 1000 },
         lockedUntil: { type: Date },
+        dispatchStartedAt: Date,
+        claim: String,
+        decisions: { type: [Schema.Types.Mixed], select: false, default: undefined },
     },
     { timestamps: true },
 );

@@ -9,15 +9,4 @@ declare global {
     }
 }
 
-declare module 'express-session' {
-    interface SessionData {
-        googleOAuthState?: {
-            value: string;
-            expiresAt: number;
-            returnTo?: string;
-        };
-        googleOAuthReturnTo?: string;
-    }
-}
-
 export {};

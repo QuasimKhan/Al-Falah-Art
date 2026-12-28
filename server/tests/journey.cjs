@@ -84,7 +84,13 @@ async function run() {
         currency: 'INR',
         amount: 5000,
         amount_refunded: 5000,
+        captured: true,
+        order_id: (await mongoose.models.Payment.findOne({ razorpayPaymentId: id }))?.razorpayOrderId ??
+            (await mongoose.models.GatewayEvent.findOne({ paymentId: id }))?.gatewayOrderId,
         status: 'refunded',
+    });
+    provider.payments.fetchMultipleRefund = async (id) => ({
+        items: [{ id: 'rfnd_' + id, payment_id: id, currency: 'INR', amount: 5000, status: 'processed' }],
     });
     privateCloudinary.uploader.upload_stream = (options, done) => {
         if (options.folder === 'al-falah-art/catalog') assert.equal(options.type, 'upload');
@@ -96,12 +102,13 @@ async function run() {
                 cb();
             },
             final(cb) {
-                done(null, { public_id: options.public_id, bytes, secure_url: 'https://assets.invalid/portrait.webp' });
+                const public_id = options.folder + '/' + options.public_id;
+                done(null, { public_id, bytes, secure_url: 'https://assets.invalid/' + public_id + '.webp' });
                 cb();
             },
         });
     };
-    privateCloudinary.uploader.destroy = async () => ({});
+    privateCloudinary.uploader.destroy = async () => ({ result: 'ok' });
     await mongoose.connect(uri);
     await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
     const { User, Category, Product, InventoryItem, Order, StockReservation, Payment } = mongoose.models;
@@ -191,13 +198,19 @@ async function run() {
         form.append(name, new Blob([pdf], { type: 'application/pdf' }), 'print.pdf');
         return form;
     };
-    const submit = (key, variant = 'ivory', expected = [200, 201]) => {
+    const quoteFor = (fulfillmentMode, couponCode) => request('orders/estimate', {
+        productId: product.id, quantity: 10, stockVariant: 'ivory', fulfillmentMode, couponCode,
+    });
+    const quoted = new Map();
+    const submit = async (key, variant = 'ivory', expected = [200, 201]) => {
+        if (!quoted.has(key)) quoted.set(key, await quoteFor('pickup'));
         const body = artwork('attachments');
         for (const [k, v] of Object.entries({
             productId: product.id,
             quantity: 10,
             fulfillmentMode: 'pickup',
             stockVariant: variant,
+            expectedRevision: quoted.get(key).revision,
             phone: '9876543210',
             contactName: 'Test Print',
             designSelection: { source: 'customer_artwork' },
@@ -268,6 +281,7 @@ async function run() {
             quantity: 10,
             stockVariant: 'ivory',
             couponCode: 'FREE100',
+            expectedRevision: (await quoteFor('pickup', 'FREE100')).revision,
             phone: '9876543210',
             contactName: 'Test Print',
             designSelection: { source: 'admin_template', templateId: template._id },
@@ -286,11 +300,11 @@ async function run() {
     assert.equal(await available(), false);
     assert.equal((await mongoose.models.Coupon.findById(coupon.id)).redemptionCount, 1);
     assert.ok((await request('admin/orders/' + free.id + '/template/url', undefined, admin)).url);
-    await request('admin/coupons/' + coupon.id, { code: 'RENAMED' }, admin, 200, 'PUT');
+    await request('admin/coupons/' + coupon.id, { code: 'RENAMED', expectedVersion: listed.__v }, admin, 200, 'PUT');
     await request('orders/' + free.id + '/cancel', { note: 'Test cancellation' });
     await change(free.id, 'CANCELLED');
     assert.equal((await mongoose.models.Coupon.findById(coupon.id)).redemptionCount, 0);
-    await request('admin/coupons/' + coupon.id, { code: 'FREE100' }, admin, 200, 'PUT');
+    await request('admin/coupons/' + coupon.id, { code: 'FREE100', expectedVersion: listed.__v + 1 }, admin, 200, 'PUT');
     assert.equal(await available(), true);
     const legacy = await mongoose.models.Enquiry.create({
         customerId: (await Order.findById(free.id)).customerId,
@@ -301,11 +315,13 @@ async function run() {
         pricingSnapshot: { unitPrice: 10, subtotal: 100, totalPayable: 100, advanceRequired: 50 },
         formData: { text: 'Original' },
     });
-    await request('enquiries/admin/' + legacy.id + '/proof', artwork('proofImage'), admin, 200, 'PATCH');
+    const proofForm = artwork('proofImage');
+    proofForm.append('proofVersion', '0');
+    await request('enquiries/admin/' + legacy.id + '/proof', proofForm, admin, 200, 'PATCH');
     const tracked = await request('enquiries/track/' + legacy.trackingToken);
     assert.equal(tracked.privateProof, undefined);
     assert.match(tracked.designProofUrl, /signature=/);
-    await request('enquiries/track/' + legacy.trackingToken + '/approve', {}, customer, 200, 'PATCH');
+    await request('enquiries/track/' + legacy.trackingToken + '/approve', { proofVersion: tracked.proofVersion }, customer, 200, 'PATCH');
     await Payment.create({
         enquiryId: legacy.id,
         razorpayOrderId: 'legacy',
@@ -449,6 +465,7 @@ async function run() {
             quantity: 10,
             stockVariant: 'ivory',
             phone: shippingAddress.phone,
+            expectedRevision: (await quoteFor('courier')).revision,
             contactName: shippingAddress.recipientName,
             designSelection: { source: 'admin_template', templateId: template._id },
             fulfillmentMode: 'courier',
@@ -596,7 +613,7 @@ async function run() {
             join(__dirname, '../../scripts/check-web.sh'),
             ['http://127.0.0.1:' + web],
         );
-        await request('admin/site-settings', { shopName: 'Al-Falah Art' }, admin, 200, 'PUT');
+        await request('admin/site-settings', { expectedVersion: (await request('admin/site-settings', undefined, admin)).__v, shopName: 'Al-Falah Art' }, admin, 200, 'PUT');
         await require('./mobile.cjs')({
             url,
             customer,

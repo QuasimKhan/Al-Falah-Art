@@ -7,6 +7,7 @@ export interface IStockReservation extends Document {
     inventoryItemId: mongoose.Types.ObjectId;
     quantity: number;
     state: StockReservationState;
+    orderManaged?: boolean;
     expiresAt?: Date;
     confirmedAt?: Date;
     consumedAt?: Date;
@@ -20,6 +21,7 @@ const StockReservationSchema = new Schema<IStockReservation>({
     inventoryItemId: { type: Schema.Types.ObjectId, ref: 'InventoryItem', required: true, immutable: true },
     quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger, immutable: true },
     state: { type: String, enum: ['held', 'confirmed', 'consumed', 'released'], default: 'held', required: true },
+    orderManaged: Boolean,
     expiresAt: { type: Date },
     confirmedAt: { type: Date },
     consumedAt: { type: Date },

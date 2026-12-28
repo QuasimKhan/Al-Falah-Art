@@ -1,3 +1,4 @@
+import { rupeesToPaise } from '../services/money';
 import mongoose, { Document, Schema } from 'mongoose';
 
 export type DeliveryChargeMode = 'flat' | 'weight';
@@ -21,6 +22,7 @@ export interface ISiteSettings extends Document {
     };
     shopName: string;
     ownerName?: string;
+    ownerIsFounder?: boolean;
     shopEmail?: string;
     shopLogoUrl?: string;
     gstNumber?: string;
@@ -68,6 +70,7 @@ export const SiteSettingsSchema = new Schema<ISiteSettings>(
         },
         shopName: { type: String, default: 'Al Falah Art', required: true },
         ownerName: String,
+        ownerIsFounder: { type: Boolean, default: false },
         shopEmail: String,
         shopLogoUrl: String,
         gstNumber: String,
@@ -118,11 +121,19 @@ SiteSettingsSchema.pre('validate', function () {
 const SiteSettings = mongoose.model<ISiteSettings>('SiteSettings', SiteSettingsSchema);
 
 import Settings from './Settings';
+// Quote reads must never create a shop. Old installations carry forward only delivery.
+export async function readQuoteSettings(session?: mongoose.ClientSession) {
+    const current = await SiteSettings.findOne({ key: SITE_SETTINGS_KEY }).session(session ?? null);
+    if (current) return current;
+    const legacy = await Settings.findOne().session(session ?? null).lean();
+    return new SiteSettings({ flatDeliveryChargePaise: rupeesToPaise(legacy?.deliveryCharge ?? 0) });
+}
+
 export async function getSiteSettingsSingleton() {
     const current = await SiteSettings.findOne({ key: SITE_SETTINGS_KEY });
     if (current) return current;
     const legacy = await Settings.findOne().lean();
-    return singletonUpsert(Math.round((legacy?.deliveryCharge ?? 0) * 100));
+    return singletonUpsert(rupeesToPaise(legacy?.deliveryCharge ?? 0));
 }
 export function singletonUpsert(flatDeliveryChargePaise = 0) {
     return SiteSettings.findOneAndUpdate(

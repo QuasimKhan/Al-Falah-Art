@@ -1,3 +1,5 @@
+import { requireAvailableStock } from './stockKeys';
+import { checkedPaise, legacyRupees, percentageOf, slabPrice } from './money';
 import { evaluateCouponEligibility } from './catalogAdminContract';
 import { priceVariant, promises } from './variants';
 import { createHash } from 'node:crypto';
@@ -5,8 +7,8 @@ import type { Quote, SizeChoice } from '../../../shared/print';
 import Product from '../models/Product';
 import Coupon from '../models/Coupon';
 import mongoose from 'mongoose';
-import { getSiteSettingsSingleton } from '../models/SiteSettings';
-import { AppError } from '../utils/AppError';
+import { readQuoteSettings } from '../models/SiteSettings';
+import { AppError, QuoteChanged } from '../utils/AppError';
 
 type PriceProduct = {
     isActive: boolean;
@@ -60,11 +62,9 @@ export function calculateOrderPrice(input: {
         (item) => quantity >= item.minQty && (item.maxQty == null || quantity <= item.maxQty),
     );
     if (!slab) throw new AppError('No price is configured for this quantity', 400);
-    const unitPricePaise = slab.unitPricePaise ?? Math.round((slab.pricePerUnit ?? 0) * 100);
-    if (!Number.isSafeInteger(unitPricePaise) || unitPricePaise < 0)
-        throw new AppError('Product pricing is invalid', 500);
-    const subtotalPaise = unitPricePaise * quantity;
-    if (!Number.isSafeInteger(subtotalPaise)) throw new AppError('Order amount is too large', 400);
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw new AppError('Invalid quantity', 400);
+    const unitPricePaise = slabPrice(slab);
+    const subtotalPaise = checkedPaise(unitPricePaise * quantity);
 
     let discountPaise = 0;
     let couponSnapshot: OrderPriceEstimate['couponSnapshot'];
@@ -83,23 +83,26 @@ export function calculateOrderPrice(input: {
     let deliveryChargePaise = 0;
     if (fulfillmentMode === 'courier') {
         if (settings.deliveryChargeMode === 'weight') {
-            if (!product.shippingWeightGrams)
+            const grams = product.shippingWeightGrams;
+            const rate = settings.weightRatePaisePerKg;
+            if (!grams || !Number.isSafeInteger(grams) || grams < 0)
                 throw new AppError('This product needs a shipping weight before courier delivery can be priced', 400);
-            deliveryChargePaise = Math.ceil(
-                ((product.shippingWeightGrams * quantity) / 1000) * (settings.weightRatePaisePerKg ?? 0),
-            );
+            if (rate == null) throw new AppError('A weight-based delivery rate is required', 400);
+            const shipment = BigInt(grams) * BigInt(quantity) * BigInt(checkedPaise(rate));
+            deliveryChargePaise = checkedPaise(Number((shipment + 999n) / 1000n));
         } else {
-            deliveryChargePaise = settings.flatDeliveryChargePaise;
+            deliveryChargePaise = checkedPaise(settings.flatDeliveryChargePaise);
         }
-        deliveryChargePaise = Math.max(deliveryChargePaise, settings.minimumDeliveryChargePaise);
-        if (settings.maximumDeliveryChargePaise !== undefined)
-            deliveryChargePaise = Math.min(deliveryChargePaise, settings.maximumDeliveryChargePaise);
+        const minimum = checkedPaise(settings.minimumDeliveryChargePaise);
+        const maximum = checkedPaise(settings.maximumDeliveryChargePaise ?? Number.MAX_SAFE_INTEGER);
+        if (minimum > maximum) throw new AppError('Invalid delivery charge limits', 400);
+        deliveryChargePaise = Math.min(maximum, Math.max(minimum, deliveryChargePaise));
     }
 
     const platformFeePaise = 0;
     const totalPaise = subtotalPaise - discountPaise + deliveryChargePaise + platformFeePaise;
     if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) throw new AppError('Order amount is too large', 400);
-    const advancePaise = Math.min(totalPaise, Math.round((totalPaise * settings.advancePaymentPercent) / 100));
+    const advancePaise = Math.min(totalPaise, percentageOf(totalPaise, settings.advancePaymentPercent));
     return {
         quantity,
         unitPricePaise,
@@ -115,14 +118,40 @@ export function calculateOrderPrice(input: {
     };
 }
 
+// New legacy snapshots differ only in units. Never reprice an existing receipt.
+export function enquiryPrice(quote: CalculatedOrderPrice) {
+    return {
+        unitPrice: legacyRupees(quote.unitPricePaise),
+        subtotal: legacyRupees(quote.subtotalPaise),
+        discount: legacyRupees(quote.discountPaise),
+        deliveryCharge: legacyRupees(quote.deliveryChargePaise),
+        platformFee: legacyRupees(quote.platformFeePaise),
+        totalPayable: legacyRupees(quote.totalPaise),
+        advanceRequired: legacyRupees(quote.advancePaise),
+    };
+}
+
+function settingsVersion(settings: Awaited<ReturnType<typeof readQuoteSettings>>) {
+    return settings.updatedAt?.toISOString() ?? 'default:' + settings.flatDeliveryChargePaise;
+}
+
+export async function confirmQuoteSettings(expected: string, session: mongoose.ClientSession) {
+    const current = await readQuoteSettings(session);
+    if (settingsVersion(current) !== expected) throw new AppError('Shop terms changed. Review the updated quote.', 409);
+    return current;
+}
+
 export async function estimateOrderPrice(input: {
     choice?: SizeChoice;
+    stockVariant?: unknown;
     productId: string;
     quantity: unknown;
     fulfillmentMode: unknown;
     couponCode?: unknown;
 }) {
     if (!mongoose.Types.ObjectId.isValid(input.productId)) throw new AppError('Choose a valid product', 400);
+    if (typeof input.quantity !== 'number' && (typeof input.quantity !== 'string' || !/^\d+$/.test(input.quantity.trim())))
+        throw new AppError('Enter a whole quantity', 400);
     const quantity = Number(input.quantity);
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1_000_000)
         throw new AppError('Quantity must be a whole number between 1 and 1,000,000', 400);
@@ -140,8 +169,13 @@ export async function estimateOrderPrice(input: {
             undefined;
         if (!coupon) throw new AppError('Coupon is invalid, expired, or fully redeemed', 400);
     }
-    const settings = await getSiteSettingsSingleton();
+    const settings = await readQuoteSettings();
     const chosen = priceVariant(product.variants, product.customSizing, input.choice, quantity);
+    if (input.stockVariant !== undefined &&
+        (typeof input.stockVariant !== 'string' || !input.stockVariant.trim() || input.stockVariant.length > 64))
+        throw new AppError('Choose an available stock name', 400);
+    const stock = chosen?.printChoice.stockKey ?? (input.stockVariant as string | undefined)?.trim().toLowerCase();
+    if (stock) await requireAvailableStock(product._id, stock, quantity);
     const priced = chosen
         ? {
               isActive: product.isActive,
@@ -159,7 +193,23 @@ export async function estimateOrderPrice(input: {
         ),
     };
     const revision = createHash('sha256')
-        .update(JSON.stringify([product.id, product.updatedAt, settings.updatedAt, input.fulfillmentMode, result]))
+        .update(JSON.stringify([product.id, product.categoryId, product.designSourcePolicy, product.briefType,
+            product.printSpecificationOptions, settingsVersion(settings), input.fulfillmentMode,
+            stock ?? 'default', input.choice?.variantId, input.choice?.width, input.choice?.height, input.choice?.unit, result]))
         .digest('hex');
-    return { product, settingsAt: settings.updatedAt, revision, ...result };
+    return { product, settingsAt: settingsVersion(settings), revision, ...result };
+}
+
+export function requireQuote(input: Record<string, unknown>, quote: CalculatedOrderPrice & { revision: string },
+    compatibilityUntil?: string, now = Date.now()) {
+    const matches = (value: unknown, expected: number) =>
+        (typeof value === 'number' || (typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value))) &&
+        Number.isSafeInteger(Number(value)) && Number(value) === expected;
+    const legacy = input.expectedRevision === undefined && !quote.printChoice &&
+        !!compatibilityUntil && Date.parse(compatibilityUntil) > now;
+    if ((!legacy && input.expectedRevision !== quote.revision) ||
+        !matches(input.expectedTotalPaise, quote.totalPaise) || !matches(input.expectedAdvancePaise, quote.advancePaise)) {
+        const { revision, totalPaise, advancePaise, balancePaise, discountPaise, deliveryChargePaise } = quote;
+        throw new QuoteChanged({ revision, totalPaise, advancePaise, balancePaise, discountPaise, deliveryChargePaise });
+    }
 }

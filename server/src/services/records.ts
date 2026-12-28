@@ -1,3 +1,4 @@
+import { rupeesToPaise } from './money';
 import { readFileSync, existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
@@ -6,7 +7,7 @@ import type { IEnquiry } from '../models/Enquiry';
 import Proof from '../models/Proof';
 import Payment from '../models/Payment';
 import GatewayEvent from '../models/GatewayEvent';
-import { summarizeLedger, summaryFor } from './finance';
+import { groupByParent, summarizeLedger, summaryFor } from './finance';
 import { identity } from './identity';
 import type { ISiteSettings } from '../models/SiteSettings';
 import { serverEnvironment } from '../config/env';
@@ -21,31 +22,20 @@ export const escapeText = (v: unknown) =>
         .replaceAll('"', '&quot;')
         .replaceAll("'", '&#39;');
 const rs = (n: number) => '₹' + (n / 100).toFixed(2);
-function byJob<T extends { orderId?: unknown; enquiryId?: unknown }>(entries: T[]) {
-    const grouped = new Map<string, T[]>();
-    for (const entry of entries) {
-        const key = String(entry.orderId ?? entry.enquiryId);
-        const values = grouped.get(key) ?? [];
-        values.push(entry);
-        grouped.set(key, values);
-    }
-    return grouped;
-}
-
 // Bound database round trips even when a report contains hundreds of orders.
 // Read sequentially because a MongoDB transaction shares one session.
 export async function records(jobs: (IOrder | IEnquiry)[], settings: ISiteSettings, session: ClientSession) {
     if (!jobs.length) return [];
     const ids = jobs.map((job) => job._id);
     const match = { $or: [{ orderId: { $in: ids } }, { enquiryId: { $in: ids } }] };
-    const payments = byJob(await Payment.find(match).sort({ createdAt: 1, _id: 1 }).session(session).lean());
-    const failures = byJob(
+    const payments = groupByParent(await Payment.find(match).sort({ createdAt: 1, _id: 1 }).session(session).lean());
+    const failures = groupByParent(
         await GatewayEvent.find({ ...match, kind: 'payment.failed' })
             .sort({ createdAt: 1 })
             .session(session)
             .lean(),
     );
-    const approvals = byJob(
+    const approvals = groupByParent(
         await Proof.find({ orderId: { $in: ids } })
             .select('-storageKey')
             .session(session)
@@ -56,20 +46,22 @@ export async function records(jobs: (IOrder | IEnquiry)[], settings: ISiteSettin
         const id = String(job._id);
         const modern = 'state' in job;
         const ref = modern ? job.orderNumber : id;
-        const { history, paid } = summarizeLedger(payments.get(id) ?? [], failures.get(id) ?? []);
-        const summary = summaryFor(job, paid);
+        const type = modern ? 'orders' : 'enquiries';
+        const result = summarizeLedger(payments[type].get(id) ?? [], failures[type].get(id));
+        const { history, review } = result;
+        const summary = summaryFor(job, result);
         const snapshot = job.recordSnapshot;
         const shop = snapshot?.shop ?? identity(settings);
         const customer = snapshot?.customer;
         const price = modern
             ? job.priceSnapshot
             : {
-                  unitPricePaise: Math.round(job.pricingSnapshot.unitPrice * 100),
-                  subtotalPaise: Math.round(job.pricingSnapshot.subtotal * 100),
-                  totalPaise: Math.round(job.pricingSnapshot.totalPayable * 100),
-                  discountPaise: Math.round((job.pricingSnapshot.discount ?? 0) * 100),
-                  platformFeePaise: Math.round((job.pricingSnapshot.platformFee ?? 0) * 100),
-                  deliveryChargePaise: Math.round((job.pricingSnapshot.deliveryCharge ?? 0) * 100),
+                  unitPricePaise: rupeesToPaise(job.pricingSnapshot.unitPrice),
+                  subtotalPaise: rupeesToPaise(job.pricingSnapshot.subtotal),
+                  totalPaise: rupeesToPaise(job.pricingSnapshot.totalPayable),
+                  discountPaise: rupeesToPaise(job.pricingSnapshot.discount ?? 0),
+                  platformFeePaise: rupeesToPaise(job.pricingSnapshot.platformFee ?? 0),
+                  deliveryChargePaise: rupeesToPaise(job.pricingSnapshot.deliveryCharge ?? 0),
               };
         const pickup = modern ? job.fulfillmentMode === 'pickup' : job.deliveryMode === 'Pickup';
         const product = snapshot?.product ?? (modern ? job.productSnapshot.productName : 'Historical item unavailable');
@@ -88,9 +80,10 @@ export async function records(jobs: (IOrder | IEnquiry)[], settings: ISiteSettin
         const stages = modern
             ? job.stateHistory.map((h) => [h.occurredAt, h.toState, h.actorType, h.actorId])
             : (job.stages ?? []).map((h) => [h.at, h.status]);
-        const proofs = approvals.get(id) ?? [];
+        const proofs = modern ? approvals.orders.get(id) ?? [] : [];
         return {
             ref,
+            recordKind: modern ? 'Order' : 'Enquiry',
             created: job.createdAt,
             stage: modern ? job.state : job.status,
             shop,
@@ -103,6 +96,7 @@ export async function records(jobs: (IOrder | IEnquiry)[], settings: ISiteSettin
             coupon: modern ? job.couponSnapshot?.code : undefined,
             pickup,
             summary,
+            review,
             history,
             stages,
             proofs,
@@ -142,6 +136,8 @@ export function csv(rows: RecordData[], filters: string) {
             'Method',
             'Transaction INR',
             'Actor',
+            'Waived INR',
+            'Record type',
         ],
     ];
     for (const r of rows) {
@@ -164,12 +160,15 @@ export function csv(rows: RecordData[], filters: string) {
                 r.summary.amountPaid,
                 r.summary.balanceDue,
             ].map((v) => v / 100),
-            r.summary.paymentStatus,
+            r.review ? 'Payment under review' : r.summary.paymentStatus,
             r.customer?.name,
             r.customer?.phone,
             r.customer?.email,
             r.ready,
             r.delivery,
+            ...Array(4),
+            r.summary.waivedPaise / 100,
+            r.recordKind,
         ]);
         for (const h of r.history)
             lines.push([
@@ -304,9 +303,9 @@ export async function printHtml(rows: RecordData[], title: string, audit = false
                 <small dir="auto">${contact.filter(Boolean).map(e).join(' · ')}</small>
                 ${r.legacyBrand ? '<p><small>Current shop letterhead · Original details unavailable</small></p>' : ''}
             </div><div class="reference">
-                <h3>Order receipt</h3><h2>${e(r.ref)}</h2>
+                <h3>${e(r.recordKind)} receipt</h3><h2>${e(r.ref)}</h2>
                 <small>${e(receiptTime(r.created))} IST</small><br>
-                <span class="status">${e(closed ? displayStage(r.stage) : r.summary.paymentStatus)}</span>
+                <span class="status">${e(r.review ? 'Payment under review' : closed ? displayStage(r.stage) : r.summary.paymentStatus)}</span>
             </div></header>
             <div class="meta"><div><h3>Customer</h3>
                 <p dir="auto">${customer.length ? customer.map(e).join('<br>') : 'Historical details unavailable'}</p>
@@ -323,6 +322,7 @@ export async function printHtml(rows: RecordData[], title: string, audit = false
             </tbody><tfoot>
                 ${line(closed ? 'Original order total' : 'Total', rs(p.totalPaise), 'total')}
                 ${line('Paid', rs(r.summary.amountPaid))}
+                ${r.summary.waivedPaise ? line('Waived', rs(r.summary.waivedPaise)) : ''}
                 ${line('Remaining', rs(r.summary.balanceDue), 'due')}
             </tfoot></table>
             <h3>Transaction history</h3>

@@ -414,15 +414,15 @@ textarea {
     box-shadow: inset 0 3px #7c2638;
 }
 .chat-link {
-    position: fixed;
-    bottom: 26px;
-    right: 22px;
+    align-self: center;
+    margin-block-start: 24px;
+    max-width: calc(100% - 32px);
+    justify-content: center;
     background: #20563f;
     color: white;
     box-shadow: 0 6px 20px #38231722;
     border-radius: 99px;
     padding: 14px;
-    z-index: 32;
     font-size: 14px;
 }
 .studio[dir="rtl"] :is(h1, h2, strong, .primary),
@@ -434,10 +434,8 @@ textarea {
     .dock {
         display: flex;
     }
-    .chat-link {
-        bottom: calc(82px + env(safe-area-inset-bottom));
-        right: 14px;
-    }
+    [data-shop-name] { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+    html { scroll-padding-block-end: calc(76px + env(safe-area-inset-bottom)); }
     .product-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
@@ -717,7 +715,33 @@ textarea {
 .setup-form button{min-height:44px;padding:.5rem .8rem;border-radius:.65rem;background:#f9f4ee;color:#76293b}
 .setup-form button.primary{background:#76293b;color:white}
 
+.card-slider { position: relative; height: 100%; }
+.card-track {
+    display: flex; height: 100%; overflow-x: auto; scrollbar-width: none;
+    scroll-snap-type: x mandatory; overscroll-behavior-inline: contain;
+}
+.card-slider button { display: grid; place-items: center; border-radius: 999px; }
+.card-arrow {
+    position: absolute; top: 50%; transform: translateY(-50%); width: 28px; height: 28px;
+    background: #fffc; color: #33231e; box-shadow: 0 1px 4px #0003;
+}
+.card-dots {
+    position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+    display: flex; max-width: calc(100% - 8px); padding: 2px 4px; gap: 2px;
+    overflow-x: auto; scrollbar-width: none; background: #140f13c9; border-radius: 99px;
+}
+.card-dots button { width: 24px; height: 24px; flex: 0 0 24px; padding: 0; }
+.card-dots span { width: 8px; height: 8px; border: 1.5px solid white; border-radius: 50%; }
+.card-dots [aria-current] span { background: white; }
+.card-slider :is(button,.card-track):focus-visible, .print-card > a:focus-visible {
+    outline: 3px solid #782638; outline-offset: -4px; box-shadow: inset 0 0 0 6px white;
+}
+.card-slider .card-dots button:focus-visible { outline: 2px solid white; outline-offset: -2px; box-shadow: none; }
+@media (hover:hover) {
+    .card-slider:not(:hover,:focus-within) .card-arrow { opacity: 0; }
+}
 .print-card {
+    display: flex; flex-direction: column;
     border: 1px solid #e6ddd4;
     background: white;
     border-radius: 12px;
@@ -727,14 +751,16 @@ textarea {
     transition: border-color .18s;
 }
 .print-card:is(:hover, :focus-within) { border-color: #a66770; }
-.print-card > a, .print-card-copy { display: flex; flex-direction: column; height: 100%; }
-.print-card-photo { aspect-ratio: 5/4; overflow:hidden; flex-shrink:0; background:#f5ede3; }
+.print-card > a, .print-card-copy { display: flex; flex-direction: column; flex: 1; }
+.print-card-photo { width: 100%; aspect-ratio: 5/4; overflow:hidden; flex-shrink:0; background:#f5ede3; }
 .print-card-photo > div { background:#f5ede3; }
 .print-card-copy { padding:clamp(12px,1.5vw,20px); flex:1; gap:5px; }
 .print-card-copy > small { color:#805638; font-size:12px; }
-.print-card .print-card-copy h3 { font: 600 clamp(15px,1.5vw,18px)/1.3 var(--font-sans); letter-spacing:-.015em; }
+.print-card .print-card-copy h3 { font: 600 clamp(15px,1.5vw,18px)/1.5 var(--font-sans); min-height: 3em; letter-spacing:-.015em; }
+.print-card:lang(ur) .print-card-copy h3 { line-height: 1.95; min-height: 3.9em; letter-spacing: normal; }
+.print-card:lang(hi) .print-card-copy h3 { line-height: 1.65; min-height: 3.3em; letter-spacing: normal; }
 .print-card-copy p { color:#6d6056; font-size:13px; margin-bottom:10px; }
-.print-card-price { border-top:1px solid #eee6dc; margin-top:auto; padding-top:10px; display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#79253a; }
+.print-card-price { min-height: 62px; border-top:1px solid #eee6dc; margin-top:auto; padding-top:10px; display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#79253a; }
 .print-card-price strong { font-size:16px; font-weight:650; }
 .print-card-price small { display:block; font-size:12px; color:#6d6056; }
 .coupon-box { border-top:1px solid #e5dace; padding-top:8px; }
