@@ -31,6 +31,7 @@ const DesignSampleSchema = new Schema<IDesignSample>({
     isActive: { type: Boolean, default: true },
 }, { timestamps: true });
 
+DesignSampleSchema.index({ createdAt: -1, _id: -1 });
 DesignSampleSchema.index({ productId: 1, isActive: 1, createdAt: -1 });
 DesignSampleSchema.index({ categoryId: 1, isActive: 1, createdAt: -1 });
 DesignSampleSchema.index({ tags: 1, isActive: 1 });

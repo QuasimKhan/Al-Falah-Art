@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { orderContact } from "../../lib/orderContact";
 import { createPortal } from "react-dom";
 import { stateLabel } from "../../lib/studio";
 import { formatRupees as money } from "../../lib/catalog";
@@ -68,7 +69,7 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
     const specifications = order.printSpecificationsSnapshot;
 
     const shop = order.recordSnapshot?.shop;
-    const customer = order.recordSnapshot?.customer ?? order.customerId;
+    const customer = orderContact(order);
     const dialog = useRef<HTMLDialogElement>(null);
     useEffect(() => {
         const node = dialog.current!;

@@ -170,14 +170,19 @@ test('coupon API input stores flat discounts as paise and enforces eligibility r
 });
 
 test('site settings reject invalid banner windows and delivery limits', () => {
+    assert.equal(settingsUpdateSchema.safeParse({ maximumDeliveryChargePaise: null }).success, false);
+    assert.equal(settingsUpdateSchema.safeParse({ expectedVersion: 0 }).success, false);
     assert.equal(settingsUpdateSchema.safeParse({
+        expectedVersion: 0,
         offerBanner: { isEnabled: true, startsAt: '2026-12-10T00:00:00Z', endsAt: '2026-12-01T00:00:00Z' },
     }).success, false);
     assert.equal(settingsUpdateSchema.safeParse({
+        expectedVersion: 0,
         minimumDeliveryChargePaise: 500,
         maximumDeliveryChargePaise: 400,
     }).success, false);
     assert.equal(settingsUpdateSchema.safeParse({
+        expectedVersion: 0,
         offerBanner: { isEnabled: false },
     }).success, true);
 });
@@ -192,5 +197,20 @@ test('editing a catalog field leaves publication, family, tags and template ques
     ] as const) {
         assert.deepEqual(schema.parse(patch), patch);
         assert.equal(schema.safeParse({}).success, false);
+    }
+});
+test('base and variant tiers preserve order and report the exact gap, overlap or open middle', () => {
+    const tier = (minQty: number, maxQty?: number) => ({ minQty, maxQty, unitPricePaise: 99 });
+    for (const variant of [false, true]) {
+        const check = (tiers: ReturnType<typeof tier>[]) => productUpdateSchema.safeParse(variant ?
+            { variants: [{ ...require('../../../shared/catalog.fixture.json').variant, tiers }] } : { pricingSlabs: tiers });
+        assert.ok(check([tier(5, 9), tier(10, 14)]).success);
+        assert.ok(check(Array.from({ length: 11 }, (_, n) => tier(n + 1, n + 1))).success);
+        assert.equal(check(Array.from({ length: 51 }, (_, n) => tier(n + 1, n + 1))).success, false);
+        const gap = check([tier(1, 9), tier(11)]);
+        assert.ok(!gap.success);
+        assert.deepEqual(gap.error.issues[0].path.slice(-2), [1, 'minQty']);
+        for (const broken of [[tier(1, 9), tier(9)], [tier(1), tier(10)], [tier(10, 12), tier(5, 9)]])
+            assert.equal(check(broken).success, false);
     }
 });

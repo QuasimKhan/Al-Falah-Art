@@ -51,6 +51,12 @@ cd server && npm run dev
 cd client && npm run dev
 ```
 
-Open `http://localhost:5173`. Public pages and catalog browsing work without sign-in. Google sign-in starts when a customer proceeds to customization or chooses Sign in. If an unauthenticated customer starts an order, the app stores only product, design selection, quantity, delivery mode, and offer code in that tab's session storage; invitation text, contact details, and uploaded files are excluded. The OAuth callback returns the customer to `/enquiry` and restores the saved choices.
+Open `http://localhost:5173`. Public pages and catalog browsing work without sign-in. Google sign-in starts when a customer proceeds to customization or chooses Sign in. Only the checkout sign-in action saves a draft. Its random reference expires after ten minutes. The tab stores the product, size, quantity, stock and design choices, fulfillment, applied coupon, policy and quote and form revisions. It excludes freeform notes, invitation text, contact details and files. The signed-in return to `/enquiry` uses `productId` and a one-use `resume` reference. A fresh enquiry and an explicit quantity reorder start independently. Denied storage or changed choices require a fresh review.
 
 The application requests only the Google profile and email scopes. It does not retain Google access or refresh tokens.
+
+## Parallel sign-in and sign-out
+
+Start sign-in in two tabs and finish in reverse order. Each start sets its own HTTP-only al-falah.oauth.* cookie on /api/v1/auth. Each Mongo oauth_attempts document has its own ten-minute expiry. The callback atomically consumes only its matching record and browser nonce. One failed callback must leave the other tab usable. On rollout, allow old starts to expire or ask those users to restart sign-in. Confirm the expiresAt TTL index exists. Passport supplies the Google identity once. Subsequent requests use the application JWT.
+
+Sign out from the storefront origin with the current CSRF header. An expired JWT can still be cleared. A storage outage clears browser identity immediately and offers Retry cleanup for the detached attempts. This action cannot end a newer sign-in. Never collect cookies, callback query values or cleanup tickets in support logs.

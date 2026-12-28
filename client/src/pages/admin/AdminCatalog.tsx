@@ -1,3 +1,8 @@
+import { DesignPreview } from "../../components/catalog/DesignPreview";
+import { refreshViews } from "../../lib/refresh";
+import { useAdminList } from "../../components/admin/useAdminList";
+import { adminOptions } from "../../lib/adminPages";
+import { rupeesToPaise } from "../../lib/paise.js";
 import { useSearchParams, Link } from "react-router-dom";
 import { formatRupees } from "../../lib/catalog";
 import { messageFor } from "../../lib/studio";
@@ -5,6 +10,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Check, Layers3, Plus, Search } from "lucide-react";
 import { apiClient } from "../../lib/axios";
+import { useCatalogSave } from "../../components/admin/useCatalogSave";
 import { PrintManagement } from "../../components/admin/PrintManagement";
 import { availabilityAction } from "../../lib/catalogPresentation";
 import { PricingSlabEditor } from "../../components/admin/PricingSlabEditor";
@@ -32,6 +38,7 @@ interface FormField {
     required?: boolean;
 }
 interface RecordItem {
+    __v: number;
     categoryId?: string;
     designSourcePolicy?: string;
     variants?: unknown[];
@@ -98,24 +105,20 @@ export function AdminCatalog() {
         PricingSlabInput[]
     >([]);
     const [editFields, setEditFields] = useState<FormField[]>([]);
-    const [editFormSchemaVersion, setEditFormSchemaVersion] = useState(1);
+    const [baseline, setBaseline] = useState<RecordItem>();
+    const catalogSave = useCatalogSave();
     const [newFieldLabel, setNewFieldLabel] = useState("");
     const [newFieldType, setNewFieldType] = useState<FormField["type"]>("text");
     const [newFieldRequired, setNewFieldRequired] = useState(false);
     const [notice, setNotice] = useState("");
     const queryClient = useQueryClient();
     const categories = useQuery({
-        queryKey: ["admin-categories"],
-        queryFn: async () =>
-            (await apiClient.get("/v1/admin/catalog/categories")).data
-                .data as RecordItem[],
+        queryKey: ["admin-categories", "options"],
+        enabled: tab === "products",
+        queryFn: ({ signal }) => adminOptions<RecordItem>(apiClient, "/v1/admin/catalog/categories", {}, signal),
     });
-    const products = useQuery({
-        queryKey: ["admin-products"],
-        queryFn: async () =>
-            (await apiClient.get("/v1/admin/catalog/products")).data
-                .data as RecordItem[],
-    });
+    const list = useAdminList<RecordItem>("admin-" + tab, "/v1/admin/catalog/" + tab,
+        { q: search.trim(), visibility }, tab === "products" || tab === "categories");
     const uploadCatalogImage = async (file: File) => {
         const form = new FormData();
         form.append("image", file);
@@ -129,32 +132,18 @@ export function AdminCatalog() {
         return uploaded.data.data.imageUrl as string;
     };
     const saveMutation = useMutation({
-        mutationFn: async ({
-            method,
-            path,
-            body,
-        }: {
-            method: "post" | "put";
-            path: string;
-            body?: unknown;
-        }) =>
-            method === "post"
-                ? apiClient.post(path, body)
-                : apiClient.put(path, body),
-        onSuccess: async () => {
-            setNotice("Saved. The public catalog will reflect this change.");
-            await Promise.all(
-                [
-                    "admin-categories",
-                    "admin-products",
-                    "catalog-products",
-                    "catalog-categories",
-                    "catalog-product",
-                    "quote",
-                ].map((key) =>
-                    queryClient.invalidateQueries({ queryKey: [key] }),
-                ),
-            );
+        mutationFn: async (input:
+            | { method: "post"; path: string; body: object }
+            | { method: "put"; path: string; body: object; base: RecordItem }
+        ) => {
+            if (input.method === "put")
+                return (await catalogSave.save(input.path, input.base, input.body)).message;
+            await apiClient.post(input.path, input.body);
+            return "Saved. The public catalog will reflect this change.";
+        },
+        onSuccess: async (message) => {
+            setNotice(message);
+            await refreshViews(queryClient, "catalog");
         },
         onError: (error: unknown) =>
             setNotice(
@@ -297,7 +286,7 @@ export function AdminCatalog() {
                 const pricePaise =
                     slab.unitPricePaise ??
                     (slab.pricePerUnit !== undefined
-                        ? slab.pricePerUnit * 100
+                        ? rupeesToPaise(slab.pricePerUnit)
                         : undefined);
                 return {
                     minQty: String(slab.minQty),
@@ -310,12 +299,13 @@ export function AdminCatalog() {
             }),
         );
         setEditFields(item.formSchema || []);
-        setEditFormSchemaVersion(item.formSchemaVersion || 1);
+        setBaseline(item);
         setNewFieldLabel("");
     };
 
     const saveExisting = async (event: FormEvent, id: string) => {
         event.preventDefault();
+        if (!baseline || baseline._id !== id || saveMutation.isPending || isUploadingEditImage) return;
         const path = `/v1/admin/catalog/${tab}/${id}`;
         let body: Record<string, unknown> = {};
         if (tab === "categories") {
@@ -323,7 +313,6 @@ export function AdminCatalog() {
                 name: editName,
                 description: editDescription,
                 formSchema: editFields,
-                formSchemaVersion: editFormSchemaVersion + 1,
             };
             if (removeEditCategoryImage && !editImageFile) {
                 body.imageUrl = "";
@@ -348,9 +337,7 @@ export function AdminCatalog() {
                 description: editDescription,
                 sizeLabel: editSize,
                 pricingSlabs,
-                ...(weight !== undefined
-                    ? { shippingWeightGrams: weight }
-                    : {}),
+                shippingWeightGrams: weight ?? null,
             };
         }
         try {
@@ -359,7 +346,7 @@ export function AdminCatalog() {
                 body.imageUrl = await uploadCatalogImage(editImageFile);
             }
             saveMutation.mutate(
-                { method: "put", path, body },
+                { method: "put", path, body, base: baseline },
                 {
                     onSuccess: () => {
                         setEditingId("");
@@ -403,31 +390,15 @@ export function AdminCatalog() {
         setNewFieldRequired(false);
     };
 
-    const recordList = (
-        tab === "products" ? products.data || [] : categories.data || []
-    ).filter(
-        (item) =>
-            (!visibility || item.isActive === (visibility === "visible")) &&
-            [
-                item.name,
-                item.slug,
-                item.sizeLabel,
-                categories.data?.find((c) => c._id === item.categoryId)?.name,
-            ]
-                .join(" ")
-                .toLowerCase()
-                .includes(search.trim().toLowerCase()),
-    );
-
-    const loading =
-        tab === "products" ? products.isLoading : categories.isLoading;
-    const listError =
-        tab === "products" ? products.isError : categories.isError;
+    const recordList = list.data;
+    const loading = list.isLoading;
+    const listError = list.isError;
 
     const managePrint =
         tab === "print" || tab === "stock" || tab === "templates";
     return (
         <div className="admin-catalog mx-auto max-w-6xl space-y-5 text-[#29231f]">
+            {catalogSave.dialog}
             <h1>Catalog</h1>
             <nav aria-label="Catalog sections" className="catalog-tabs">
                 {Object.entries(tabs).map(([key, label]) => (
@@ -530,7 +501,7 @@ export function AdminCatalog() {
                                         />
                                         <span className="mt-1 block text-xs text-[#766a5e]">
                                             Recommended: 1200×800 px (3:2
-                                            landscape, PNG/WebP/JPG). If left
+                                            landscape, PNG/WebP/JPG up to 10 MiB). If left
                                             empty, the first product photo in
                                             this category is shown.
                                         </span>
@@ -720,6 +691,7 @@ export function AdminCatalog() {
                                 className="min-w-0 w-full min-h-11"
                                 aria-label={"Search " + tab}
                                 placeholder={"Search " + tab}
+                                maxLength={100}
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                             />
@@ -759,8 +731,7 @@ export function AdminCatalog() {
                                 role="alert"
                                 className="py-6 text-sm text-red-700"
                             >
-                                Saved content could not be loaded. Refresh to
-                                try again.
+                                Saved content could not be loaded.
                             </p>
                         ) : recordList.length ? (
                             <div className="divide-y divide-[#eee6dc]">
@@ -819,11 +790,7 @@ export function AdminCatalog() {
                                                                     : rate
                                                                       ? formatRupees(
                                                                             rate.unitPricePaise ??
-                                                                                Math.round(
-                                                                                    (rate.pricePerUnit ??
-                                                                                        0) *
-                                                                                        100,
-                                                                                ),
+                                                                                rupeesToPaise(rate.pricePerUnit ?? 0),
                                                                         ) +
                                                                         " each · from " +
                                                                         rate.minQty
@@ -897,6 +864,7 @@ export function AdminCatalog() {
                                                                 {
                                                                     method: "put",
                                                                     path: endpoint,
+                                                                    base: item,
                                                                     body: {
                                                                         isActive:
                                                                             action.nextValue,
@@ -982,10 +950,9 @@ export function AdminCatalog() {
                                                     {tab === "categories" && (
                                                         <div className="text-sm sm:col-span-2">
                                                             <label>
-                                                                Cover photo
-                                                                (optional)
-                                                                <input
-                                                                    key={`${editingId}-category-image`}
+                                                                Choose or replace cover photo (optional)
+                                                            <input
+                                                                key={`${editingId}-category-image`}
                                                                     className={
                                                                         fieldClass
                                                                     }
@@ -1009,8 +976,7 @@ export function AdminCatalog() {
                                                             <span className="mt-1 block text-xs text-[#766a5e]">
                                                                 Recommended:
                                                                 1200×800 px (3:2
-                                                                landscape,
-                                                                PNG/WebP/JPG).
+                                                                landscape, PNG/WebP/JPG up to 10 MiB).
                                                                 If empty, the
                                                                 first product
                                                                 photo in this
@@ -1028,15 +994,7 @@ export function AdminCatalog() {
                                                             ) : item.imageUrl &&
                                                               !removeEditCategoryImage ? (
                                                                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                                                                    <img
-                                                                        src={
-                                                                            item.imageUrl
-                                                                        }
-                                                                        alt={
-                                                                            name
-                                                                        }
-                                                                        className="block h-28 w-auto rounded-lg border border-[#e5dace] bg-[#eee5d9] object-cover"
-                                                                    />
+                                                                    <DesignPreview src={item.imageUrl} name={name + " cover"} className="w-48 max-w-full aspect-[3/2]" />
                                                                     <button
                                                                         type="button"
                                                                         onClick={() =>
@@ -1156,6 +1114,11 @@ export function AdminCatalog() {
                                                                 }
                                                                 placeholder="Required for weight-based delivery"
                                                             />
+                                                            {!editShippingWeight.trim() && (
+                                                                <small className="block text-amber-900">
+                                                                    Without a weight, courier delivery by weight is unavailable.
+                                                                </small>
+                                                            )}
                                                         </label>
                                                     )}
                                                     {tab === "categories" && (
@@ -1349,6 +1312,10 @@ export function AdminCatalog() {
                                 </p>
                             </div>
                         )}
+                        {!loading && list.more}
+                        {categories.isError && <button type="button" onClick={() => categories.refetch()}>
+                            Retry loading category choices
+                        </button>}
                     </section>
                 </>
             )}

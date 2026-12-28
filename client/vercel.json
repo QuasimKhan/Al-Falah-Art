@@ -1,8 +1,8 @@
 {
+    "functions": {
+        "api/render.mjs": { "includeFiles": "dist/{index.html,server/**}" }
+    },
     "rewrites": [
-        {
-            "source": "/(.*)",
-            "destination": "/index.html"
-        }
+        { "source": "/(.*)", "destination": "/api/render" }
     ]
 }

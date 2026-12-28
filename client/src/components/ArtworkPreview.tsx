@@ -1,26 +1,27 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useLabels } from "../lib/labels";
+import { useId, useEffect, useRef, useState, type ComponentProps } from "react";
 import { apiClient } from "../lib/axios";
 
 export type FileInfo = { originalName: string; mimeType: string };
 
 function Thumbnail({ url, retry }: { url: string; retry?: () => void }) {
+    const tr = useLabels();
     const [state, setState] = useState<"loading" | "ready" | "error">("loading");
     return state === "error" ? (
         <span role="status">
-            Preview unavailable.{" "}
+            {tr("Preview unavailable.")}{" "}
             {retry && (
                 <button type="button" className="underline" onClick={retry}>
-                    Try again
-                </button>
+                    {tr("Try again")}</button>
             )}
         </span>
     ) : (
         <span className="block" aria-busy={state === "loading"}>
-            {state === "loading" && <span role="status">Loading preview…</span>}
+            {state === "loading" && <span role="status">{tr("Loading preview…")}</span>}
             <img
                 className="max-h-36 max-w-full rounded"
                 referrerPolicy="no-referrer"
-                alt="Artwork preview"
+                alt={tr("Artwork preview")}
                 src={url}
                 onLoad={() => setState("ready")}
                 onError={() => setState("error")}
@@ -30,6 +31,7 @@ function Thumbnail({ url, retry }: { url: string; retry?: () => void }) {
 }
 
 export function LocalFile({ file }: { file: File }) {
+    const tr = useLabels();
     const [preview, setPreview] = useState<{ file: File; url: string }>();
     useEffect(() => {
         const url = URL.createObjectURL(file);
@@ -39,7 +41,7 @@ export function LocalFile({ file }: { file: File }) {
             URL.revokeObjectURL(url);
         };
     }, [file]);
-    if (preview?.file !== file) return <span role="status">Preparing preview…</span>;
+    if (preview?.file !== file) return <span role="status">{tr("Preparing preview…")}</span>;
     return (
         <span className="block my-2 rounded-lg border p-3 break-all">
             {file.type === "application/pdf" ? (
@@ -50,17 +52,17 @@ export function LocalFile({ file }: { file: File }) {
             <bdi>{file.name}</bdi>
             <span className="flex flex-wrap gap-4 underline">
                 <a href={preview.url} target="_blank" rel="noreferrer">
-                    View in New Tab
-                </a>
+                    {tr("View in New Tab")}</a>
                 <a href={preview.url} download={file.name}>
-                    Download
-                </a>
+                    {tr("Download")}</a>
             </span>
         </span>
     );
 }
 
 export function FilePicker({ onChange, accept, ...props }: ComponentProps<"input">) {
+    const tr = useLabels();
+    const errorId = useId();
     const [file, set] = useState<File>(),
         [problem, warn] = useState("");
     const input = useRef<HTMLInputElement>(null);
@@ -78,6 +80,8 @@ export function FilePicker({ onChange, accept, ...props }: ComponentProps<"input
         <>
             <input
                 {...props}
+                aria-invalid={problem ? true : props["aria-invalid"]}
+                aria-describedby={[props["aria-describedby"], problem && errorId].filter(Boolean).join(" ") || undefined}
                 ref={input}
                 type="file"
                 accept={accept}
@@ -89,12 +93,12 @@ export function FilePicker({ onChange, accept, ...props }: ComponentProps<"input
                             !value.size ||
                             value.size > limit * 1024 * 1024);
                     if (invalid) e.currentTarget.value = "";
-                    warn(invalid ? "Choose a supported, non-empty file up to " + limit + " MB." : "");
+                    warn(invalid ? "Choose a supported, non-empty file up to " + limit + " MiB." : "");
                     set(invalid ? undefined : value);
                     onChange?.(e);
                 }}
             />
-            {problem && <span role="alert">{problem}</span>}
+            {problem && <span id={errorId} role="alert">{tr(problem)}</span>}
             {file && <LocalFile file={file} />}
         </>
     );
@@ -102,6 +106,7 @@ export function FilePicker({ onChange, accept, ...props }: ComponentProps<"input
 
 // Sign on demand so a saved page never reuses an expired download link.
 export function PrivateFile({ file, path }: { file: FileInfo; path: string }) {
+    const tr = useLabels();
     const [busy, wait] = useState(false),
         [problem, warn] = useState(""),
         [image, show] = useState("");
@@ -145,8 +150,7 @@ export function PrivateFile({ file, path }: { file: FileInfo; path: string }) {
                         className="underline min-h-11"
                         onClick={() => void load("preview")}
                     >
-                        Preview image
-                    </button>
+                        {tr("Preview image")}</button>
                 )}
                 <button
                     type="button"
@@ -154,19 +158,17 @@ export function PrivateFile({ file, path }: { file: FileInfo; path: string }) {
                     className="underline min-h-11"
                     onClick={() => void load("open")}
                 >
-                    View in New Tab
-                </button>
+                    {tr("View in New Tab")}</button>
                 <button
                     type="button"
                     disabled={busy}
                     className="underline min-h-11"
                     onClick={() => void load("download")}
                 >
-                    Download
-                </button>
+                    {tr("Download")}</button>
             </div>
-            {busy && <span role="status">Getting file…</span>}
-            {problem && <span role="alert">{problem}</span>}
+            {busy && <span role="status">{tr("Getting file…")}</span>}
+            {problem && <span role="alert">{tr(problem)}</span>}
         </div>
     );
 }
@@ -182,6 +184,7 @@ export function LinkedFile({
     mime?: string;
     refresh: () => void;
 }) {
+    const tr = useLabels();
     return (
         <div className="my-2 p-3 border rounded-lg">
             {mime === "application/pdf" ? (
@@ -189,20 +192,17 @@ export function LinkedFile({
             ) : mime?.startsWith("image/") ? (
                 <Thumbnail key={url} url={url} retry={refresh} />
             ) : (
-                <strong>Document</strong>
+                <strong>{tr("Document")}</strong>
             )}
             <div className="flex flex-wrap gap-3 underline">
                 <a href={url} target="_blank" rel="noreferrer">
-                    View in New Tab
-                </a>
+                    {tr("View in New Tab")}</a>
                 {download && (
                     <a href={download} rel="noreferrer">
-                        Download
-                    </a>
+                        {tr("Download")}</a>
                 )}
                 <button type="button" onClick={refresh}>
-                    Refresh link
-                </button>
+                    {tr("Refresh link")}</button>
             </div>
         </div>
     );

@@ -1,8 +1,12 @@
+import { answerRows } from "../../lib/legacyAnswers";
+import { refreshViews } from "../../lib/refresh";
+import { orderContact } from "../../lib/orderContact";
 import { ContactActions } from "../../components/admin/OrderActions";
 import { FilePicker, LinkedFile } from "../../components/ArtworkPreview";
 import { PaymentSummary } from "../../components/PaymentSummary";
-import { useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { normalizeClientReturnTo } from "../../../../shared/returnPath.mjs";
+import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, ArrowLeft, UploadCloud } from "lucide-react";
 import { apiClient } from "../../lib/axios";
@@ -11,15 +15,35 @@ import { Badge } from "../../components/ui/badge";
 import { Label } from "../../components/ui/label";
 import { Textarea } from "../../components/ui/textarea";
 
+function SubmittedContent({ children }: { children: ReactNode }) {
+    const region = useRef<HTMLDivElement>(null);
+    const [overflow, setOverflow] = useState(false);
+    useEffect(() => {
+        const el = region.current!;
+        const observer = new ResizeObserver(() => setOverflow(el.scrollHeight > el.clientHeight));
+        observer.observe(el);
+        observer.observe(el.firstElementChild!);
+        return () => observer.disconnect();
+    }, []);
+    return (
+        <div ref={region} role="region" aria-labelledby="submitted-heading" tabIndex={overflow ? 0 : undefined}
+            className="text-sm bg-gray-50 p-4 rounded-md overflow-auto max-h-[400px] wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c2638]">
+            <div className="space-y-4">{children}</div>
+        </div>
+    );
+}
+
 export const EnquiryDetail = () => {
     const { id } = useParams();
     const navigate = useNavigate();
+    const [params] = useSearchParams();
+    const back = params.get("queue") === "legacy" && normalizeClientReturnTo("/admin/orders?" + params) || "/admin/orders?queue=legacy";
     const queryClient = useQueryClient();
     const [notice, setNotice] = useState("");
-    const [file, setFile] = useState<File | null>(null);
+    const [file, setFile] = useState<{ value: File; version: number; id: string } | null>(null);
     const [adminNotes, setAdminNotes] = useState("");
 
-    const { data: enq, isLoading } = useQuery({
+    const { data: enq, isLoading, error, refetch } = useQuery({
         queryKey: ["admin-enquiry", id],
         refetchInterval: 4500,
         queryFn: async () => {
@@ -37,18 +61,24 @@ export const EnquiryDetail = () => {
                 onUploadProgress: (e) => reportProgress(Math.round((e.progress || 0) * 100)),
             });
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ["admin-enquiry", id] });
+        onSuccess: async () => {
+            setFile(null);
+            setAdminNotes("");
+            await refreshViews(queryClient, "orders");
             setNotice("Proof uploaded successfully.");
         },
     });
 
     const handleUpload = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!file) return setNotice("Please select a file");
+        if (!file || uploadMutation.isPending) return;
+        setNotice("");
+        if (file.version !== enq.proofVersion || file.id !== enq._id)
+            return setNotice("The proof changed. Review the latest request and choose a file again.");
 
         const formData = new FormData();
-        formData.append("proofImage", file);
+        formData.append("proofImage", file.value);
+        formData.append("proofVersion", String(file.version));
         if (adminNotes) formData.append("adminNotes", adminNotes);
 
         uploadMutation.mutate(formData);
@@ -60,12 +90,15 @@ export const EnquiryDetail = () => {
                 <Loader2 className="animate-spin h-8 w-8 text-blue-600" />
             </div>
         );
-    if (!enq) return <div className="p-12 text-red-500">Enquiry not found</div>;
+    if (!enq) return <div className="p-12" role="alert">
+        {(error as { response?: { status?: number } })?.response?.status === 404 ? "Enquiry not found." : "Could not load this enquiry."}
+        <button className="secondary" onClick={() => void refetch()}>Retry</button> <Link className="underline" to={back}>Back to enquiries</Link>
+    </div>;
 
     return (
         <div className="space-y-6 max-w-5xl">
             <div className="flex items-center gap-4 mb-6">
-                <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
+                <Button variant="outline" size="sm" onClick={() => navigate(back)}>
                     <ArrowLeft className="w-4 h-4 mr-2" /> Back
                 </Button>
                 <h2 className="text-2xl font-bold">Enquiry Details</h2>
@@ -79,10 +112,10 @@ export const EnquiryDetail = () => {
                         <h3 className="text-lg font-semibold mb-4 border-b pb-2">Customer & Financials</h3>
                         <div className="space-y-2 text-sm">
                             <p>
-                                <strong>Name:</strong> {enq.customerId?.name}
+                                <strong>Name:</strong> <bdi>{orderContact(enq)?.name}</bdi>
                             </p>
                             <p>
-                                <strong>Phone:</strong> {enq.customerId?.phone}
+                                <strong>Phone:</strong> <bdi>{orderContact(enq)?.phone}</bdi>
                             </p>
                             <p>
                                 <strong>Product:</strong> {enq.productId?.name}
@@ -99,30 +132,32 @@ export const EnquiryDetail = () => {
                                     trackingToken: enq.trackingToken,
                                     orderNumber: enq._id,
                                     state: enq.status,
-                                    customerId: enq.recordSnapshot?.customer || enq.customerId,
+                                    customerId: enq.customerId,
+                                    recordSnapshot: enq.recordSnapshot,
                                     fulfillmentMode: enq.deliveryMode === "Delivery" ? "courier" : "pickup",
                                     estimatedReadyDate: enq.estimatedReadyDate,
                                     estimatedDeliveryDate: enq.estimatedDeliveryDate,
                                     paymentSummary: { outstandingPaise: enq.balanceDue },
+                                    paymentReview: enq.paymentReview,
                                 }}
                             />
                         </div>
                     </div>
 
                     <div className="bg-white p-6 border rounded-lg shadow-sm">
-                        <h3 className="text-lg font-semibold mb-4 border-b pb-2">Submitted Content</h3>
-                        <div className="space-y-4 text-sm bg-gray-50 p-4 rounded-md overflow-auto max-h-[400px]">
-                            {Object.entries(enq.formData).map(([key, value]) => (
-                                <div key={key} className="border-b border-gray-200 pb-2 last:border-0">
+                        <h3 className="text-lg font-semibold mb-4 border-b pb-2" id="submitted-heading">Submitted Content</h3>
+                        <SubmittedContent>
+                            {answerRows(enq.formData, enq.formSchemaSnapshot).map(({ path, title, text, dir }) => (
+                                <div key={path} className="border-b border-gray-200 pb-2 last:border-0">
                                     <span className="font-semibold capitalize text-gray-700">
-                                        {key.replace(/([A-Z])/g, " $1").trim()}:
+                                        <bdi>{title}</bdi>
                                     </span>
-                                    <p className="whitespace-pre-wrap mt-1 text-gray-900" dir="auto">
-                                        {String(value)}
+                                    <p className="whitespace-pre-wrap mt-1 text-gray-900" dir={dir}>
+                                        {text}
                                     </p>
                                 </div>
                             ))}
-                        </div>
+                        </SubmittedContent>
 
                         {enq.attachments && enq.attachments.length > 0 && (
                             <div className="mt-4">
@@ -151,9 +186,9 @@ export const EnquiryDetail = () => {
                 <div className="bg-white p-6 border rounded-lg shadow-sm h-fit">
                     <h3 className="text-lg font-semibold mb-4 border-b pb-2">Design Proofing</h3>
 
-                    {notice && <p role="status">{notice}</p>}
+                    <p id="proof-result" role="status">{uploadMutation.isPending ? "Uploading proof " + progress + "%" : notice}</p>
                     {uploadMutation.isError && (
-                        <p role="alert">
+                        <p role="alert" id="proof-error">
                             The proof could not be uploaded. Refresh the enquiry before trying again.
                         </p>
                     )}
@@ -167,10 +202,11 @@ export const EnquiryDetail = () => {
                             }
                         />
                     )}
-                    {enq.designProofUrl ? (
+                    {enq.revisionNote && <p className="whitespace-pre-wrap" dir="auto">Changes requested on proof {enq.proofVersion} · {enq.revisionNote}</p>}
+                    {!enq.canUploadProof ? (
                         <div className="space-y-4">
                             <div className="bg-green-50 text-green-700 p-3 rounded text-sm font-medium border border-green-200">
-                                Design Proof Uploaded
+                                {enq.designProofUrl ? "Proof " + enq.proofVersion + " shared" : "Proof uploads are closed"}
                             </div>
                             {enq.adminNotes && (
                                 <p className="text-sm text-gray-600 bg-gray-50 p-3 rounded">
@@ -179,26 +215,37 @@ export const EnquiryDetail = () => {
                             )}
                         </div>
                     ) : (
-                        <form onSubmit={handleUpload} className="space-y-4">
+                        <form key={enq._id + ":" + enq.proofVersion} onSubmit={handleUpload} className="space-y-4">
                             <div className="space-y-2">
-                                <Label>Upload Exported Design (JPG/PNG/WebP/PDF)</Label>
+                                <Label htmlFor="proof-file">Upload exported design (JPG, PNG, WebP or PDF, up to 20 MiB)</Label>
                                 <FilePicker
                                     type="file"
                                     accept="image/jpeg,image/png,image/webp,application/pdf"
-                                    onChange={(e) => setFile(e.target.files?.[0] || null)}
+                                    id="proof-file"
+                                    disabled={uploadMutation.isPending}
+                                    aria-describedby={uploadMutation.isError ? "proof-error" : uploadMutation.isPending ? "proof-progress" : "proof-result"}
+                                    onChange={(e) => {
+                                        setNotice("");
+                                        uploadMutation.reset();
+                                        const value = e.target.files?.[0];
+                                        setFile(value ? { value, version: enq.proofVersion, id: enq._id } : null);
+                                    }}
                                     required
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label>Notes for Customer</Label>
+                                <Label htmlFor="proof-notes">Internal notes</Label>
                                 <Textarea
+                                    id="proof-notes" dir="auto" disabled={uploadMutation.isPending}
+                                    aria-describedby={uploadMutation.isError ? "proof-error" : undefined}
+                                    maxLength={2000}
                                     value={adminNotes}
                                     onChange={(e) => setAdminNotes(e.target.value)}
-                                    placeholder="e.g., Please check spelling carefully."
+                                    placeholder="Notes for studio staff"
                                 />
                             </div>
                             {uploadMutation.isPending && (
-                                <progress aria-label="Proof upload" value={progress} max={100} />
+                                <progress id="proof-progress" aria-label="Proof upload" value={progress} max={100} />
                             )}
                             <Button type="submit" className="w-full" disabled={uploadMutation.isPending}>
                                 {uploadMutation.isPending ? (

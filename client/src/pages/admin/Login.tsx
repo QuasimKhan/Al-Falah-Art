@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { AccessDenied } from "../../components/auth/AccessDenied";
 import { apiClient } from "../../lib/axios";
-import { googleSignInUrl } from "../../lib/auth";
+import { googleSignInUrl, staffReturn } from "../../lib/auth";
 import { useAuthStore } from "../../store/useAuthStore";
 
 function GoogleGlyph({ className = "h-4 w-4" }: { className?: string }) {
@@ -44,7 +44,8 @@ function GoogleGlyph({ className = "h-4 w-4" }: { className?: string }) {
 
 export const AdminLogin = () => {
     const [searchParams] = useSearchParams();
-    const { user, isAuthenticated, isLoading, checkAuth } = useAuthStore();
+    const destination = staffReturn(searchParams.get("returnTo"));
+    const { user, isAuthenticated, session, isLoading, checkAuth } = useAuthStore();
 
     useEffect(() => {
         void checkAuth(apiClient);
@@ -64,8 +65,11 @@ export const AdminLogin = () => {
         );
     }
 
+    if (!isAuthenticated && session === "offline")
+        return <main className="p-6" role="status">Waiting for the studio connection.</main>;
+
     if (isAuthenticated && user?.role === "admin") {
-        return <Navigate to="/admin" replace />;
+        return <Navigate to={destination} replace />;
     }
 
     if (isAuthenticated) {
@@ -165,7 +169,7 @@ export const AdminLogin = () => {
 
                     <div className="mt-7">
                         <a
-                            href={googleSignInUrl("/admin/login")}
+                            href={googleSignInUrl(destination)}
                             className="group relative flex min-h-12 w-full items-center justify-center gap-3 rounded-full bg-[#241e1a] px-6 py-3 text-sm font-semibold text-[#fbf8f2] shadow-md shadow-[#241e1a]/15 transition-all hover:bg-[#7c2638] hover:shadow-[#7c2638]/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c2638] active:scale-[0.99]"
                         >
                             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white">

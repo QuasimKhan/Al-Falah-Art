@@ -37,11 +37,13 @@ services:
       context: .
       dockerfile: client/Dockerfile
       args:
+        LOCAL_DOCKER_BUILD: "1"
         VITE_API_URL: ${VITE_API_URL:-http://localhost:5000/api}
         VITE_SHOP_WHATSAPP: ${VITE_SHOP_WHATSAPP:-}
     environment:
       PORT: 4173
       INTERNAL_API_URL: http://api:5000
+      LOCAL_DOCKER_BUILD: "1"
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:4173}
     depends_on:
       api:

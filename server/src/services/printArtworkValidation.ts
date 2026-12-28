@@ -43,7 +43,7 @@ export function inspectPrintArtwork(
     minimumResolution?: { width: number; height: number },
 ): PrintArtworkMetadata {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new AppError('Uploaded artwork is empty', 400);
-    if (buffer.length > MAX_FILE_BYTES) throw new AppError('Each artwork file must be 20 MB or smaller', 413);
+    if (buffer.length > MAX_FILE_BYTES) throw new AppError('Each artwork file must be 20 MiB or smaller', 413);
 
     let metadata: PrintArtworkMetadata | undefined;
     if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {

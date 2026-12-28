@@ -50,11 +50,11 @@ export async function repair(kind: 'order' | 'enquiry', apply = false, after?: s
                     : await Enquiry.findById(_id).session(session);
             if (!job) return;
             const key = kind === 'order' ? { orderId: _id } : { enquiryId: _id };
-            const { paid } = await ledger(key, session);
+            const result = await ledger(key, session);
             const total =
                 'state' in job ? job.priceSnapshot.totalPaise : Math.round(job.pricingSnapshot.totalPayable * 100);
             if (
-                paid > total ||
+                result.review || result.paid + result.waivedPaise > total ||
                 (await Payment.exists({
                     ...key,
                     status: { $in: ['verified', 'Success'] },
@@ -63,7 +63,7 @@ export async function repair(kind: 'order' | 'enquiry', apply = false, after?: s
                 }).session(session))
             )
                 return 'review';
-            refreshSummary(job, paid);
+            refreshSummary(job, result);
             if (!job.isModified()) return;
             if (apply)
                 await model.updateOne(

@@ -1,10 +1,11 @@
+import type { CatalogCategory, CatalogProduct, CatalogPage } from "../../../shared/print";
 import { QueryClient } from "@tanstack/react-query";
 
 export interface AppInitialData {
-    product?: { slug: string; value: unknown };
-    categories?: unknown;
-    featured?: unknown;
-    products?: { key?: string; search?: string; sort?: string; value: unknown };
+    product?: { slug: string; value: CatalogProduct | null };
+    categories?: CatalogCategory[];
+    featured?: CatalogProduct[];
+    products?: { key?: string; search?: string; sort?: string; value: CatalogPage<CatalogProduct> };
     storefront?: unknown;
 }
 
@@ -17,7 +18,7 @@ export function createAppQueryClient(initial?: AppInitialData) {
                 refetchOnWindowFocus: false,
                 retry: (failureCount, error) => {
                     const status = (error as { response?: { status?: number } })?.response?.status;
-                    if (status && [401, 403, 404].includes(status)) {
+                    if (status && [400, 401, 403, 404, 409, 429].includes(status)) {
                         return false;
                     }
                     return failureCount < 2;
@@ -40,7 +41,7 @@ export function createAppQueryClient(initial?: AppInitialData) {
                 initial.products.search ?? "",
                 initial.products.sort ?? "name_asc",
             ],
-            initial.products.value,
+            { pages: [initial.products.value], pageParams: [null] },
         );
     }
     if (initial?.featured) {

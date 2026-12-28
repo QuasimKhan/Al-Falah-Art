@@ -26,7 +26,7 @@ test('artwork content must match its actual supported file signature and configu
     assert.throws(() => inspectPrintArtwork(Buffer.from('%PDF-1.7'), 'image/png'), /does not match/);
     assert.deepEqual(inspectPrintArtwork(Buffer.from('%PDF-1.7'), 'application/pdf'), { mimeType: 'application/pdf' });
     assert.throws(() => inspectPrintArtwork(Buffer.from('not artwork'), 'image/jpeg'), /valid PDF, JPEG, or PNG/);
-    assert.throws(() => inspectPrintArtwork(Buffer.alloc(20 * 1024 * 1024 + 1), 'application/pdf'), /20 MB or smaller/);
+    assert.throws(() => inspectPrintArtwork(Buffer.alloc(20 * 1024 * 1024 + 1), 'application/pdf'), /20 MiB or smaller/);
 });
 
 test('artwork count is capped and print specifications use only configured options', () => {

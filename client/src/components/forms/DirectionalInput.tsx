@@ -1,3 +1,4 @@
+import { useLabels } from "../../lib/labels";
 import { useState, type ComponentProps } from "react";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -16,12 +17,12 @@ interface SharedProps {
 function DirectionControl({ label, direction, setDirection }: {
     label: string; direction: Direction; setDirection: (value: Direction) => void;
 }) {
-    return <label className="inline-flex items-center gap-1.5 text-[11px] font-normal text-[#766a5e]">Text direction
-        <select aria-label={`${label} text direction`} value={direction} onChange={(event) => {
+    const tr = useLabels();
+    return <label className="inline-flex items-center gap-1.5 text-[11px] font-normal text-[#766a5e]">{tr("Text direction")}<select aria-label={`${label} text direction`} value={direction} onChange={(event) => {
             const next = event.target.value as Direction;
             setDirection(next);
         }} className="rounded border border-[#d8cbbd] bg-white px-1.5 py-1 text-xs text-[#493d33]">
-            <option value="auto">Auto</option><option value="ltr">Left to right</option><option value="rtl">Right to left</option>
+            <option value="auto">{tr("Auto")}</option><option value="ltr">{tr("Left to right")}</option><option value="rtl">{tr("Right to left")}</option>
         </select>
     </label>;
 }

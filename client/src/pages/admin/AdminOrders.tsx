@@ -1,8 +1,15 @@
+import { carrierDestination } from "../../../../shared/carrier.mjs";
+import { refreshViews } from "../../lib/refresh";
+import { forgetReference, pendingReference, recordCounterPayment, recoverReference } from "../../lib/submissionReference";
+import { getOrderDraftStorage } from "../../lib/orderDraft";
+import { rupeesToPaise } from "../../lib/paise.js";
 import { FilePicker, PrivateFile, type FileInfo } from "../../components/ArtworkPreview";
+import { orderContact } from "../../lib/orderContact";
 import { useLiveOrders } from "../../lib/liveOrders";
 import { PaymentSummary } from "../../components/PaymentSummary";
 import { useRef, useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { LegacyQueue } from "./LegacyQueue";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/axios";
 import { ContactActions, ExportPanel } from "../../components/admin/OrderActions";
@@ -12,6 +19,8 @@ import { queues } from "../../lib/workQueues";
 import { PrintJobSheet, type PrintJobOrder } from "../../components/admin/PrintJobSheet";
 
 type Job = PrintJobOrder & {
+    paymentReview?: boolean;
+    hasReceipt?: boolean;
     trackingToken: string;
     __v: number;
     estimatedReadyDate?: string;
@@ -31,6 +40,8 @@ type Action = { order: Job; kind: string; title: string };
 const base = "/v1/admin/orders";
 function nextAction(order: Job): [string, string] | undefined {
     const { state, paymentSummary, fulfillmentMode, latestProof } = order;
+    if (order.paymentReview && ["READY_FOR_PICKUP", "READY_FOR_DISPATCH", "DISPATCHED"].includes(state))
+        return;
     switch (state) {
         case "ARTWORK_REVIEW":
             return ["DESIGNING", "Start design"];
@@ -62,7 +73,7 @@ function nextAction(order: Job): [string, string] | undefined {
         case "DISPATCHED":
             return ["complete", "Confirm delivery"];
         case "CANCELLATION_REQUESTED":
-            return paymentSummary.settledPaise
+            return order.hasReceipt || paymentSummary.settledPaise
                 ? ["REFUND_PENDING", "Accept and prepare refund"]
                 : ["CANCELLED", "Accept cancellation"];
         case "REFUND_PENDING":
@@ -71,6 +82,11 @@ function nextAction(order: Job): [string, string] | undefined {
 }
 export function AdminOrders() {
     useLiveOrders();
+    const [params] = useSearchParams();
+    return params.get("queue") === "legacy" ? <LegacyQueue /> : <ProductionQueue />;
+}
+
+function ProductionQueue() {
     const [params, setParams] = useSearchParams();
     const payment = params.get("payment") || "";
     const state = params.get("state") || "",
@@ -108,8 +124,9 @@ export function AdminOrders() {
             <header>
                 <p className="eyebrow">Production</p>
                 <h1>Orders</h1>
+                <Link className="underline" to="/admin/orders?queue=legacy">Legacy enquiries</Link>
             </header>
-            <ExportPanel state={state} payment={payment} />
+            <ExportPanel state={state} payment={payment} q={q} />
             <form
                 className="flex flex-wrap gap-3 items-end"
                 onSubmit={(e) => {
@@ -164,11 +181,11 @@ export function AdminOrders() {
             {query.data && !query.data.data.length && <p>No orders found in this queue.</p>}
             {query.data?.data.map((order) => {
                 const {
-                    customerId: customer,
                     latestProof: proof,
                     deliveryTracking: tracking,
                     paymentSummary: money,
                 } = order;
+                const customer = orderContact(order);
                 const next = nextAction(order);
                 const act = (kind: string, title: string) => setAction({ order, kind, title });
                 return (
@@ -183,7 +200,7 @@ export function AdminOrders() {
                                     {order.productSnapshot.productName} × {order.quantity}
                                 </h2>
                                 <p>
-                                    {order.recordSnapshot?.customer.name || customer?.name} · {order.recordSnapshot?.customer.phone || customer?.phone} · {order.fulfillmentMode}{" "}
+                                    <bdi>{customer?.name}</bdi> · <bdi>{customer?.phone}</bdi> · {order.fulfillmentMode}{" "}
                                     {order.stockVariant !== "default" && order.stockVariant}
                                 </p>
                             </div>
@@ -219,8 +236,8 @@ export function AdminOrders() {
                         )}
                         {order.state === "REFUND_PENDING" && (
                             <p>
-                                Issue a full refund in Razorpay for {order.refundReferences?.join(", ")}{" "}
-                                before verification.
+                                Check existing refunds in Razorpay before issuing any remaining refund.{" "}
+                                {order.refundReferences?.join(", ")} Verify the full cancellation once processed.
                             </p>
                         )}
                         <div className="work-actions">
@@ -309,20 +326,27 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
         node.showModal();
         return () => node.close();
     }, []);
-    const [key] = useState(() => crypto.randomUUID());
     const [progress, setProgress] = useState(0);
     const cache = useQueryClient();
     const path = base + "/" + order._id;
+    const scope = "counter:" + order._id;
+    const storage = getOrderDraftStorage();
+    const [key, setKey] = useState(() => kind === "payment" ? pendingReference(storage, scope) : null);
+    const receipt = useQuery({
+        queryKey: ["counter-receipt", order._id, key],
+        enabled: Boolean(key),
+        retry: false,
+        queryFn: () => recoverReference(apiClient, path + "/payments/offline", key!),
+    });
+    const checking = Boolean(key && (receipt.isFetching || receipt.isError || receipt.isPending || receipt.data));
     const save = useMutation({
         mutationFn: async (form: FormData) => {
             const data = Object.fromEntries(form);
             switch (kind) {
                 case "payment":
-                    return apiClient.post(
-                        path + "/payments/offline",
-                        { amountPaise: Math.round(Number(data.amount) * 100), method: data.method },
-                        { headers: { "Idempotency-Key": key } },
-                    );
+                    return recordCounterPayment(apiClient, storage, order._id, {
+                        amountPaise: rupeesToPaise(Number(data.amount)), method: String(data.method),
+                    });
                 case "proof":
                     return apiClient.post(path + "/proofs", form, {
                         onUploadProgress: (e) => setProgress(Math.round((e.progress || 0) * 100)),
@@ -346,12 +370,14 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
                     });
             }
         },
+        onError: () => {
+            if (kind === "payment") {
+                setKey(pendingReference(storage, scope));
+                if (key) void receipt.refetch();
+            }
+        },
         onSuccess: async () => {
-            await Promise.all(
-                ["admin-orders", "operations", "admin-inventory", "stock-history"].map((k) =>
-                    cache.invalidateQueries({ queryKey: [k] }),
-                ),
-            );
+            await refreshViews(cache, "orders");
             close();
         },
     });
@@ -368,7 +394,7 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
             <form
                 onSubmit={(e) => {
                     e.preventDefault();
-                    save.mutate(new FormData(e.currentTarget));
+                    if (!checking && !save.isPending) save.mutate(new FormData(e.currentTarget));
                 }}
             >
                 <header>
@@ -376,16 +402,35 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
                     <h2>{title}</h2>
                 </header>
                 <p>
-                    {order.productSnapshot.productName} × {order.quantity} · {order.customerId?.name}
+                    {order.productSnapshot.productName} × {order.quantity} · {orderContact(order)?.name}
                 </p>
                 {kind === "payment" ? (
                     <>
+                        {key && receipt.isFetching && <p role="status">Checking the last receipt…</p>}
+                        {key && receipt.isError && (
+                            <p role="alert">Could not check the receipt. Do not collect again.
+                                <button type="button" onClick={() => void receipt.refetch()}>Retry check</button>
+                            </p>
+                        )}
+                        {key && receipt.data && (
+                            <section className="panel">
+                                <p role="status">Already recorded · {formatRupees(receipt.data.amountPaise)} · {receipt.data.method}</p>
+                                <p>Receipt {receipt.data.id}</p>
+                                <button type="button" className="secondary" onClick={() => {
+                                    if (!confirm("Record a separate payment received from this customer?")) return;
+                                    forgetReference(storage, scope, key);
+                                    setKey(null);
+                                    save.reset();
+                                }}>Start a separate payment</button>
+                            </section>
+                        )}
                         <label>
                             Received in rupees
                             <input
                                 required
                                 name="amount"
                                 type="number"
+                                disabled={checking}
                                 inputMode="decimal"
                                 max={order.paymentSummary.outstandingPaise / 100}
                                 defaultValue={order.paymentSummary.outstandingPaise / 100}
@@ -395,7 +440,7 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
                         </label>
                         <label>
                             Payment method
-                            <select name="method">
+                            <select name="method" disabled={checking}>
                                 <option value="cash">Cash</option>
                                 <option value="upi">UPI</option>
                                 <option value="card">Card</option>
@@ -415,13 +460,15 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
                         </label>
                         <label>
                             Tracking link (optional)
-                            <input name="trackingUrl" type="url" pattern="https://.*" />
+                            <input name="trackingUrl" type="url" maxLength={2048} placeholder="https://…"
+                                onInput={({ currentTarget: input }) => input.setCustomValidity(
+                                    carrierDestination(input.value) === null ? "Enter a valid HTTPS address without credentials." : "")} />
                         </label>
                     </>
                 ) : kind === "proof" ? (
                     <>
                         <label>
-                            Private proof · up to 20 MB
+                            Private proof · up to 20 MiB
                             <FilePicker
                                 required
                                 name="proof"
@@ -459,9 +506,9 @@ function ActionSheet({ order, kind, title, close }: Action & { close: () => void
                         />
                     </label>
                 )}
-                {save.isError && <p role="alert">{messageFor(save.error)}</p>}
+                {save.isError && !receipt.data && <p role="alert">{messageFor(save.error)}</p>}
                 <div className="work-actions">
-                    <button className="primary" disabled={save.isPending}>
+                    <button className="primary" disabled={save.isPending || checking}>
                         {save.isPending ? "Saving…" : title}
                     </button>
                     <button className="secondary" disabled={save.isPending} type="button" onClick={close}>

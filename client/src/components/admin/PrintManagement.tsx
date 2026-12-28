@@ -1,5 +1,11 @@
+import { DesignPreview } from "../catalog/DesignPreview";
+import { refreshViews } from "../../lib/refresh";
+import { useAdminList } from "./useAdminList";
+import { adminOptions } from "../../lib/adminPages";
+import { stockKeys, stockName } from "../../../../shared/stockKeys.mjs";
 import { Link, useSearchParams } from "react-router-dom";
-import { FilePicker } from "../ArtworkPreview";
+import { useCatalogSave } from "./useCatalogSave";
+import { FilePicker, LocalFile } from "../ArtworkPreview";
 import { useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
@@ -8,6 +14,7 @@ import { apiClient } from "../../lib/axios";
 type Policy = "admin_template_only" | "template_or_customer_artwork" | "studio_or_customer_artwork";
 type PrintFamily = "card" | "poster_banner" | "custom_print" | "unclassified";
 interface CategoryRecord {
+    __v: number;
     _id: string;
     name: string;
     printFamily: PrintFamily;
@@ -30,7 +37,11 @@ interface ProductRecord extends Setup {
         minimumImageResolutionPx?: { width: number; height: number };
     };
 }
+type Question = { key: string; label: string; required: boolean };
 interface TemplateRecord {
+    previewUrl: string;
+    personalizationFields?: Question[];
+    __v: number;
     _id: string;
     productId: string;
     title: string;
@@ -76,14 +87,21 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
     const [notice, setNotice] = useState("");
     const [productId, setProductId] = useState(params.get("product") || "");
     const [templateCode, setTemplateCode] = useState("");
+    const [questions, setQuestions] = useState<Question[] | null>(null);
+    const publishing = useRef(false);
+    const templateForm = useRef<HTMLFormElement>(null);
+    const toggling = useRef(false);
     const [templateTitle, setTemplateTitle] = useState("");
     const [templateFile, setTemplateFile] = useState<File | null>(null);
     const [previewFile, setPreviewFile] = useState<File | null>(null);
     const [inventoryProductId, setInventoryProductId] = useState("");
-    const [variantKey, setVariantKey] = useState("default");
+    const [variantKey, setVariantKey] = useState("");
+    const [newKey, setNewKey] = useState("");
     const [stockDelta, setStockDelta] = useState("");
     const [stockReason, setStockReason] = useState("");
-    const [specProductId, setSpecProductId] = useState("");
+    const catalogSave = useCatalogSave();
+    const [specBase, setSpecBase] = useState<ProductRecord>();
+    const specProductId = specBase?._id;
     const [spec, setSpec] = useState<NonNullable<ProductRecord["printSpecificationOptions"]>>({
         dimensions: [],
         paperGsmOptions: [],
@@ -93,70 +111,97 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
     const [upload, setUpload] = useState<number | null>(null);
     const stockKey = useRef({ payload: "", key: "" });
     const [adjusting, setAdjusting] = useState(false);
-    const history = useQuery({
-        queryKey: ["stock-history"],
-        enabled: section === "stock",
-        queryFn: async () =>
-            (await apiClient.get("/v1/admin/inventory?history=1")).data.data as Array<{
-                _id: string;
-                createdAt: string;
-                inventoryItemId?: { productId?: { name: string }; variantKey: string };
-                reason: string;
-                delta: number;
-                resultingOnHandQuantity: number;
-            }>,
-    });
+    const [reasonSearch, setReasonSearch] = useState("");
+    const [stockSearch, setStockSearch] = useState("");
+    const history = useAdminList<{
+        _id: string; createdAt: string; inventoryItemId?: { productId?: { name: string }; variantKey: string };
+        reason: string; delta: number; resultingOnHandQuantity: number;
+    }>("stock-history", "/v1/admin/inventory", { history: "1", q: reasonSearch.trim(),
+        productId: inventoryProductId || undefined }, section === "stock");
     const queryClient = useQueryClient();
     const categories = useQuery({
-        queryKey: ["admin-categories"],
-        queryFn: async () =>
-            (await apiClient.get("/v1/admin/catalog/categories")).data.data as CategoryRecord[],
+        queryKey: ["admin-categories", "options"],
+        enabled: section === "print",
+        queryFn: ({ signal }) => adminOptions<CategoryRecord>(apiClient, "/v1/admin/catalog/categories", {}, signal),
     });
-    const products = useQuery({
-        queryKey: ["admin-products"],
-        queryFn: async () => (await apiClient.get("/v1/admin/catalog/products")).data.data as ProductRecord[],
+    const productList = useAdminList<ProductRecord>("admin-products", "/v1/admin/catalog/products");
+    const requested = section === "stock" ? inventoryProductId : section === "templates" ? productId : params.get("product");
+    const selectedProduct = useQuery({
+        queryKey: ["admin-products", "selected", requested],
+        enabled: !!requested && !productList.data.some(p => p._id === requested),
+        queryFn: async ({ signal }) => (await apiClient.get("/v1/admin/catalog/products/" +
+            encodeURIComponent(requested!), { signal })).data.data as ProductRecord,
     });
+    const picked = selectedProduct.data;
+    const products = { ...productList, data: picked && !productList.data.some(p => p._id === picked._id)
+        ? [picked, ...productList.data] : productList.data };
+    const chosen = requested ? products.data.find(p => p._id === requested)?._id || "" : products.data[0]?._id || "";
+    const templateProduct = section === "print" ? chosen : productId;
     const templates = useQuery({
-        queryKey: ["admin-templates"],
-        enabled: section !== "stock",
-        queryFn: async () =>
-            (await apiClient.get("/v1/admin/catalog/templates")).data.data as TemplateRecord[],
+        queryKey: ["admin-templates", templateProduct],
+        enabled: section !== "stock" && !!templateProduct,
+        queryFn: ({ signal }) => adminOptions<TemplateRecord>(apiClient, "/v1/admin/catalog/templates",
+            { productId: templateProduct }, signal),
     });
-    const inventory = useQuery({
-        queryKey: ["admin-inventory"],
-        enabled: section === "stock",
-        queryFn: async () => (await apiClient.get("/v1/admin/inventory")).data.data as InventoryRecord[],
-    });
+    const allTemplates = useAdminList<TemplateRecord>("admin-templates", "/v1/admin/catalog/templates", {},
+        section === "templates" && !templateProduct);
+    const shownTemplates = templateProduct ? templates : allTemplates;
+    const inventory = useAdminList<InventoryRecord>("admin-inventory", "/v1/admin/inventory",
+        { q: stockSearch.trim(), productId: inventoryProductId || undefined }, section === "stock");
 
-    const refresh = async () => {
-        await Promise.all(
-            [
-                "admin-categories",
-                "admin-products",
-                "admin-templates",
-                "admin-inventory",
-                "operations",
-                "stock-history",
-                "catalog-product",
-                "catalog-products",
-                "catalog-categories",
-                "catalog-product-templates",
-            ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-        );
-    };
-    const savePolicy = async (path: string, body: Record<string, unknown>) => {
+    const refresh = () => refreshViews(queryClient, "catalog");
+    const savePolicy = async (path: string, base: ProductRecord | CategoryRecord | TemplateRecord, body: object) => {
         setNotice("");
         try {
             setSaving(true);
-            await apiClient.put(path, body);
+            const result = await catalogSave.save(path, base, body);
             await refresh();
-            setNotice("Print settings saved.");
+            setNotice(result.message);
+            return true;
         } catch (error) {
-            setNotice(getErrorMessage(error, "Could not save print settings."));
+            setNotice(error instanceof Error && !(error instanceof AxiosError) ? error.message : getErrorMessage(error, "Could not save print settings."));
         } finally {
             setSaving(false);
         }
     };
+
+    async function toggleTemplate(template: TemplateRecord) {
+        if (saving || publishing.current || toggling.current) return;
+        toggling.current = true;
+        setSaving(true);
+        try {
+            // An unfiltered list may only contain its first page.
+            const rows = await adminOptions<TemplateRecord>(apiClient, "/v1/admin/catalog/templates",
+                { productId: template.productId });
+            const current = rows.find(row => row._id === template._id);
+            if (!current || current.__v !== template.__v || current.isActive !== template.isActive) {
+                await refresh();
+                setNotice("This template changed. Review the current list before trying again.");
+                return;
+            }
+            const remaining = rows.filter(row => row.isActive && row._id !== template._id).length;
+            const warning = template.isActive
+                ? remaining === 0 ? "This is the last active template. Template-only orders will be unavailable until another is active."
+                    : remaining + " other active template(s) will remain for this product."
+                : "This design will be available for new orders.";
+            if (!confirm((template.isActive ? "Deactivate " : "Activate ") + template.title + " · " +
+                template.code + " v" + template.version + " for new orders? " + warning)) return;
+            await savePolicy("/v1/admin/catalog/templates/" + template._id, template, { isActive: !template.isActive });
+        } catch {
+            setNotice("Could not check active designs. Retry before changing availability.");
+        } finally {
+            toggling.current = false;
+            setSaving(false);
+        }
+    }
+
+    const code = templateCode.trim().toUpperCase();
+    const prior = templates.data?.filter(row => row.productId === productId && row.code === code)
+        .sort((a, b) => b.version - a.version)[0];
+    const nextVersion = (prior?.version ?? 0) + 1;
+    const fields = questions ?? prior?.personalizationFields ?? [];
+    const patchQuestion = (index: number, change: Partial<Question>) =>
+        setQuestions(fields.map((field, i) => i === index ? { ...field, ...change } : field));
 
     const createTemplate = async (event: FormEvent) => {
         event.preventDefault();
@@ -166,6 +211,14 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
             setNotice("Choose a product, preview image, print-ready file, template code, and title.");
             return;
         }
+        if (publishing.current || !templates.isSuccess) return;
+        const personalizationFields = fields.map(({ key, label, required }) =>
+            ({ key: key.trim(), label: label.trim(), required }));
+        if (new Set(personalizationFields.map(field => field.key)).size !== fields.length ||
+            personalizationFields.some(field => !field.label || ["constructor", "prototype"].includes(field.key)))
+            return setNotice("Each question needs a different key and a label.");
+        if (prior && !confirm(`Publish ${code} v${nextVersion} for ${product.name} with ${fields.length} questions? This hides v${prior.version} for new orders. Existing orders keep their original file.`)) return;
+        publishing.current = true;
         setNotice("");
         try {
             setUpload(0);
@@ -181,17 +234,18 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                 JSON.stringify({
                     productId: product._id,
                     categoryId: product.categoryId,
-                    code: templateCode.trim().toUpperCase(),
-                    version: 1,
+                    code, version: nextVersion,
+                    replace: prior ? { id: prior._id, expectedVersion: prior.__v } : undefined,
                     title: templateTitle.trim(),
                     previewUrl: preview.data.data.imageUrl,
-                    personalizationFields: [],
+                    personalizationFields,
                 }),
             );
             await apiClient.post("/v1/admin/catalog/templates/upload", templateForm, {
                 onUploadProgress: (e) => setUpload(Math.round((e.progress || 0) * 100)),
             });
             form.reset();
+            setQuestions(null);
             setTemplateCode("");
             setTemplateTitle("");
             setTemplateFile(null);
@@ -199,14 +253,29 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
             await refresh();
             setNotice("Template added.");
         } catch (error) {
+            if (error instanceof AxiosError && error.response?.status === 409) await templates.refetch();
             setNotice(getErrorMessage(error, "Could not upload or save this template."));
         } finally {
+            publishing.current = false;
             setUpload(null);
         }
     };
 
+    const stockProduct = products.data?.find(p => p._id === inventoryProductId);
+    const stockLevels = useQuery({
+        queryKey: ["admin-inventory", inventoryProductId],
+        enabled: section === "stock" && !!inventoryProductId,
+        queryFn: ({ signal }) => adminOptions<InventoryRecord>(apiClient, "/v1/admin/inventory",
+            { productId: inventoryProductId }, signal),
+    });
+    const levels = stockLevels.data ?? [];
+    const configured = stockKeys(stockProduct?.variants);
+    const options = configured.length ? configured : [...new Set(["default", ...levels.map(i => i.variantKey)])];
     const adjustStock = async (event: FormEvent) => {
         event.preventDefault();
+        if (adjusting || !stockLevels.isSuccess || !stockProduct) return;
+        const name = variantKey ? variantKey : stockName(newKey);
+        const openStock = !levels.some(item => item.variantKey === name);
         const delta = Number(stockDelta);
         if (!inventoryProductId || !Number.isSafeInteger(delta) || delta === 0 || !stockReason.trim()) {
             setNotice("Choose a product, enter a non-zero whole-number adjustment, and provide a reason.");
@@ -215,12 +284,14 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
         setNotice("");
         try {
             setAdjusting(true);
-            const payload = JSON.stringify([inventoryProductId, variantKey, delta, stockReason]);
+            if (openStock && (delta < 1 || !confirm("Start tracking " + name + " for " + stockProduct.name +
+                " with " + delta + " units? Orders will now check this stock."))) return;
+            const payload = JSON.stringify([inventoryProductId, name, delta, stockReason]);
             if (stockKey.current.payload !== payload)
                 stockKey.current = { payload, key: crypto.randomUUID() };
             await apiClient.post("/v1/admin/inventory/adjustments", {
                 productId: inventoryProductId,
-                variantKey: variantKey.trim() || "default",
+                variantKey: name, openStock,
                 delta,
                 reason: stockReason.trim(),
                 idempotencyKey: stockKey.current.key,
@@ -262,21 +333,22 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                 bleedOptionsMm: list("bleed").map(Number),
                 ...(width && height ? { minimumImageResolutionPx: { width, height } } : {}),
             };
-            await savePolicy(`/v1/admin/catalog/products/${specProductId}`, { printSpecificationOptions });
+            if (specBase && await savePolicy(`/v1/admin/catalog/products/${specProductId}`, specBase, { printSpecificationOptions }))
+                setSpecBase(undefined);
         } catch (error) {
             setNotice(getErrorMessage(error, "Could not save print options."));
         }
     };
 
-    const requested = params.get("product");
-    const chosen = requested
-        ? products.data?.find((p) => p._id === requested)?._id || ""
-        : products.data?.[0]?._id || "";
-    const loading = categories.isLoading || products.isLoading;
+    const loading = categories.isLoading || products.isLoading || selectedProduct.isLoading;
     const loadError = categories.isError || products.isError;
 
     return (
         <div className="space-y-6">
+            {catalogSave.dialog}
+            {selectedProduct.isError && <p role="alert">Selected product unavailable.
+                <button type="button" onClick={() => selectedProduct.refetch()}>Retry</button></p>}
+            {!products.isLoading && <div className="flex items-center gap-3 text-sm">Product choices {products.more}</div>}
             {loadError && (
                 <p role="alert">
                     Catalog unavailable.{" "}
@@ -303,7 +375,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         className={fieldClass}
                                         value={chosen}
                                         onChange={(e) => {
-                                            setSpecProductId("");
+                                            setSpecBase(undefined);
                                             setNotice("");
                                             setParams(
                                                 { tab: "print", product: e.target.value },
@@ -378,6 +450,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                     onChange={(event) => {
                                                         void savePolicy(
                                                             `/v1/admin/catalog/products/${product._id}`,
+                                                            product,
                                                             {
                                                                 designSourcePolicy:
                                                                     event.target.value === "inherit"
@@ -403,6 +476,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                     onChange={(event) =>
                                                         void savePolicy(
                                                             "/v1/admin/catalog/products/" + product._id,
+                                                            product,
                                                             {
                                                                 briefType: event.target.value || null,
                                                             },
@@ -420,7 +494,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                             <button
                                                 className="min-h-11 rounded-lg border border-[#d8cbbd] px-3 text-xs font-semibold"
                                                 onClick={() => {
-                                                    setSpecProductId(product._id);
+                                                    setSpecBase(product);
                                                     setSpec(
                                                         product.printSpecificationOptions || {
                                                             dimensions: [],
@@ -434,8 +508,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                 Edit print options
                                             </button>
                                             <p className="col-span-full text-xs text-stone-600">
-                                                Artwork and order form changes save automatically. Use print
-                                                options for paper, finish and file requirements.
+                                                The artwork and order form selectors above save automatically. The editors below have separate Save buttons.
                                             </p>
                                             <div className="col-span-full min-w-0" hidden={!!specProductId}>
                                                 <VariantEditor product={product} refresh={refresh} />
@@ -449,6 +522,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         Print options ·{" "}
                                         {products.data?.find((p) => p._id === specProductId)?.name}
                                     </h3>
+                                    <p>Choose Save options to apply changes to paper, finish and file requirements.</p>
                                     {spec.dimensions.map((d, i) => (
                                         <div className="grid gap-3 grid-cols-2 sm:grid-cols-4" key={i}>
                                             <label>
@@ -566,7 +640,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         <button
                                             type="button"
                                             className="min-h-10 rounded-lg border border-[#d8cbbd] px-4 text-sm"
-                                            onClick={() => setSpecProductId("")}
+                                            onClick={() => setSpecBase(undefined)}
                                         >
                                             Cancel
                                         </button>
@@ -628,6 +702,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                                         : "template_or_customer_artwork";
                                                                 void savePolicy(
                                                                     `/v1/admin/catalog/categories/${category._id}`,
+                                                                    category,
                                                                     {
                                                                         printFamily: family,
                                                                         designSourcePolicy:
@@ -661,6 +736,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                             onChange={(event) => {
                                                                 void savePolicy(
                                                                     `/v1/admin/catalog/categories/${category._id}`,
+                                                                    category,
                                                                     {
                                                                         designSourcePolicy:
                                                                             event.target.value || null,
@@ -688,6 +764,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                                 void savePolicy(
                                                                     "/v1/admin/catalog/categories/" +
                                                                         category._id,
+                                                                    category,
                                                                     {
                                                                         briefType: e.target.value,
                                                                     },
@@ -715,14 +792,17 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                 {section === "templates" && (
                     <section className="rounded-2xl border border-[#e5dace] bg-white p-5 sm:p-6">
                         <h2 className="font-serif text-xl text-[#29231f]">Design templates</h2>
-                        {templates.isError && <p role="alert">Could not load templates.</p>}
-                        <form onSubmit={createTemplate} className="mt-4 grid gap-3 sm:grid-cols-2">
+                        {templateProduct && templates.isError && <button onClick={() => templates.refetch()}>Retry loading templates</button>}
+                        {templateProduct && templates.isLoading && <p role="status">Loading templates…</p>}
+                        <p className="text-sm">Publish a version to save the template. Activation changes take effect on confirmation.</p>
+                        <form ref={templateForm} onSubmit={createTemplate}>
+                          <fieldset disabled={upload !== null} className="mt-4 grid gap-3 sm:grid-cols-2">
                             <label className="text-sm">
                                 Product
                                 <select
                                     className={fieldClass}
                                     value={productId}
-                                    onChange={(event) => setProductId(event.target.value)}
+                                    onChange={(event) => { setProductId(event.target.value); setQuestions(null); }}
                                     required
                                 >
                                     <option value="">Choose product</option>
@@ -737,8 +817,9 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                 Template code
                                 <input
                                     className={fieldClass}
-                                    value={templateCode}
-                                    onChange={(event) => setTemplateCode(event.target.value)}
+                                    id="template-code" value={templateCode}
+                                    maxLength={64} pattern={"[a-zA-Z0-9_\\-]+"}
+                                    onChange={(event) => { setTemplateCode(event.target.value); setQuestions(null); }}
                                     required
                                 />
                             </label>
@@ -752,7 +833,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                 />
                             </label>
                             <label className="text-sm">
-                                Public preview image
+                                Public preview image · JPEG, PNG or WebP up to 10 MiB. Use a square preview with the complete design visible.
                                 <FilePicker
                                     className={fieldClass}
                                     type="file"
@@ -771,40 +852,82 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     required
                                 />
                             </label>
+                            <section className="space-y-3 sm:col-span-2">
+                                {prior && <div className="flex flex-wrap gap-4">
+                                    <DesignPreview src={prior.previewUrl} name={prior.title + " · " + prior.code + " v" + prior.version}
+                                        className="size-28" />
+                                    <p>Replacing {prior.code} v{prior.version} · {prior.title}</p>
+                                </div>}
+                                {previewFile && <LocalFile file={previewFile} />}
+                                <h3>Personalisation questions</h3>
+                                {fields.map((field, i) => <div key={i} className="grid gap-2 sm:grid-cols-2">
+                                    <label>Key
+                                        <input className={fieldClass} required maxLength={64} pattern="[A-Za-z][A-Za-z0-9_]*"
+                                            placeholder="guest_name" value={field.key}
+                                            onChange={e => patchQuestion(i, { key: e.target.value })} />
+                                    </label>
+                                    <label>Question
+                                        <input className={fieldClass} required maxLength={120} value={field.label}
+                                            onChange={e => patchQuestion(i, { label: e.target.value })} />
+                                    </label>
+                                    <label><input type="checkbox" checked={field.required}
+                                        onChange={e => patchQuestion(i, { required: e.target.checked })} /> Required</label>
+                                    <button type="button" onClick={() => setQuestions(fields.filter((_, j) => i !== j))}>
+                                        Remove question {i + 1}
+                                    </button>
+                                </div>)}
+                                <button type="button" disabled={fields.length >= 100}
+                                    onClick={() => setQuestions([...fields, { key: "", label: "", required: false }])}>
+                                    Add question
+                                </button>
+                            </section>
                             <button
-                                disabled={upload !== null}
+                                disabled={upload !== null || !templates.isSuccess}
                                 className="min-h-11 self-end rounded-lg bg-[#7c2638] px-4 text-sm font-semibold text-white"
                             >
                                 <span role="status">
-                                    {upload === null ? "Add template" : "Uploading " + upload + "%"}
+                                    {upload === null ? "Publish version " + nextVersion : "Uploading " + upload + "%"}
                                 </span>
                             </button>
+                          </fieldset>
                         </form>
-                        {templates.data?.some((t) => !productId || t.productId === productId) ? (
+                        {shownTemplates.data?.length ? (
                             <div className="mt-5 divide-y divide-[#eee6dc]">
-                                {templates.data
+                                {shownTemplates.data
                                     .filter((t) => !productId || t.productId === productId)
                                     .map((template) => (
                                         <div
                                             key={template._id}
                                             className="flex items-center justify-between gap-3 py-3 text-sm"
                                         >
-                                            <span>
+                                            <div className="min-w-0">
+                                                <DesignPreview name={template.title + " · " + template.code + " v" + template.version}
+                                                    src={template.previewUrl} className="size-24" />
                                                 {template.title}{" "}
                                                 <span className="text-xs text-[#766a5e]">
                                                     · {template.code} v{template.version}
                                                 </span>
-                                            </span>
+                                                <button type="button" className="block min-h-11 underline"
+                                                    disabled={upload !== null}
+                                                    onClick={() => {
+                                                        if ((templateCode || templateTitle || templateFile || previewFile || questions) &&
+                                                            !confirm("Discard the template draft and prepare a replacement?")) return;
+                                                        templateForm.current?.reset();
+                                                        setTemplateFile(null);
+                                                        setPreviewFile(null);
+                                                        setQuestions(null);
+                                                        setProductId(template.productId);
+                                                        setTemplateCode(template.code);
+                                                        setTemplateTitle(template.title);
+                                                        document.getElementById("template-code")?.focus();
+                                                    }}>Replace with a new version</button>
+                                            </div>
                                             <button
                                                 className="min-h-9 rounded-lg border border-[#d8cbbd] px-3 text-xs"
-                                                onClick={() =>
-                                                    void savePolicy(
-                                                        `/v1/admin/catalog/templates/${template._id}`,
-                                                        {
-                                                            isActive: !template.isActive,
-                                                        },
-                                                    )
-                                                }
+                                                type="button" disabled={saving || upload !== null || (!template.isActive && shownTemplates.data?.some(row =>
+                                                    row.productId === template.productId && row.code === template.code &&
+                                                    row.version > template.version))}
+                                                onClick={() => void toggleTemplate(template)}
                                             >
                                                 {template.isActive ? "Deactivate" : "Activate"}
                                             </button>
@@ -812,8 +935,9 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     ))}
                             </div>
                         ) : (
-                            <p className="mt-4 text-sm text-[#766a5e]">No matching templates.</p>
+                            shownTemplates.isSuccess && <p className="mt-4 text-sm text-[#766a5e]">No matching templates.</p>
                         )}
+                        {!templateProduct && allTemplates.more}
                     </section>
                 )}
                 {section === "stock" && (
@@ -829,7 +953,12 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     <select
                                         className={fieldClass}
                                         value={inventoryProductId}
-                                        onChange={(event) => setInventoryProductId(event.target.value)}
+                                        onChange={(event) => {
+                                            setInventoryProductId(event.target.value);
+                                            setVariantKey(stockKeys(products.data?.find(p =>
+                                                p._id === event.target.value)?.variants)[0] ?? "default");
+                                            setNewKey("");
+                                        }}
                                         required
                                     >
                                         <option value="">Choose product</option>
@@ -842,12 +971,20 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                 </label>
                                 <label className="text-sm">
                                     Stock name
-                                    <input
-                                        className={fieldClass}
-                                        value={variantKey}
-                                        onChange={(event) => setVariantKey(event.target.value)}
-                                        required
-                                    />
+                                    <select className={fieldClass} disabled={!stockLevels.isSuccess}
+                                        value={variantKey} onChange={event => setVariantKey(event.target.value)}>
+                                        {options.map(key => {
+                                            const item = levels.find(row => row.variantKey === key);
+                                            return <option key={key} value={key}>{key} · {item ?
+                                                (item.onHandQuantity - item.reservedQuantity) + " available" : "Start tracking"}</option>;
+                                        })}
+                                        {!configured.length && <option value="">New stock name…</option>}
+                                    </select>
+                                    {stockLevels.isError && <button type="button" onClick={() => stockLevels.refetch()}>
+                                        Retry loading stock
+                                    </button>}
+                                    {!variantKey && inventoryProductId && <input required maxLength={64} aria-label="New stock name"
+                                        className={fieldClass} value={newKey} onChange={event => setNewKey(event.target.value)} />}
                                 </label>
                                 <label className="text-sm">
                                     Stock change (+/-)
@@ -870,17 +1007,18 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     />
                                 </label>
                                 <button
-                                    disabled={adjusting}
+                                    disabled={adjusting || !stockLevels.isSuccess || (!variantKey && (!newKey.trim() || options.includes(stockName(newKey))))}
                                     className="min-h-11 self-end rounded-lg bg-[#7c2638] px-4 text-sm font-semibold text-white"
                                 >
                                     Record adjustment
                                 </button>
                             </form>
                             <div className="mt-5 divide-y divide-[#eee6dc]">
-                                {inventory.data?.length === 0 && (
+                                <label>Filter by stock name<input type="search" className={fieldClass} maxLength={100}
+                                    value={stockSearch} onChange={event => setStockSearch(event.target.value)} /></label>
+                                {inventory.isSuccess && inventory.data.length === 0 && (
                                     <p className="pt-4 text-sm">
-                                        No stock is tracked yet. Add a positive quantity to start tracking a
-                                        product.
+                                        {stockSearch ? "No matching stock." : "No stock tracked. Enter an opening count to start."}
                                     </p>
                                 )}
                                 {inventory.data?.map((item) => (
@@ -903,16 +1041,14 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         </span>
                                     </div>
                                 ))}
-                                {inventory.isError && (
-                                    <p role="alert" className="py-3 text-sm text-red-700">
-                                        Inventory could not be loaded.
-                                    </p>
-                                )}
+                                {inventory.more}
                             </div>
                         </section>
                         <details className="panel">
-                            <summary>Stock history · last 100 adjustments</summary>
-                            {history.isError && <p role="alert">Could not load inventory history.</p>}
+                            <summary>Stock history</summary>
+                            <label>Search reasons<input type="search" className={fieldClass} maxLength={100}
+                                value={reasonSearch} onChange={event => setReasonSearch(event.target.value)} /></label>
+                            {history.isSuccess && !history.data.length && <p>No matching adjustments.</p>}
                             {history.data?.map((h) => (
                                 <div className="price-row" key={h._id}>
                                     <span>
@@ -926,6 +1062,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     </strong>
                                 </div>
                             ))}
+                            {history.more}
                         </details>
                     </>
                 )}

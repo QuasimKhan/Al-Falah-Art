@@ -32,6 +32,7 @@ const DesignTemplateSchema = new Schema<IDesignTemplate>({
     isActive: { type: Boolean, default: true, required: true },
 }, { timestamps: true });
 
+DesignTemplateSchema.index({ createdAt: -1, _id: -1 });
 DesignTemplateSchema.index({ productId: 1, code: 1, version: 1 }, { unique: true });
 DesignTemplateSchema.index({ productId: 1, isActive: 1, createdAt: -1 });
 DesignTemplateSchema.index({ categoryId: 1, isActive: 1, createdAt: -1 });

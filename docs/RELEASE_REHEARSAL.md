@@ -52,3 +52,26 @@ The local rehearsal used generated records on a loopback MongoDB replica set, pr
 - [ ] Review the public contact and grievance details, delivery promises, privacy notice, return costs, cancellation and refund terms with the shop owner and adviser.
 - [ ] Verify the Brevo sender and admin inbox. For promotional campaigns, check contact blocklist permissions and the dedicated campaign folder. Use consenting test recipients only. Check provider history before retrying any uncertain delivery.
 - [ ] Confirm rollback image tags and reconcile in-flight transactions and queued messages before any rollback.
+
+## Payment recovery rehearsal on isolated fixtures
+
+Use the unit fixtures before staging. From server, set NODE_ENV=test, ENV_FILE=/dev/null, a disposable loopback MONGO_URI and a test-only JWT_SECRET of at least 32 characters. Run `node --import tsx --test src/controllers/{paymentRecovery,financialViews,submission}.test.ts src/services/{finance,orderPricing,refunds}.test.ts src/middlewares/requestDiagnostics.test.ts`. From client run `npm test`. The repository and provider doubles exercise the application handlers without a real debit, refund or database write. Repeat the races on a disposable replica set before rollout. Compare these counts after replay.
+
+| Case | Action | Expected result after retry |
+| --- | --- | --- |
+| M01 | Quote ₹0.29 with 50% advance, round ₹1.005 and charge 70 g at ₹1/kg | 15 paise advance, 101 paise line and 7 paise freight. Round once per charge. |
+| M02 | Race expiry with cancellation, poll once empty, then supply a late ₹500 capture after worker restart | One cancelled order, one inventory release and one coupon release. One retained claim progresses from checking to a single review event. Zero credited cash. A timely capture instead confirms stock once and credits ₹500. |
+| M03 | Inspect the unmatched ₹400 capture in Operations. Confirm its provider order and original payment, try ₹50 then ₹400 refunded and resolve twice | Partial evidence leaves the review open. Full evidence closes that event once. No credit for the unmatched attempt. Any separately verified ₹500 stays credited. A cancelled order never reopens. |
+| M04 | Lose the counter response, reopen that order and check the same reference before recording again | One ₹200 cash receipt. A change of even one paisa conflicts. Start a separate entry only for a distinct payment. |
+| M05 | Compare customer, order, dashboard and CSV before and after the ₹1,000 receipt | One order and one ₹400 legacy enquiry. Revenue moves from ₹400 to ₹1,400. Legacy receipt occurs once in CSV. A later full reversal reports −₹1,000 on its own date. |
+| M06 | Block checkout, retry, double-click, close, reopen and complete | Zero attempts on script failure or timeout. One modal on double-click. One verification on duplicate success callbacks. Wait for confirmation before retrying. |
+| M07 | Repeat provider polling on both Pending and pending | One verified ₹500 receipt and one event per captured fixture. A confirmed expired attempt retires once. Missing evidence keeps collection blocked. |
+| M08 | Replay a ₹200 processed refund on ₹1,000 for each parent type, then omit the next webhook | One original receipt and one verified reversal leave ₹800 cash. Recollection restores ₹200 due only for an eligible open job. Waiver leaves ₹0 due. Worker discovery of the remaining ₹800 produces two reversals and zero net cash, with no duplicate entry. |
+
+If a count differs, stop collection for that job. Compare provider references in the restricted operations view. Retain the claim across restart, retry reconciliation and escalate contradictory evidence. Do not recreate a checkout, change database fields, issue another refund or replay communications to repair a discrepancy.
+
+### Release and rollback controls
+
+1. Test synthetic callback, tracking and receipt paths at the proxy and API. Retain only request ID, method, route template, status and timing. Check platform access and error sinks separately. Remove any raw URL, query, credential, cookie, customer data or body from diagnostics before live traffic.
+2. Pause catalog writers and take a backup. Check existing duplicates, indexes and absent revisions on the isolated restore. Release revision-aware API readers and matching staff forms together. Refresh old tabs before enabling edits. An absent revision reads as zero. Race two edits from that version and verify only one saves. Review and reapply the other field separately, including translations. Confirm a stale deletion fails.
+3. Drain older workers before enabling new claims. Compare reports and checkout on the same parents. If the rollout fails, freeze affected writers, keep compatible readers and retain every revision, claim, reversal, submission reference and event. Reconcile open reviews before resuming a single settlement authority. Do not roll back to an unguarded writer.

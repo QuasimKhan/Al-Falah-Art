@@ -1,3 +1,5 @@
+import { localized } from "../lib/labels";
+import { callLink } from "../lib/whatsapp";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -337,8 +339,7 @@ function Collections() {
                                     </div>
                                     <strong>
                                         <bdi>
-                                            {category.localizedName?.[locale] ||
-                                                category.name}
+                                            {localized(category.localizedName, category.name, locale)}
                                         </bdi>
                                         <ArrowUpRight />
                                     </strong>
@@ -417,13 +418,22 @@ export function StudioTeam({
         shop.managerPhotoUrl && shop.managerPhotoUrl !== failed;
     const years = shop.ownerExperienceYears;
     const hasExperience = years != null && years > 0;
-    const phone = shop.phone?.replace(/[^+0-9]/g, "");
-    const hasTeam =
-        shop.editorName ||
-        shop.ownerName ||
-        showPortrait ||
-        shop.managerName ||
-        hasExperience;
+    const phone = callLink(shop.phone);
+    // A portrait does not introduce a second person. Only an explicit role
+    // can make the owner a founder or label someone as the manager.
+    const manager = Boolean(shop.managerName?.trim());
+    const owner = Boolean(shop.ownerName?.trim());
+    const editor = Boolean(shop.editorName?.trim());
+    const people = [manager, owner, editor].filter(Boolean).length;
+    const hasTeam = people > 0 || hasExperience || Boolean(shop.managerPhotoUrl?.trim());
+    const portraitName = manager ? shop.managerName : owner && people === 1 ? shop.ownerName : undefined;
+    const introduction = people > 1 ? t("Meet the team", "हमारी टीम से मिलें", "ہماری ٹیم سے ملیں")
+        : owner && shop.ownerIsFounder ? t("Meet the founder", "संस्थापक से मिलें", "بانی سے ملیں")
+        : owner ? t("Meet the owner", "मालिक से मिलें", "مالک سے ملیں")
+        : manager ? t("Meet the manager", "मैनेजर से मिलें", "مینیجر سے ملیں")
+        : editor ? t("Meet the editor", "संपादक से मिलें", "مدیر سے ملیں")
+        : hasTeam ? t("Our studio", "हमारा स्टूडियो", "ہمارا اسٹوڈیو")
+        : t("Visit the studio", "हमारी दुकान", "ہماری دکان");
     if (!hasTeam && (standalone || (!phone && !shop.address))) return null;
     return (
         <section
@@ -436,19 +446,11 @@ export function StudioTeam({
                         <bdi>{shop.name || "Al-Falah Art"}</bdi>
                     </p>
                 )}
-                <h2 id="our-studio">
-                    {hasTeam
-                        ? t(
-                              "Meet the team",
-                              "हमारी टीम से मिलें",
-                              "ہماری ٹیم سے ملیں",
-                          )
-                        : t("Visit the studio", "हमारी दुकान", "ہماری دکان")}
-                </h2>
+                <h2 id="our-studio">{introduction}</h2>
                 {shop.ownerName && (
                     <p className="studio-person">
                         <bdi>{shop.ownerName}</bdi>
-                        <span>{t("Owner", "मालिक", "مالک")}</span>
+                        <span>{shop.ownerIsFounder ? t("Founder", "संस्थापक", "بانی") : t("Owner", "मालिक", "مالک")}</span>
                     </p>
                 )}
                 {shop.editorName && (
@@ -473,7 +475,7 @@ export function StudioTeam({
                               )}
                     </p>
                 )}
-                {!showPortrait && shop.managerName && (
+                {!showPortrait && manager && (
                     <p className="studio-person">
                         <bdi>{shop.managerName}</bdi>
                         <span>
@@ -492,7 +494,7 @@ export function StudioTeam({
                     </p>
                 )}
                 {!standalone && phone && (
-                    <a className="secondary" href={"tel:" + phone}>
+                    <a className="secondary" href={phone}>
                         <Phone size={16} />{" "}
                         {t(
                             "Call the studio",
@@ -507,26 +509,15 @@ export function StudioTeam({
                     <img
                         loading="lazy"
                         src={shop.managerPhotoUrl}
-                        alt={
-                            shop.managerName ||
-                            t(
-                                "Studio manager",
-                                "स्टूडियो मैनेजर",
-                                "اسٹوڈیو مینیجر",
-                            )
-                        }
+                        alt={portraitName || t("Studio portrait", "स्टूडियो की तस्वीर", "اسٹوڈیو کی تصویر")}
                         onError={() => setFailed(shop.managerPhotoUrl ?? "")}
                     />
-                    <figcaption className="studio-person">
-                        <bdi>{shop.managerName}</bdi>
-                        <span>
-                            {t(
-                                "Studio manager",
-                                "स्टूडियो मैनेजर",
-                                "اسٹوڈیو مینیجر",
-                            )}
-                        </span>
-                    </figcaption>
+                    {manager && (
+                        <figcaption className="studio-person">
+                            <bdi>{shop.managerName}</bdi>
+                            <span>{t("Studio manager", "स्टूडियो मैनेजर", "اسٹوڈیو مینیجر")}</span>
+                        </figcaption>
+                    )}
                 </figure>
             ) : (
                 <img
@@ -562,7 +553,7 @@ function Process() {
             ),
         ],
         [
-            t("Collect or get delivery", "पिकअप या डिलीवरी", "وصولی یا ترسیل"),
+            t("Pick up or receive delivery", "दुकान से लें या डिलीवरी पाएँ", "دکان سے لیں یا گھر پر منگوائیں"),
             t(
                 "Track your order online, then pick it up or have it delivered.",
                 "ऑर्डर ऑनलाइन ट्रैक करें और दुकान से लें या घर पर मँगाएँ।",
@@ -586,9 +577,9 @@ function Process() {
             <Link to="/account/orders">
                 <PackageCheck size={19} />
                 {t(
-                    "Track an order or print again",
-                    "ऑर्डर ट्रैक करें या फिर प्रिंट करें",
-                    "آرڈر ٹریک کریں یا دوبارہ پرنٹ کریں",
+                    "Track or reorder",
+                    "ऑर्डर देखें या फिर मँगाएँ",
+                    "آرڈر دیکھیں یا دوبارہ منگوائیں",
                 )}{" "}
                 <ArrowRight className="flow-arrow" size={17} />
             </Link>

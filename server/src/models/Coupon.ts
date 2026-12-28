@@ -44,6 +44,7 @@ export const CouponSchema = new Schema<ICoupon>({
     redemptionCount: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },
 }, { timestamps: true });
 
+CouponSchema.index({ createdAt: -1, _id: -1 });
 CouponSchema.index({ isActive: 1, validFrom: 1, validUntil: 1 });
 
 CouponSchema.pre('validate', function (this: ICoupon) {

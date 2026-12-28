@@ -1,16 +1,22 @@
+import { refreshViews } from "../../lib/refresh";
+import { useAdminList } from "../../components/admin/useAdminList";
+import { rupeesToPaise } from "../../lib/paise.js";
 import { shopPages } from "../../lib/shopPages";
 import { ProductImage } from "../../components/catalog/ProductImage";
+import { useCatalogSave } from "../../components/admin/useCatalogSave";
 import { Campaigns } from "../../components/admin/Campaigns";
 import { messageFor } from "../../lib/studio";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgePercent, Save, Settings2, X } from "lucide-react";
 import { apiClient } from "../../lib/axios";
 
 interface SiteSettingsData {
-    __v?: number;
+    _id: string;
+    __v: number;
     shopName?: string;
     ownerName?: string;
+    ownerIsFounder?: boolean;
     ownerExperienceYears?: number | null;
     editorName?: string;
     shopHours?: string;
@@ -49,6 +55,7 @@ interface SiteSettingsData {
     };
 }
 interface CouponData {
+    __v: number;
     _id: string;
     code: string;
     discountType: "percentage" | "fixed";
@@ -81,16 +88,16 @@ const toLocalInput = (date?: string) => (date ? indiaTime(new Date(date)) : "");
 const toIso = (date: string) => (date ? new Date(date + ":00+05:30").toISOString() : undefined);
 
 export function AdminSettings() {
+    const catalogSave = useCatalogSave();
     const queryClient = useQueryClient();
     const settingsQuery = useQuery({
         queryKey: ["admin-site-settings"],
         queryFn: async () => (await apiClient.get("/v1/admin/site-settings")).data.data as SiteSettingsData,
     });
-    const couponsQuery = useQuery({
-        queryKey: ["admin-coupons"],
-        queryFn: async () => (await apiClient.get("/v1/admin/coupons")).data.data as CouponData[],
-    });
+    const couponsQuery = useAdminList<CouponData>("admin-coupons", "/v1/admin/coupons");
+    const [original, setOriginal] = useState<SiteSettingsData | null>(null);
     const [draft, setSettings] = useState<SiteSettingsData | null>(null);
+    const [editing, setEditing] = useState<CouponData>();
     const [couponCode, setCouponCode] = useState("");
     const [couponType, setCouponType] = useState<"percentage" | "fixed">("percentage");
     const [couponAmount, setCouponAmount] = useState("");
@@ -99,27 +106,40 @@ export function AdminSettings() {
     const [discountCap, setDiscountCap] = useState("");
     const [couponFrom, setCouponFrom] = useState(today());
     const [couponUntil, setCouponUntil] = useState(`${today().slice(0, 4)}-12-31`);
+    const changingCoupon = useRef(false);
     const [notice, setNotice] = useState("");
 
     const [uploading, setUploading] = useState<"logo" | "portrait" | "hero" | null>(null);
     const [uploadMessage, setUploadMessage] = useState("");
     const settings = draft ?? settingsQuery.data;
+    const invalidLimits = settings?.maximumDeliveryChargePaise != null &&
+        settings.maximumDeliveryChargePaise < settings.minimumDeliveryChargePaise;
 
     const mutation = useMutation({
-        mutationFn: async ({ method, path, body }: { method: "put" | "post"; path: string; body: unknown }) =>
-            apiClient[method](path, body),
+        mutationFn: async ({ method, path, body, coupon }: {
+            method: "put" | "post"; path: string; body: object; coupon?: CouponData;
+        }) => {
+            if (path === "/v1/admin/site-settings") {
+                const base = original ?? settingsQuery.data;
+                if (!base) throw Error("Reload settings before saving.");
+                const { record, message } = await catalogSave.save(path, base, body);
+                return { data: { data: record, message } };
+            }
+            if (coupon) {
+                const { record, message } = await catalogSave.save(path, coupon, body);
+                return { data: { data: record, message } };
+            }
+            return apiClient[method](path, body);
+        },
         onSuccess: async (response, { path }) => {
             if (path === "/v1/admin/site-settings") {
                 queryClient.setQueryData(["admin-site-settings"], response.data.data);
+                setOriginal(null);
                 setSettings(null);
                 setUploadMessage("");
             }
-            setNotice("Changes saved successfully.");
-            await Promise.all(
-                ["admin-site-settings", "admin-coupons", "storefront-content"].map((key) =>
-                    queryClient.invalidateQueries({ queryKey: [key] }),
-                ),
-            );
+            setNotice(response.data.message || "Changes saved successfully.");
+            await refreshViews(queryClient, "settings");
         },
         onError: (error: unknown) =>
             setNotice(messageFor(error, "Could not save. Check the dates and values, then try again.")),
@@ -127,13 +147,18 @@ export function AdminSettings() {
 
     const saveSettings = (event: FormEvent) => {
         event.preventDefault();
-        if (!settings || uploading) return;
+        if (!settings || uploading || mutation.isPending || invalidLimits) return;
+        if ([settings.flatDeliveryChargePaise, settings.minimumDeliveryChargePaise,
+            settings.weightRatePaisePerKg, settings.maximumDeliveryChargePaise]
+            .some(value => value != null && (!Number.isSafeInteger(value) || value < 0))) {
+            setNotice("Enter valid delivery charges.");
+            return;
+        }
         setNotice("");
         mutation.mutate({
             method: "put",
             path: "/v1/admin/site-settings",
             body: {
-                expectedVersion: settings.__v ?? 0,
                 advancePaymentPercent: Number(settings.advancePaymentPercent),
                 deliveryChargeMode: settings.deliveryChargeMode,
                 flatDeliveryChargePaise: Math.round(Number(settings.flatDeliveryChargePaise)),
@@ -149,6 +174,7 @@ export function AdminSettings() {
                 heroSummary: settings.heroSummary || "",
                 shopName: settings.shopName || "Al Falah Art",
                 ownerName: settings.ownerName || "",
+                ownerIsFounder: Boolean(settings.ownerIsFounder),
                 ownerExperienceYears: settings.ownerExperienceYears ?? null,
                 editorName: settings.editorName || "",
                 shopHours: settings.shopHours || "",
@@ -181,14 +207,34 @@ export function AdminSettings() {
         });
     };
 
+    const editCoupon = (coupon?: CouponData) => {
+        if (coupon) setNotice("");
+        setEditing(coupon);
+        setCouponType(coupon?.discountType ?? "percentage");
+        setCouponCode(coupon?.code ?? "");
+        setCouponAmount(coupon ? String(coupon.discountType === "fixed" ?
+            (coupon.discountPaise ?? 0) / 100 : coupon.discountPercent) : "");
+        setCouponMinimum(String((coupon?.minimumSubtotalPaise ?? 0) / 100));
+        setCouponLimit(String(coupon?.maxRedemptions ?? ""));
+        setDiscountCap(coupon?.maximumDiscountPaise ? String(coupon.maximumDiscountPaise / 100) : "");
+        setCouponFrom(coupon ? toLocalInput(coupon.validFrom).slice(0, 10) : today());
+        setCouponUntil(coupon ? indiaTime(new Date(Date.parse(coupon.validUntil) - 1)).slice(0, 10) : today().slice(0, 4) + "-12-31");
+        document.getElementById("coupon-discount")?.focus();
+    };
     const createCoupon = (event: FormEvent) => {
         event.preventDefault();
         setNotice("");
+        if (mutation.isPending) return;
         const amount = Number(couponAmount);
-        const minimumPaise = Math.round(Number(couponMinimum) * 100);
+        const minimumPaise = rupeesToPaise(Number(couponMinimum));
         if (
             !couponCode.trim() ||
-            !Number.isFinite(amount) ||
+            !Number.isSafeInteger(minimumPaise) ||
+            !Number.isSafeInteger(rupeesToPaise(amount)) ||
+            (couponType === "percentage" && Boolean(discountCap) && !Number.isSafeInteger(rupeesToPaise(Number(discountCap)))) ||
+            (couponType === "percentage" && amount > 100) ||
+            (couponLimit !== "" && (!Number.isSafeInteger(Number(couponLimit)) ||
+                Number(couponLimit) < Math.max(1, editing?.redemptionCount ?? 0))) ||
             amount <= 0 ||
             !couponFrom ||
             !couponUntil ||
@@ -197,36 +243,34 @@ export function AdminSettings() {
             setNotice("Enter a code, valid discount and date range.");
             return;
         }
+        if (editing && editing.discountType !== couponType &&
+            !confirm("Change discount type for " + editing.code + "? Only future redemptions will use these terms.")) return;
         const body = {
             code: couponCode.trim().toUpperCase(),
             discountType: couponType,
             ...(couponType === "percentage"
                 ? { discountPercent: amount }
-                : { discountPaise: Math.round(amount * 100) }),
+                : { discountPaise: rupeesToPaise(amount) }),
             minimumSubtotalPaise: minimumPaise,
-            ...(couponLimit ? { maxRedemptions: Number(couponLimit) } : {}),
-            ...(couponType === "percentage" && discountCap
-                ? { maximumDiscountPaise: Math.round(Number(discountCap) * 100) }
-                : {}),
-            validFrom: new Date(`${couponFrom}T00:00:00+05:30`).toISOString(),
-            validUntil: new Date(Date.parse(`${couponUntil}T00:00:00+05:30`) + 86400000).toISOString(),
+            maxRedemptions: couponLimit ? Number(couponLimit) : editing ? null : undefined,
+            maximumDiscountPaise: couponType === "percentage" && discountCap
+                ? rupeesToPaise(Number(discountCap)) : editing ? null : undefined,
+            validFrom: editing && toLocalInput(editing.validFrom).startsWith(couponFrom) ?
+                editing.validFrom : new Date(couponFrom + "T00:00:00+05:30").toISOString(),
+            validUntil: editing && indiaTime(new Date(Date.parse(editing.validUntil) - 1)).startsWith(couponUntil) ?
+                editing.validUntil : new Date(Date.parse(couponUntil + "T00:00:00+05:30") + 86400000).toISOString(),
         };
-        mutation.mutate(
-            { method: "post", path: "/v1/admin/coupons", body },
-            {
-                onSuccess: () => {
-                    setCouponCode("");
-                    setCouponAmount("");
-                    setCouponLimit("");
-                    setDiscountCap("");
-                    setCouponMinimum("0");
-                },
-            },
-        );
+        mutation.mutate(editing
+            ? { method: "put", path: "/v1/admin/coupons/" + editing._id, coupon: editing, body }
+            : { method: "post", path: "/v1/admin/coupons", body },
+            { onSuccess: () => editCoupon() });
     };
 
-    const updateSettings = (patch: Partial<SiteSettingsData>) =>
-        setSettings((current) => (settings ? { ...(current ?? settings), ...patch } : null));
+    const updateSettings = (patch: Partial<SiteSettingsData>) => {
+        if (!settings) return;
+        setOriginal(current => current ?? settings);
+        setSettings(current => ({ ...(current ?? settings), ...patch }));
+    };
 
     async function uploadShopImage(file: File, kind: "logo" | "portrait" | "hero") {
         if (
@@ -234,7 +278,7 @@ export function AdminSettings() {
             file.size > 10 * 1024 * 1024 ||
             !["image/jpeg", "image/png", "image/webp"].includes(file.type)
         ) {
-            setUploadMessage("Choose a JPG, PNG or WebP image up to 10 MB.");
+            setUploadMessage("Choose a JPG, PNG or WebP image up to 10 MiB.");
             return;
         }
         const body = new FormData();
@@ -259,7 +303,7 @@ export function AdminSettings() {
         }
     }
     const updateBanner = (patch: Partial<SiteSettingsData["offerBanner"]>) =>
-        setSettings(settings ? { ...settings, offerBanner: { ...settings.offerBanner, ...patch } } : null);
+        settings && updateSettings({ offerBanner: { ...settings.offerBanner, ...patch } });
 
     if (settingsQuery.isLoading)
         return <p className="py-16 text-center text-[#766a5e]">Loading shop settings…</p>;
@@ -273,6 +317,7 @@ export function AdminSettings() {
 
     return (
         <div className="mx-auto max-w-5xl space-y-6 text-[#29231f]">
+            {catalogSave.dialog}
             <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">
                     Shop website
@@ -381,9 +426,15 @@ export function AdminSettings() {
                                             maxLength={80}
                                             className={inputClass}
                                             value={settings.ownerName ?? ""}
-                                            onChange={(e) => updateSettings({ ownerName: e.target.value })}
+                                            onChange={(e) => updateSettings({ ownerName: e.target.value, ownerIsFounder: false })}
                                             placeholder="Enter the owner’s name"
                                         />
+                                    </label>
+                                    <label className="flex items-center gap-2">
+                                        <input type="checkbox" checked={Boolean(settings.ownerIsFounder)}
+                                            disabled={!settings.ownerName?.trim()}
+                                            onChange={e => updateSettings({ ownerIsFounder: e.target.checked })} />
+                                        I’ve verified that the named owner founded the studio
                                     </label>
                                     <label>
                                         Years of printing experience
@@ -436,7 +487,7 @@ export function AdminSettings() {
                                         />
                                     </label>
                                     <label>
-                                        Manager photo
+                                        Studio portrait
                                         <input
                                             type="file"
                                             accept="image/jpeg,image/png,image/webp"
@@ -449,15 +500,15 @@ export function AdminSettings() {
                                             }}
                                         />
                                         <span className="text-xs text-stone-600">
-                                            Choose a clear portrait up to 10 MB. The full photo will be
-                                            visible.
+                                            Choose a clear portrait up to 10 MiB. Enter a manager name for a manager’s photo.
+                                            Leave it blank for the sole owner’s portrait.
                                         </span>
                                     </label>
                                     {settings.managerPhotoUrl && (
                                         <div className="flex gap-3 items-center sm:col-span-2">
                                             <ProductImage
                                                 src={settings.managerPhotoUrl}
-                                                alt="Manager photo preview"
+                                                alt="Studio portrait preview"
                                                 className="h-36 w-32 rounded-lg"
                                             />
                                             <button
@@ -673,9 +724,7 @@ export function AdminSettings() {
                                             value={settings.flatDeliveryChargePaise / 100}
                                             onChange={(event) =>
                                                 updateSettings({
-                                                    flatDeliveryChargePaise: Math.round(
-                                                        Number(event.target.value) * 100,
-                                                    ),
+                                                    flatDeliveryChargePaise: rupeesToPaise(Number(event.target.value)),
                                                 })
                                             }
                                         />
@@ -691,9 +740,7 @@ export function AdminSettings() {
                                             value={(settings.weightRatePaisePerKg || 0) / 100}
                                             onChange={(event) =>
                                                 updateSettings({
-                                                    weightRatePaisePerKg: Math.round(
-                                                        Number(event.target.value) * 100,
-                                                    ),
+                                                    weightRatePaisePerKg: rupeesToPaise(Number(event.target.value)),
                                                 })
                                             }
                                         />
@@ -709,16 +756,17 @@ export function AdminSettings() {
                                         value={settings.minimumDeliveryChargePaise / 100}
                                         onChange={(event) =>
                                             updateSettings({
-                                                minimumDeliveryChargePaise: Math.round(
-                                                    Number(event.target.value) * 100,
-                                                ),
+                                                minimumDeliveryChargePaise: rupeesToPaise(Number(event.target.value)),
                                             })
                                         }
                                     />
                                 </label>
                                 <label className="text-sm">
                                     Maximum delivery charge (₹, optional)
-                                    <input
+                                    {invalidLimits && <span role="alert" className="block text-red-800">
+                                        The maximum must be at least the minimum delivery charge.
+                                    </span>}
+                                    <input aria-invalid={invalidLimits}
                                         className={inputClass}
                                         type="number"
                                         min="0"
@@ -733,7 +781,7 @@ export function AdminSettings() {
                                                 maximumDeliveryChargePaise:
                                                     event.target.value === ""
                                                         ? undefined
-                                                        : Math.round(Number(event.target.value) * 100),
+                                                        : rupeesToPaise(Number(event.target.value)),
                                             })
                                         }
                                     />
@@ -779,7 +827,7 @@ export function AdminSettings() {
                         </div>
                     </details>
                     <button
-                        disabled={mutation.isPending || !!uploading}
+                        disabled={mutation.isPending || !!uploading || invalidLimits}
                         className="inline-flex h-11 items-center gap-2 rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white hover:bg-[#64202f] disabled:opacity-60"
                     >
                         <Save className="h-4 w-4" />
@@ -795,6 +843,7 @@ export function AdminSettings() {
                         <div>
                             <h2 className="font-serif text-xl">Coupon codes</h2>
                             <p className="mt-1 text-xs text-[#766a5e]">
+                                Save the form to publish coupon edits. Activation changes take effect immediately.
                                 Expired and inactive codes are omitted from the storefront.
                             </p>
                         </div>
@@ -807,6 +856,7 @@ export function AdminSettings() {
                             Code
                             <input
                                 className={inputClass}
+                                readOnly={!!editing}
                                 value={couponCode}
                                 onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
                                 minLength={2}
@@ -821,6 +871,7 @@ export function AdminSettings() {
                             Discount style
                             <select
                                 className={inputClass}
+                                id="coupon-discount"
                                 value={couponType}
                                 onChange={(event) =>
                                     setCouponType(event.target.value as "percentage" | "fixed")
@@ -878,7 +929,7 @@ export function AdminSettings() {
                             Total uses (optional)
                             <input
                                 type="number"
-                                min={1}
+                                min={Math.max(1, editing?.redemptionCount ?? 0)}
                                 step={1}
                                 className={inputClass}
                                 placeholder="Unlimited"
@@ -900,11 +951,24 @@ export function AdminSettings() {
                                 />
                             </label>
                         )}
+                        {editing && <div className="sm:col-span-2 lg:col-span-3">
+                            <p aria-live="polite" className="text-sm">
+                                {editing.code} · Current saving {editing.discountType === "fixed" ?
+                                    "₹" + (editing.discountPaise ?? 0) / 100 : editing.discountPercent + "%" +
+                                        (editing.maximumDiscountPaise ? " up to ₹" + editing.maximumDiscountPaise / 100 : "")}
+                                {" → "}{couponType === "fixed" ? "₹" + couponAmount :
+                                    couponAmount + "%" + (discountCap ? " up to ₹" + discountCap : "")}
+                                {" · "}{editing.redemptionCount} already used
+                            </p>
+                            <button type="button" disabled={mutation.isPending} onClick={() => editCoupon()} className="underline py-2">
+                                Cancel edit
+                            </button>
+                        </div>}
                         <button
                             disabled={mutation.isPending}
                             className="rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 lg:col-span-3 lg:justify-self-start"
                         >
-                            Create coupon
+                            {editing ? "Save coupon" : "Create coupon"}
                         </button>
                     </form>
                     {couponsQuery.isError ? (
@@ -915,7 +979,7 @@ export function AdminSettings() {
                         >
                             Could not load coupons. Retry
                         </button>
-                    ) : couponsQuery.isPending ? (
+                    ) : couponsQuery.isLoading ? (
                         <p>Loading coupons…</p>
                     ) : couponsQuery.data?.length ? (
                         <div className="mt-5 divide-y divide-[#eee6dc]">
@@ -950,15 +1014,22 @@ export function AdminSettings() {
                                             )}
                                         </p>
                                     </div>
+                                    <button type="button" className="underline py-2" disabled={!!editing || mutation.isPending}
+                                        onClick={() => editCoupon(coupon)}>Edit {coupon.code}</button>
                                     <button
-                                        disabled={mutation.isPending}
-                                        onClick={() =>
+                                        disabled={!!editing || mutation.isPending}
+                                        type="button"
+                                        onClick={() => {
+                                            if (changingCoupon.current || mutation.isPending) return;
+                                            if (coupon.isActive && !confirm("Deactivate " + coupon.code +
+                                                "? Customers can no longer use this code on new orders, including quotes awaiting confirmation.")) return;
+                                            changingCoupon.current = true;
+                                            setNotice("");
                                             mutation.mutate({
-                                                method: "put",
-                                                path: `/v1/admin/coupons/${coupon._id}`,
-                                                body: { isActive: !coupon.isActive },
-                                            })
-                                        }
+                                                method: "put", path: `/v1/admin/coupons/${coupon._id}`,
+                                                coupon, body: { isActive: !coupon.isActive },
+                                            }, { onSettled: () => { changingCoupon.current = false; } });
+                                        }}
                                         className="rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42]"
                                     >
                                         {coupon.isActive ? "Deactivate" : "Activate"}
@@ -971,6 +1042,7 @@ export function AdminSettings() {
                             No coupon codes created yet.
                         </p>
                     )}
+                    {!couponsQuery.isLoading && !couponsQuery.isError && couponsQuery.more}
                 </section>
             </details>
             <Campaigns />

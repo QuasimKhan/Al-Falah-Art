@@ -18,6 +18,7 @@ const InventoryAdjustmentSchema = new Schema<IInventoryAdjustment>({
     idempotencyKey: { type: String, required: true, trim: true, maxlength: 128, immutable: true },
 }, { timestamps: true });
 
+InventoryAdjustmentSchema.index({ createdAt: -1, _id: -1 });
 InventoryAdjustmentSchema.index({ inventoryItemId: 1, createdAt: -1 });
 InventoryAdjustmentSchema.index({ idempotencyKey: 1 }, { unique: true });
 

@@ -1,3 +1,6 @@
+import { catalogPath, productPath } from '../../../shared/returnPath.mjs';
+import type { CatalogCategory, CatalogProduct } from '../../../shared/print';
+import { customFormSchema, effectiveVersion } from '../services/customFormSchema';
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import Category, { ICategory, briefTypeFor } from '../models/Category';
@@ -22,7 +25,7 @@ import {
 
 const canonicalUrl = (path: string) => new URL(path, serverEnvironment.CLIENT_URL).toString();
 
-function categoryData(category: ICategory) {
+export function categoryData(category: ICategory): CatalogCategory {
     const title = category.seoTitle || category.localizedName?.en || category.name;
     const description = category.seoDescription || category.localizedDescription?.en || category.description || '';
     return {
@@ -35,13 +38,13 @@ function categoryData(category: ICategory) {
         description: category.description || '',
         localizedName: category.localizedName,
         localizedDescription: category.localizedDescription,
-        formSchemaVersion: category.formSchemaVersion,
-        formSchema: category.formSchema,
-        metadata: createCatalogMetadata(title, description, canonicalUrl(`/categories/${category.slug}`)),
+        formSchemaVersion: category.formSchemaVersion ?? 1,
+        formSchema: customFormSchema.parse(category.formSchema ?? []),
+        metadata: createCatalogMetadata(title, description, canonicalUrl(catalogPath(category.slug))),
     };
 }
 
-function productData(product: IProduct, category: ICategory) {
+export function productData(product: IProduct, category: ICategory): CatalogProduct {
     const title = product.seoTitle || product.localizedName?.en || product.name;
     const description = product.seoDescription || product.localizedDescription?.en || product.description || '';
     const slug = product.slug || product._id.toString();
@@ -50,7 +53,8 @@ function productData(product: IProduct, category: ICategory) {
         slug,
         name: product.name,
         description: product.description || '',
-        gallery: product.gallery, estimatedDays: product.estimatedDays, printVariants: product.variants, customSizing: product.customSizing,
+        gallery: product.gallery, estimatedDays: product.estimatedDays, printVariants: product.variants?.map(row => ({ ...row, tiers: toPublicPricingSlabs(row.tiers) })),
+        customSizing: product.customSizing,
         sizeLabel: product.sizeLabel || '',
         imageUrl: product.imageUrl,
         localizedName: product.localizedName,
@@ -65,11 +69,11 @@ function productData(product: IProduct, category: ICategory) {
             localizedName: category.localizedName,
             briefType: product.briefType ?? briefTypeFor(category), printFamily: category.printFamily,
             designSourcePolicy: category.designSourcePolicy,
-            formSchemaVersion: category.formSchemaVersion,
-            formSchema: product.formSchema ?? category.formSchema,
+            formSchemaVersion: effectiveVersion(product, category),
+            formSchema: customFormSchema.parse(product.formSchema ?? category.formSchema ?? []),
         },
         pricingSlabs: toPublicPricingSlabs(product.pricingSlabs),
-        metadata: createCatalogMetadata(title, description, canonicalUrl(`/products/${slug}`)),
+        metadata: createCatalogMetadata(title, description, canonicalUrl(productPath(slug))),
     };
 }
 
@@ -84,7 +88,7 @@ function sampleData(sample: IDesignSample, product?: IProduct, category?: ICateg
         tags: sample.tags,
         product: product ? { id: product._id.toString(), slug: product.slug, name: product.name } : undefined,
         category: category ? { id: category._id.toString(), slug: category.slug, name: category.name } : undefined,
-        metadata: createCatalogMetadata(sample.title, sample.description || '', canonicalUrl(`/gallery/${slug}`)),
+        metadata: createCatalogMetadata(sample.title, sample.description || '', canonicalUrl(product ? productPath(product.slug || product._id.toString()) : catalogPath(category?.slug))),
     };
 }
 
@@ -154,7 +158,7 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
         const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
         if (search.length > 120) throw new AppError('Catalog search is too long', 400);
         const cursorValue = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
-        const cursor = cursorValue ? decodeProductCursor(cursorValue) : undefined;
+        const cursor = cursorValue ? decodeProductCursor(cursorValue, sort) : undefined;
         if (cursorValue && !cursor) throw new AppError('Catalog cursor is invalid; refresh the results', 400);
         const conditions: Record<string, unknown>[] = [filter];
         if (search) {
@@ -176,6 +180,7 @@ export const getProducts = async (req: Request, res: Response, next: NextFunctio
         const lastProduct = pageProducts[pageProducts.length - 1];
         const nextCursor = hasMore && lastProduct
             ? encodeProductCursor({
+                sort,
                 key: sort === 'newest' ? lastProduct.createdAt.toISOString() : lastProduct.name,
                 id: lastProduct._id.toString(),
             })
@@ -307,6 +312,12 @@ export const getSamples = async (req: Request, res: Response, next: NextFunction
             };
         }
 
+        // Apply the public visibility filter before limiting historical sample lookups.
+        if (typeof req.query.sample === 'string') {
+            const key = req.query.sample.toLowerCase();
+            filter = { $and: [filter, mongoose.isObjectIdOrHexString(key)
+                ? { $or: [{ slug: key }, { _id: key, slug: { $in: [null, ''] } }] } : { slug: key }] };
+        }
         const samples = await DesignSample.find(filter as never).sort({ createdAt: -1 }).limit(100).lean();
         const productById = new Map(activeProducts.map((product) => [product._id.toString(), product]));
         const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
@@ -380,6 +391,7 @@ export const getOffers = async (_req: Request, res: Response, next: NextFunction
                     phone: site?.shopPhone,
                     address: site?.shopAddress,
                     ownerName: site?.ownerName || undefined,
+                    ownerIsFounder: Boolean(site?.ownerName && site.ownerIsFounder),
                     ownerExperienceYears: site?.ownerExperienceYears ?? undefined,
                     managerName: site?.managerName || undefined,
                     managerPhotoUrl: site?.managerPhotoUrl || undefined,

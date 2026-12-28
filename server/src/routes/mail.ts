@@ -1,5 +1,8 @@
+import { observeItem, retryEvent } from '../services/diagnostics';
 import { Router } from 'express';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { retryEmail } from '../services/communications';
+import { workerControl } from '../services/workerControl';
+import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import mongoose, { Schema, model } from 'mongoose';
 import { z } from 'zod';
 import { serverEnvironment as env } from '../config/env';
@@ -13,7 +16,7 @@ import { getSiteSettingsSingleton } from '../models/SiteSettings';
 
 const router = Router();
 const Suppression = model('MailSuppression', new Schema({ email: { type: String, unique: true }, at: Date }));
-const Campaign = model(
+export const Campaign = model(
     'Campaign',
     new Schema(
         {
@@ -23,6 +26,11 @@ const Campaign = model(
             body: String,
             state: { type: String, default: 'draft' },
             providerId: Number,
+            preview: String,
+            attempts: { type: Number, default: 0 },
+            claim: String,
+            lockedUntil: Date,
+            decisions: { type: [Schema.Types.Mixed], select: false, default: undefined },
             listId: Number,
             count: Number,
             excluded: Number,
@@ -79,24 +87,53 @@ export async function audience() {
 router.use(protectAdmin);
 router.get('/status', async (_req, res) => {
     const failed = await EmailJob.find({ attempts: { $gt: 0 }, deliveredAt: { $exists: false } })
-        .select('subject attempts uncertain lastError')
+        .select('subject attempts uncertain lastError updatedAt deliveryKey').sort({ uncertain: -1, updatedAt: 1 })
         .limit(50);
-    const campaigns = await Campaign.find().sort({ createdAt: -1 }).limit(25).select('-body -actor -key');
+    const summary = 'subject state count excluded providerId updatedAt';
+    const campaigns = [
+        ...await Campaign.find({ state: 'uncertain' }).sort({ updatedAt: 1 }).limit(50).select(summary),
+        ...await Campaign.find({ state: { $ne: 'uncertain' } }).sort({ createdAt: -1 }).limit(25).select(summary),
+    ];
     res.json({ data: { failed, campaigns, eligible: (await audience()).length } });
 });
 router.post('/retry/:id', requireCsrf, async (req, res) => {
-    const result = await EmailJob.updateOne(
-        {
-            _id: req.params.id,
-            uncertain: { $ne: true },
-            deliveredAt: { $exists: false },
-            $or: [{ lockedUntil: { $exists: false } }, { lockedUntil: { $lt: new Date() } }],
-        },
-        { $set: { attempts: 0, nextAttemptAt: new Date() } },
-    );
-    if (!result.matchedCount) throw new AppError('Review provider status first', 409);
+    await retryEmail(String(req.params.id));
     res.json({ success: true });
 });
+export async function resolveDelivery(id: string, body: unknown, actor: mongoose.Types.ObjectId) {
+    const input = z.strictObject({
+        kind: z.enum(['email', 'campaign']), outcome: z.enum(['accepted', 'not-sent']),
+        evidence: z.string().trim().min(8).max(500), updatedAt: z.iso.datetime(),
+    }).safeParse(body);
+    if (!input.success) throw new AppError('Include the provider check and its reference.', 400);
+    const { kind, outcome, evidence, updatedAt } = input.data;
+    const decision = { actor, outcome, evidence, at: new Date() };
+    const guard = { _id: id, updatedAt: new Date(updatedAt), claim: { $exists: false },
+        $or: [{ lockedUntil: { $exists: false } }, { lockedUntil: { $lte: new Date() } }] };
+    const accepted = outcome === 'accepted';
+    const result = kind === 'campaign'
+        ? await Campaign.updateOne({ ...guard, state: 'uncertain' }, {
+            $set: { state: accepted ? 'accepted' : 'queued' }, $push: { decisions: decision },
+        })
+        : await EmailJob.updateOne({ ...guard, uncertain: true, deliveredAt: { $exists: false } }, {
+            $set: { uncertain: false, ...(accepted ? { deliveredAt: new Date() } : { nextAttemptAt: new Date(), attempts: 0 }) },
+            $unset: { dispatchStartedAt: 1, lastError: 1, lockedUntil: 1 }, $push: { decisions: decision },
+        });
+    if (!result.modifiedCount) throw new AppError('Delivery has changed. Refresh before reviewing.', 409);
+}
+router.post('/resolve/:id', requireCsrf, async (req, res) => {
+    await resolveDelivery(String(req.params.id), req.body, req.user!._id);
+    res.json({ success: true });
+});
+
+export function snapshotAudience(addresses: string[]) {
+    return [...new Set(addresses.map(fingerprint))];
+}
+export function eligibleSubset(confirmed: string[], addresses: string[]) {
+    const targets = new Set(confirmed);
+    return [...new Set(addresses)].filter(email => targets.has(fingerprint(email)));
+}
+
 router.post('/campaigns', requireCsrf, async (req, res) => {
     const parsed = z
         .object({
@@ -107,17 +144,19 @@ router.post('/campaigns', requireCsrf, async (req, res) => {
         .strict()
         .safeParse(req.body);
     if (!parsed.success) throw new AppError('Enter an offer title and message', 400);
+    const audienceHashes = snapshotAudience(await audience());
     const draft = await Campaign.findOneAndUpdate(
         { key: parsed.data.key },
-        { $setOnInsert: { ...parsed.data, actor: req.user!._id, state: 'draft' } },
+        { $setOnInsert: { ...parsed.data, actor: req.user!._id, state: 'draft', preview: randomUUID(), audienceHashes, count: audienceHashes.length } },
         { upsert: true, returnDocument: 'after' },
     );
-    if (!draft || draft.body !== parsed.data.body || draft.subject !== parsed.data.subject)
+    if (!draft || !draft.actor?.equals(req.user!._id) || !draft.preview || draft.body !== parsed.data.body || draft.subject !== parsed.data.subject)
         throw new AppError('Draft changed', 409);
-    res.json({ data: draft });
+    res.json({ data: { _id: draft._id, subject: draft.subject, body: draft.body, count: draft.count,
+        preview: draft.preview, state: draft.state } });
 });
 router.post('/campaigns/:id/send', requireCsrf, async (req, res) => {
-    if (req.body.confirm !== true) throw new AppError('Confirm this campaign', 400);
+    if (req.body?.confirm !== true || !z.uuid().safeParse(req.body.preview).success) throw new AppError('Confirm this campaign', 400);
     if (
         !env.BREVO_API_KEY ||
         !env.BREVO_SENDER_EMAIL ||
@@ -125,43 +164,55 @@ router.post('/campaigns/:id/send', requireCsrf, async (req, res) => {
         !Number.isSafeInteger(Number(env.BREVO_FOLDER_ID))
     )
         throw new AppError('Configure Brevo sender and a valid campaign folder before sending offers', 503);
-    const recipients = await audience();
-    if (!recipients.length) throw new AppError('There are no opted-in recipients', 409);
     const campaign = await Campaign.findOneAndUpdate(
-        { _id: req.params.id, state: 'draft' },
-        { $set: { state: 'queued', count: recipients.length, audienceHashes: recipients.map(fingerprint) } },
+        { _id: req.params.id, actor: req.user!._id, state: 'draft', preview: req.body.preview, count: { $gt: 0 } },
+        { $set: { state: 'queued' } },
         { returnDocument: 'after' },
     );
     if (!campaign) throw new AppError('Campaign already submitted or unavailable', 409);
-    res.json({ data: campaign });
+    res.json({ data: { _id: campaign._id, state: campaign.state, count: campaign.count } });
 });
 export async function dispatchCampaign() {
     // Never resend a campaign whose last provider response was lost.
     await Campaign.updateMany(
-        { state: 'sending', updatedAt: { $lt: new Date(Date.now() - 3600000) } },
-        { $set: { state: 'uncertain' } },
+        { state: 'sending', $or: [{ lockedUntil: { $lte: new Date() } },
+            { lockedUntil: { $exists: false }, updatedAt: { $lt: new Date(Date.now() - 3600000) } }] },
+        { $set: { state: 'uncertain' }, $unset: { claim: 1, lockedUntil: 1 } },
     );
+    if (workerControl.stopping) return;
+    const claim = randomUUID();
+    const deadline = () => new Date(Date.now() + 300000);
     const job = await Campaign.findOneAndUpdate(
         { state: 'queued' },
-        { $set: { state: 'sending' } },
+        { $set: { state: 'sending', claim, lockedUntil: deadline() }, $inc: { attempts: 1 } },
         { returnDocument: 'after' },
     ).select('+audienceHashes');
     if (!job) return;
+    observeItem(job.createdAt);
+    const guard = { _id: job._id, state: 'sending', claim };
+    async function progress(values: Record<string, unknown> = {}, final = false) {
+        const changed = await Campaign.updateOne({ ...guard, lockedUntil: { $gt: new Date() } },
+            final ? { $set: values, $unset: { claim: 1, lockedUntil: 1 } } : { $set: { ...values, lockedUntil: deadline() } });
+        if (!changed.matchedCount) throw Error('Lost campaign claim');
+    }
     try {
         const confirmed = new Set(job.audienceHashes);
-        const recipients = (await audience()).filter((email) => confirmed.has(fingerprint(email)));
+        const recipients = eligibleSubset([...confirmed], await audience());
         job.excluded = confirmed.size - recipients.length;
         if (!recipients.length) {
-            job.state = 'empty';
-            await job.save();
+            await progress({ state: 'empty', excluded: job.excluded }, true);
             return;
         }
         const shop = await getSiteSettingsSingleton();
         const list = await brevo('/contacts/lists', { folderId: Number(env.BREVO_FOLDER_ID), name: 'Offer ' + job.id });
         if (!Number.isSafeInteger(list.id)) throw Error('unknown outcome');
-        job.listId = list.id;
-        await job.save();
+        await progress({ listId: list.id });
+        let renew = Date.now() + 60000;
         for (const email of recipients) {
+            if (Date.now() >= renew) {
+                await progress();
+                renew = Date.now() + 60000;
+            }
             await brevo('/contacts', { email, listIds: [list.id], updateEnabled: true });
             // Read the provider's current marketing blocklist without resetting it on upsert.
             const contact = await brevo('/contacts/' + encodeURIComponent(email));
@@ -184,8 +235,7 @@ export async function dispatchCampaign() {
             recipients: { listIds: [list.id] },
         });
         if (!Number.isSafeInteger(draft.id)) throw Error('unknown outcome');
-        job.providerId = draft.id;
-        await job.save();
+        await progress({ providerId: draft.id });
         const allowed = new Set(await audience());
         const removed = recipients.filter((email) => !allowed.has(email));
         job.excluded += removed.length;
@@ -202,13 +252,14 @@ export async function dispatchCampaign() {
             const finalAudience = new Set(await audience());
             if (recipients.some((address) => allowed.has(address) && !finalAudience.has(address)))
                 throw Error('Audience changed');
+            await progress({ excluded: job.excluded });
             await brevo('/emailCampaigns/' + draft.id + '/sendNow', {});
             job.state = 'accepted';
         }
     } catch (error) {
         job.state = error instanceof Error && error.message === 'unknown outcome' ? 'uncertain' : 'failed';
-        console.warn('[CAMPAIGN]', job.id, job.state);
+        retryEvent(job.state === 'uncertain' ? 'CAMPAIGN_UNCERTAIN' : 'CAMPAIGN_FAILED');
     }
-    await job.save();
+    await progress({ state: job.state, excluded: job.excluded }, true);
 }
 export default router;

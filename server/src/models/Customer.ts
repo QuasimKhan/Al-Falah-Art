@@ -64,6 +64,7 @@ const CustomerSchema = new Schema<ICustomer>(
 CustomerSchema.pre('save', function () {
     if (this.isModified('email') && this.consentedEmail !== this.email) this.emailOptIn = false;
 });
+CustomerSchema.index({ createdAt: -1, _id: -1 });
 CustomerSchema.index({ name: 1 });
 CustomerSchema.index({ email: 1 }, { sparse: true });
 

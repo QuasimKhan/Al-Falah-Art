@@ -50,6 +50,14 @@ test('catalog cursors preserve stable sort keys and generate exclusive next-page
     const encoded = encodeProductCursor(cursor);
     assert.deepEqual(decodeProductCursor(encoded), cursor);
     assert.equal(decodeProductCursor('not-a-cursor'), null);
+    assert.equal(decodeProductCursor(encoded, 'name_desc'), null);
+    for (const key of ['yesterday', '2026-02-30T10:00:00.000Z', '2026-02-03']) {
+        const invalid = { ...cursor, sort: 'newest' as const, key };
+        assert.equal(decodeProductCursor(encodeProductCursor(invalid)), null);
+        assert.throws(() => buildProductCursorFilter('newest', invalid), /invalid/);
+    }
+    const newest = { ...cursor, sort: 'newest' as const, key: '2026-02-03T10:00:00.000Z' };
+    assert.deepEqual(decodeProductCursor(encodeProductCursor(newest), 'newest'), newest);
     assert.deepEqual(buildProductCursorFilter('name_asc', cursor), {
         $or: [
             { name: { $gt: 'Classic Card' } },
@@ -217,6 +225,7 @@ test('product list uses stable cursor pagination and returns a next-page token',
         assert.deepEqual(decodeProductCursor(pageOne.pagination?.nextCursor || ''), {
             key: 'Classic Card',
             id: first._id.toString(),
+            sort: 'name_asc',
         });
 
         const pageTwo = await invoke(pageOne.pagination?.nextCursor || undefined);
@@ -252,4 +261,21 @@ test('all catalog GET routes are public read handlers with no auth middleware', 
         assert.equal(route.methods.get, true);
         assert.equal(route.stack.length, 1, `${route.path} should not have authentication middleware`);
     }
+});
+test('wire projections retain translated category fields and normalize missing upper bounds', async () => {
+    const { categoryData, productData } = await import('../controllers/catalogController');
+    const { priceVariant } = await import('./variants');
+    const fixture = require('../../../shared/catalog.fixture.json');
+    const category = new Category(fixture.category);
+    const tier = { minQty: 10, unitPricePaise: 125 };
+    const product = new Product({ name: 'Blue card', categoryId: category._id, pricingSlabs: [tier],
+        variants: [{ ...fixture.variant, tiers: [tier] }] });
+    const result = JSON.parse(JSON.stringify({ category: categoryData(category), product: productData(product, category) }));
+    assert.deepEqual(result.category.localizedDescription, fixture.category.localizedDescription);
+    assert.deepEqual(result.category.formSchema, fixture.category.formSchema);
+    assert.equal(result.category.formSchemaVersion, 3);
+    assert.deepEqual(result.product.category.formSchema, fixture.category.formSchema);
+    assert.deepEqual(result.product.printVariants, [fixture.variant]);
+    for (const qty of [10, 1000000])
+        assert.equal(priceVariant(result.product.printVariants, undefined, { variantId: 'blue' }, qty)?.unitPricePaise, 125);
 });

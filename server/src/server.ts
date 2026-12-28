@@ -1,16 +1,21 @@
-import express, { Request, Response } from 'express';
+import { serviceEvent } from './services/diagnostics';
+import { scheduleWorkers, shutdownHandler, workerControl, type WorkerPass } from './services/workerControl';
+import { closeOrderStreams } from './services/orderStream';
+import { reapAssets } from './services/assetLifecycle';
+import { reconcileRefunds } from './services/refunds';
+import express from 'express';
+import { registerHealth } from './middlewares/health';
 import mongoose from 'mongoose';
 import { serverEnvironment } from './config/env';
-import session from 'express-session';
-import MongoStore from 'connect-mongo';
 import passport from './auth/passport';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { connectDB } from './config/db';
+import { validateParams, validateQuery } from './middlewares/apiInputs';
+import { requestBudget } from './middlewares/capacity';
 import { errorHandler } from './middlewares/errorHandler';
-import { randomUUID } from 'node:crypto';
-import morgan from 'morgan';
+import { requestDiagnostics, missingRoute } from './middlewares/requestDiagnostics';
 
 import mailRoutes, { dispatchCampaign } from './routes/mail';
 import records from './routes/records';
@@ -44,31 +49,11 @@ app.use(
     }),
 );
 
-// Logging: human-readable Morgan in dev, structured JSON in production
-if (!isProduction) {
-    app.use(morgan('dev'));
-}
-
-app.use((req, res, next) => {
-    const requestId = randomUUID();
-    const start = Date.now();
-    res.setHeader('X-Request-ID', requestId);
-    if (!req.path.startsWith('/api/v1/catalog/')) {
-        res.set('Cache-Control', 'private, no-store');
-    }
-    if (isProduction) {
-        res.on('finish', () =>
-            console.log(
-                JSON.stringify({
-                    requestId,
-                    method: req.method,
-                    path: req.originalUrl,
-                    route: req.route?.path,
-                    status: res.statusCode,
-                    ms: Date.now() - start,
-                }),
-            ),
-        );
+app.use(requestDiagnostics(isProduction));
+app.use((_req, res, next) => {
+    if (workerControl.stopping) {
+        res.set({ 'Retry-After': '5', Connection: 'close' }).status(503).json({ status: 'draining' });
+        return;
     }
     next();
 });
@@ -84,136 +69,83 @@ app.use(
 // Raw body webhook must stay BEFORE express.json()
 app.post('/api/v1/payments/webhook', express.raw({ type: 'application/json' }), settleRazorpayWebhook);
 
-app.use(express.json());
 app.use(cookieParser());
+app.use('/api/v1', validateQuery, requestBudget());
+app.use(express.json({ limit: '100kb' }));
 
-// Session (used for OAuth flow; safe across dev HTTP and prod HTTPS behind proxy)
-app.use(
-    session({
-        name: 'al-falah.oauth',
-        secret: serverEnvironment.OAUTH_SESSION_SECRET ?? serverEnvironment.JWT_SECRET,
-        proxy: isProduction,
-        store: MongoStore.create({
-            mongoUrl: serverEnvironment.MONGO_URI,
-            collectionName: 'oauth_sessions',
-            ttl: 10 * 60,
-            autoRemove: 'native',
-        }),
-        resave: false,
-        saveUninitialized: false,
-        cookie: {
-            httpOnly: true,
-            secure: isProduction,
-            sameSite: isProduction ? 'none' : 'lax',
-            path: '/',
-            maxAge: 10 * 60 * 1000,
-        },
-    }),
-);
-
+// Temporary OAuth attempts use independent Mongo records and browser cookies.
 app.use(passport.initialize());
 
-// Routes
-app.use('/api/v1/mail', mailRoutes);
-app.use('/api/v1/records', records);
-app.use('/api/v1/catalog', catalogRoutes);
-app.use('/api/v1/admin', adminCatalogRoutes);
-app.use('/api/v1/enquiries', enquiryRoutes);
-app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1/payments', paymentRoutes);
-app.use('/api/v1/orders', orderRoutes);
-app.use('/api/v1/admin/orders', adminOrderRoutes);
-app.use('/api/v1/notifications', notificationRoutes);
-app.use('/api/v1/customers', customerRoutes);
-app.use('/api/v1/admin', adminCustomerRoutes);
+// Capture the static prefix while mounted routers supply the route template.
+function mount(prefix: string, router: express.Router) {
+    validateParams(router, prefix);
+    app.use(prefix, (_req, res, next) => {
+        res.locals.mount = prefix;
+        next();
+    }, router);
+}
 
-// Health Check Routes
-app.get('/api/health', (_req: Request, res: Response) => {
-    res.status(200).json({ status: 'ok', version: '1.0.0', message: 'Al Falah Art API is running' });
-});
+mount('/api/v1/mail', mailRoutes);
+mount('/api/v1/records', records);
+mount('/api/v1/catalog', catalogRoutes);
+mount('/api/v1/admin', adminCatalogRoutes);
+mount('/api/v1/enquiries', enquiryRoutes);
+mount('/api/v1/auth', authRoutes);
+mount('/api/v1/payments', paymentRoutes);
+mount('/api/v1/orders', orderRoutes);
+mount('/api/v1/admin/orders', adminOrderRoutes);
+mount('/api/v1/notifications', notificationRoutes);
+mount('/api/v1/customers', customerRoutes);
+mount('/api/v1/admin', adminCustomerRoutes);
 
-app.get('/api/v1/health', (_req: Request, res: Response) => {
-    const ready = mongoose.connection.readyState === 1;
-    res.status(ready ? 200 : 503).json({
-        status: ready ? 'ok' : 'not_ready',
-        version: '1.0.0',
-        database: ready ? 'connected' : 'disconnected',
-    });
-});
+registerHealth(app, () => mongoose.connection.readyState === 1);
 
 // Global Error Handler (Must be the last middleware)
+app.use(missingRoute);
 app.use(errorHandler);
 
 const PORT = serverEnvironment.PORT;
 
 async function startServer() {
+    const started = Date.now();
     await connectDB();
 
-    let publishing = false;
-    setInterval(async () => {
-        if (publishing) return;
-        publishing = true;
-        try {
-            await publishMilestones();
-        } catch {
-            console.error('[MILESTONE_WORKER]');
-        } finally {
-            publishing = false;
-        }
-    }, 5000).unref();
-
-    let delivering = false;
-    const emailWorker = setInterval(() => {
-        if (delivering) return;
-        delivering = true;
-        void deliverPendingEmails()
-            .catch(() => console.error('[EMAIL_OUTBOX]'))
-            .finally(() => {
-                delivering = false;
-            });
-    }, 30_000);
-    emailWorker.unref();
-
-    let campaigning = false;
-    setInterval(() => {
-        if (campaigning || !serverEnvironment.BREVO_API_KEY) return;
-        campaigning = true;
-        void dispatchCampaign()
-            .catch(() => console.error('[CAMPAIGN_WORKER]'))
-            .finally(() => {
-                campaigning = false;
-            });
-    }, 15_000).unref();
-
-    let checking = false;
-    setInterval(() => {
-        if (checking || !serverEnvironment.RAZORPAY_KEY_ID) return;
-        checking = true;
-        void reconcilePending()
-            .catch(() => console.error('[PAYMENT_RECOVERY]'))
-            .finally(() => {
-                checking = false;
-            });
-    }, 15_000).unref();
-
-    let reservationWorkerActive = false;
-    const reservationWorker = setInterval(() => {
-        if (reservationWorkerActive) return;
-        reservationWorkerActive = true;
-        void releaseExpiredStockReservations()
-            .catch((error) => console.error('[STOCK_RESERVATION_EXPIRY]', error))
-            .finally(() => {
-                reservationWorkerActive = false;
-            });
-    }, 30_000);
-    reservationWorker.unref();
-
-    app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
+    const passes: WorkerPass[] = [
+        { name: 'milestones', everyMs: 5000, run: publishMilestones },
+        { name: 'outbox', everyMs: 30000, run: deliverPendingEmails },
+        { name: 'reservations', everyMs: 30000, run: releaseExpiredStockReservations },
+        { name: 'assets', everyMs: 60000, run: reapAssets },
+    ];
+    if (serverEnvironment.BREVO_API_KEY)
+        passes.push({ name: 'campaigns', everyMs: 15000, run: dispatchCampaign });
+    if (serverEnvironment.RAZORPAY_KEY_ID) passes.push(
+        { name: 'payments', everyMs: 15000, run: reconcilePending },
+        { name: 'refunds', everyMs: 15000, run: reconcileRefunds },
+    );
+    const workers = scheduleWorkers(passes);
+    const http = app.listen(PORT, () => serviceEvent('LISTENING', 'log', Date.now() - started));
+    const shutdown = shutdownHandler({
+        graceMs: serverEnvironment.SHUTDOWN_GRACE_MS,
+        stopWorkers: workers.stop,
+        closeStreams: closeOrderStreams,
+        closeHttp: () => new Promise<void>((resolve, reject) => {
+            http.close(error => error ? reject(error) : resolve());
+            http.closeIdleConnections();
+        }),
+        disconnect: () => mongoose.disconnect(),
+        force: () => {
+            serviceEvent('DRAIN_TIMEOUT', 'error');
+            http.closeAllConnections();
+            process.exit(1);
+        },
+    });
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
 }
 
 if (require.main === module) {
-    void startServer().catch((error: unknown) => {
-        console.error('[STARTUP]', error instanceof Error ? error.message : error);
+    void startServer().catch(() => {
+        serviceEvent('START_FAILED', 'error');
         process.exitCode = 1;
     });
 }

@@ -7,7 +7,8 @@ export const CSRF_COOKIE_NAME = 'al-falah.csrf';
 const appCookieMaxAge = 7 * 24 * 60 * 60 * 1000;
 
 const isProduction = serverEnvironment.NODE_ENV === 'production';
-const sameSite: CookieOptions['sameSite'] = isProduction ? 'none' : 'lax';
+export const sameSite: CookieOptions['sameSite'] =
+    isProduction && serverEnvironment.apiOrigin !== serverEnvironment.CLIENT_URL ? 'none' : 'lax';
 
 export function authCookieOptions(): CookieOptions {
     return {

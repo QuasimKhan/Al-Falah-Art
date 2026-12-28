@@ -1,3 +1,6 @@
+import { checkAdjustment, transferStock, requireAvailableStock } from './stockKeys';
+import { stockKeys, stockPlan } from '../../../shared/stockKeys.mjs';
+import InventoryAdjustment from '../models/InventoryAdjustment';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -123,4 +126,44 @@ test('atomic stock holds prevent overselling and confirmation, consumption, and 
         StockReservation.findOneAndUpdate = originalReservationFindOneAndUpdate;
         StockReservation.find = originalReservationFind;
     }
+});
+test('stock keys are explicit, shared, and checked against holds before a reviewed transfer', async t => {
+    const item = { _id: new mongoose.Types.ObjectId(), variantKey: 'blue', onHandQuantity: 4, reservedQuantity: 1 };
+    const product = new mongoose.Types.ObjectId(), actor = new mongoose.Types.ObjectId();
+    const before = [{ id: 'a', stockKey: 'blue' }, { id: 'b', stockKey: 'blue' }] as never;
+    const after = [{ id: 'a', stockKey: 'navy' }, { id: 'b', stockKey: 'navy' }] as never;
+    assert.deepEqual(stockKeys(before), ['blue']);
+    const first = { variantKey: 'blue', delta: 4, openStock: true };
+    assert.throws(() => checkAdjustment(before, false, { ...first, variantKey: 'bleu' }), /configured/);
+    assert.throws(() => checkAdjustment(before, false, { ...first, openStock: false }), /opening count/);
+    assert.doesNotThrow(() => checkAdjustment(before, false, first));
+    assert.throws(() => checkAdjustment(before, true, first), /already exists/);
+    assert.doesNotThrow(() => checkAdjustment([], false, first));
+    t.mock.method(InventoryItem, 'find', () => ({ session() { return this; }, sort() { return this; }, lean: async () => [item] }));
+    let tracked = false;
+    t.mock.method(InventoryItem, 'exists', () => ({ session: async () => tracked }));
+    t.mock.method(InventoryItem, 'findOne', (where: { variantKey: string }) =>
+        ({ session: async () => tracked && where.variantKey === item.variantKey ? item : null }));
+    await requireAvailableStock(product, 'default', 100);
+    await assert.rejects(requireAvailableStock(product, 'blue', 1), /available stock/);
+    tracked = true;
+    await requireAvailableStock(product, 'blue', 3);
+    await assert.rejects(requireAvailableStock(product, 'blue', 4), /enough stock/);
+    await assert.rejects(requireAvailableStock(product, 'default', 1), /available stock/);
+    t.mock.method(StockReservation, 'exists', () => ({ session: async () => false }));
+    const moves = stockPlan(before, after, [item]).moves;
+    assert.deepEqual(moves, [{ from: 'blue', to: 'navy', quantity: 4 }]);
+    const move = (accepted: typeof moves) => transferStock(product, before, after, accepted, actor, 2, {} as never);
+    await assert.rejects(move(moves), /release existing reservations/);
+    item.reservedQuantity = 0;
+    await assert.rejects(move([]), /Review the transfer/);
+    t.mock.method(InventoryItem, 'updateOne', async (_: unknown, update: any) => {
+        Object.assign(item, update.$set);
+        return { matchedCount: 1 };
+    });
+    const recorded = t.mock.method(InventoryAdjustment, 'create', async () => []);
+    await move(moves);
+    assert.equal(recorded.mock.callCount(), 1);
+    assert.equal(item.variantKey, 'navy');
+    await requireAvailableStock(product, 'navy', 4);
 });

@@ -1,3 +1,5 @@
+import { businessMonth } from "../../../../shared/businessTime.mjs";
+import { useAdminList } from "../../components/admin/useAdminList";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -5,16 +7,11 @@ import { apiClient } from "../../lib/axios";
 import { Input } from "../../components/ui/input";
 export function AdminCustomers() {
     const [search, setSearch] = useState("");
-    const {
-        data: customers = [],
-        isLoading,
-        isError,
-    } = useQuery({
-        queryKey: ["admin-customers", search],
-        queryFn: async () =>
-            (await apiClient.get(`/v1/admin/customers?q=${encodeURIComponent(search)}`)).data.data,
-    });
-    const month = new Date().toISOString().slice(0, 7);
+    const { data: customers, more, isLoading, isError } = useAdminList<{
+        _id: string; name: string; phone: string; email: string; settledPaise: number; duesPaise: number;
+        paymentReview?: boolean; orderCount: number; addressCount?: number;
+    }>("admin-customers", "/v1/admin/customers", { q: search.trim() });
+    const month = businessMonth();
     const { data: metrics, isError: metricsError } = useQuery({
         queryKey: ["admin-metrics", month],
         queryFn: async () => (await apiClient.get(`/v1/admin/metrics?month=${month}`)).data.data,
@@ -32,33 +29,25 @@ export function AdminCustomers() {
             )}
             <div className="grid gap-3 sm:grid-cols-2">
                 <article className="rounded-xl border bg-white p-4">
-                    <p className="text-sm text-stone-500">Orders created · {metrics?.month ?? month}</p>
+                    <p className="text-sm text-stone-500">Orders created (IST) · {metrics?.month ?? month}</p>
                     <p className="mt-1 text-2xl font-semibold">{metrics?.ordersCreated ?? "—"}</p>
                 </article>
                 <article className="rounded-xl border bg-white p-4">
-                    <p className="text-sm text-stone-500">Settled payment revenue</p>
+                    <p className="text-sm text-stone-500">Net settled (IST) · {metrics?.month ?? month} · orders and enquiries</p>
                     <p className="mt-1 text-2xl font-semibold">
-                        ₹{((metrics?.settledRevenuePaise ?? 0) / 100).toFixed(2)}
+                        {metrics ? "₹" + (metrics.settledRevenuePaise / 100).toFixed(2) : "—"}
                     </p>
+                    {Boolean(metrics?.paymentReviewCount) && <p>Excluded for review · {metrics.paymentReviewCount}</p>}
                 </article>
             </div>
             <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search customer name, phone, or email"
+                maxLength={100}
                 aria-label="Search customers"
             />
             <div className="overflow-x-auto rounded-xl border bg-white">
-                {isLoading && (
-                    <p role="status" className="p-5">
-                        Loading customers…
-                    </p>
-                )}
-                {isError && (
-                    <p role="alert" className="p-5 text-red-700">
-                        Customers could not be loaded. Refresh to try again.
-                    </p>
-                )}
                 {!isLoading && !isError && (
                     <>
                         <table className="w-full min-w-[680px] text-left text-sm">
@@ -74,16 +63,7 @@ export function AdminCustomers() {
                             </thead>
                             <tbody>
                                 {customers.map(
-                                    (customer: {
-                                        _id: string;
-                                        name: string;
-                                        phone: string;
-                                        email: string;
-                                        settledPaise: number;
-                                        duesPaise: number;
-                                        orderCount: number;
-                                        addresses?: unknown[];
-                                    }) => (
+                                    (customer) => (
                                         <tr key={customer._id} className="border-t">
                                             <td className="p-3">
                                                 <Link
@@ -99,8 +79,10 @@ export function AdminCustomers() {
                                             <td className="p-3">
                                                 ₹{(customer.settledPaise / 100).toFixed(2)}
                                             </td>
-                                            <td className="p-3">₹{(customer.duesPaise / 100).toFixed(2)}</td>
-                                            <td className="p-3">{customer.addresses?.length ?? 0}</td>
+                                            <td className="p-3">
+                                                {customer.paymentReview ? "Under review" : "₹" + (customer.duesPaise / 100).toFixed(2)}
+                                            </td>
+                                            <td className="p-3">{customer.addressCount ?? 0}</td>
                                         </tr>
                                     ),
                                 )}
@@ -112,6 +94,7 @@ export function AdminCustomers() {
                     </>
                 )}
             </div>
+            {more}
         </section>
     );
 }

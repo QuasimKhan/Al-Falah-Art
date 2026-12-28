@@ -1,3 +1,4 @@
+import { serviceEvent } from '../services/diagnostics';
 import { serverEnvironment as env } from '../config/env';
 import { getSiteSettingsSingleton } from '../models/SiteSettings';
 import Enquiry from '../models/Enquiry';
@@ -8,6 +9,7 @@ import { identity } from './identity';
 
 export async function brevo(path: string, body?: unknown) {
     if (!env.BREVO_API_KEY) throw Error('Brevo is not configured');
+    const started = Date.now();
     let response: Response;
     try {
         response = await fetch('https://api.brevo.com/v3' + path, {
@@ -21,8 +23,8 @@ export async function brevo(path: string, body?: unknown) {
         throw Error('unknown outcome');
     }
     if (!response.ok) {
-        const errorBody = await response.text().catch(() => '');
-        console.error(`[BREVO ERROR] ${response.status} ${path}:`, errorBody);
+        await response.body?.cancel().catch(() => {});
+        serviceEvent('MAIL_PROVIDER_ERROR', 'error', Date.now() - started, response.status);
         throw Error(response.status >= 500 ? 'unknown outcome' : 'Provider rejected request');
     }
     if (response.status === 204) return {};
@@ -32,12 +34,12 @@ export async function brevo(path: string, body?: unknown) {
         throw Error('unknown outcome');
     }
 }
-export async function renderMessage(job: IEmailJob) {
+export async function renderMessage(job: IEmailJob, origins: Pick<typeof env, "CLIENT_URL" | "apiOrigin"> = env) {
     const doc = !job.jobId ? null : job.legacy ? await Enquiry.findById(job.jobId) : await Order.findById(job.jobId);
     const shop = doc?.recordSnapshot?.shop ?? identity(await getSiteSettingsSingleton());
     const sender = { name: env.BREVO_SENDER_NAME || shop.shopName, email: env.BREVO_SENDER_EMAIL };
     if (!sender.email && env.BREVO_API_KEY && env.EMAIL_TRANSPORT !== 'smtp') throw Error('Missing sender');
-    const url = env.CLIENT_URL.replace(/\/$/, '');
+    const url = origins.CLIENT_URL.replace(/\/$/, '');
     const link = job.admin
         ? doc && job.legacy
             ? url + '/admin/enquiry/' + doc._id
@@ -45,11 +47,10 @@ export async function renderMessage(job: IEmailJob) {
         : doc
             ? url + '/track/' + encodeURIComponent(doc.trackingToken)
             : url + '/account/orders';
-    const proof =
-        doc && !job.legacy && !job.admin && job.subject.startsWith('Your proof')
-            ? '<p><a href="' + e(url + '/account/orders/' + doc._id) + '">Review the private proof</a></p>'
-            : '';
-    const receipt = doc && !job.admin ? url + '/api/v1/records/receipt/' + encodeURIComponent(doc.trackingToken) : '';
+    const proofLink = doc && !job.legacy && !job.admin && job.subject.startsWith('Your proof')
+        ? url + '/account/orders/' + encodeURIComponent(String(doc._id)) : '';
+    const proof = proofLink ? '<p><a href="' + e(proofLink) + '">Review the private proof</a></p>' : '';
+    const receipt = doc && !job.admin ? origins.apiOrigin.replace(/\/$/, '') + '/api/v1/records/receipt/' + encodeURIComponent(doc.trackingToken) : '';
     const product = doc?.recordSnapshot?.product;
     const content = [
         job.text,
@@ -80,5 +81,5 @@ export async function renderMessage(job: IEmailJob) {
         '<small>' +
         e(signature) +
         '</small></div>';
-    return { sender, html, text: [content, link, receipt, signature].filter(Boolean).join('\n') };
+    return { sender, html, text: [content, link, proofLink, receipt, signature].filter(Boolean).join('\n') };
 }

@@ -1,6 +1,10 @@
+import { observeItem, retryEvent, serviceEvent } from './diagnostics';
+import { workerControl, retryAt } from './workerControl';
+import { ledger } from './finance';
 import mongoose, { type ClientSession } from 'mongoose';
+import Order from '../models/Order';
 import InventoryItem from '../models/InventoryItem';
-import { lockOrder, clearCommitments } from './orderLocks';
+import { lockOrder, clearCommitments, retainDebitClaims } from './orderLocks';
 
 import StockReservation from '../models/StockReservation';
 import { transitionOrder } from './orderTransitions';
@@ -14,6 +18,7 @@ export async function reserveOrderStock(input: {
     quantity: number;
     session: ClientSession;
     holdForPayment: boolean;
+    orderDeadline?: Date;
     variantKey?: string;
     now?: Date;
 }) {
@@ -31,7 +36,7 @@ export async function reserveOrderStock(input: {
         return false;
     }
     const now = input.now ?? new Date();
-    const expiresAt = input.holdForPayment ? new Date(now.getTime() + RESERVATION_TTL_MS) : undefined;
+    const expiresAt = input.holdForPayment ? input.orderDeadline ?? new Date(now.getTime() + RESERVATION_TTL_MS) : undefined;
     const update = await InventoryItem.updateOne(
         {
             _id: inventory._id,
@@ -48,6 +53,7 @@ export async function reserveOrderStock(input: {
                 inventoryItemId: inventory._id,
                 quantity: input.quantity,
                 state: input.holdForPayment ? 'held' : 'confirmed',
+                orderManaged: Boolean(input.orderDeadline),
                 expiresAt,
                 ...(!input.holdForPayment ? { confirmedAt: now } : {}),
             },
@@ -132,25 +138,44 @@ export async function releaseOrderStock(
 }
 
 export async function releaseExpiredStockReservations(now = new Date(), batchSize = 100) {
-    const due = await StockReservation.find({
+    // Older stock holds predate the independent deadline. Each job has exactly one scheduler.
+    const modern = await Order.find({
+        state: 'PENDING_ADVANCE', advanceExpiresAt: { $lte: now },
+        $or: [{ expiryRetryAt: { $exists: false } }, { expiryRetryAt: { $lte: now }, expiryFailures: { $lt: 6 } }],
+    }).select('_id expiryFailures advanceExpiresAt').sort({ advanceExpiresAt: 1, _id: 1 }).limit(batchSize).lean();
+    const legacy = await StockReservation.find({
+        orderManaged: { $ne: true },
         state: 'held',
         expiresAt: { $lte: now },
         $or: [{ retryAt: { $exists: false } }, { retryAt: { $lte: now }, failures: { $lt: 6 } }],
     })
-        .select('_id orderId failures')
+        .select('_id orderId failures expiresAt')
         .sort({ expiresAt: 1, _id: 1 })
         .limit(batchSize)
         .lean();
     let releasedCount = 0;
+    const due = [
+        ...modern.map(row => ({ orderId: row._id, _id: row._id, failures: row.expiryFailures, expiresAt: row.advanceExpiresAt, legacy: false })),
+        ...legacy.map(row => ({ ...row, legacy: true })),
+    ];
     for (const item of due) {
+        if (workerControl.stopping) break;
+        observeItem(item.expiresAt);
         const session = await mongoose.startSession();
         try {
             const released = await session.withTransaction(async () => {
                 const order = await lockOrder(item.orderId, session);
-                if (order.state !== 'PENDING_ADVANCE') throw new AppError('Unexpected order state during expiry', 409);
+                // A confirmation or an explicit cancellation can win after the scan.
+                if (order.state !== 'PENDING_ADVANCE') return 0;
+                if (!item.legacy && (!order.advanceExpiresAt || order.advanceExpiresAt > now)) return 0;
+                const funds = await ledger({ orderId: order._id }, session);
+                if (order.priceSnapshot.advancePaise <= 0 || funds.paid > 0 || funds.review)
+                    throw new AppError('Review a paid reservation before release', 409);
+                await retainDebitClaims(order, session);
                 const released = await releaseOrderStock(item.orderId, session, { expiredBefore: now });
-                if (!released) return 0;
-                transitionOrder(order, 'CANCELLED', { type: 'system' }, 'Unpaid stock reservation expired');
+                if (!released && (item.legacy || await StockReservation.exists({ orderId: order._id }).session(session)))
+                    throw new AppError('Reservation changed before release', 409);
+                transitionOrder(order, 'CANCELLED', { type: 'system' }, 'Advance payment window expired');
                 await clearCommitments(order, session);
                 await order.save({ session });
                 return released;
@@ -158,11 +183,16 @@ export async function releaseExpiredStockReservations(now = new Date(), batchSiz
             releasedCount += released ?? 0;
         } catch (error) {
             const failures = (item.failures ?? 0) + 1;
-            console.error(JSON.stringify({ event: 'reservation_expiry_failed', id: item._id, failures }));
-            await StockReservation.updateOne(
-                { _id: item._id, state: 'held' },
-                { $set: { failures, retryAt: new Date(now.getTime() + Math.min(60, 2 ** failures) * 60000) } },
-            ).catch(() => console.error('[EXPIRY_RETRY_STORAGE_FAILED]', item._id));
+            retryEvent('EXPIRY_FAILED');
+            const retry = retryAt(failures, now.getTime());
+            const update = item.legacy ? StockReservation.updateOne(
+                { _id: item._id, state: 'held', failures: item.failures ?? { $exists: false } },
+                { $set: { failures, retryAt: retry } },
+            ) : Order.updateOne(
+                { _id: item.orderId, state: 'PENDING_ADVANCE', expiryFailures: item.failures ?? { $exists: false } },
+                { $set: { expiryFailures: failures, expiryRetryAt: retry } },
+            );
+            await update.catch(() => serviceEvent('EXPIRY_STORAGE', 'error'));
         } finally {
             await session.endSession();
         }

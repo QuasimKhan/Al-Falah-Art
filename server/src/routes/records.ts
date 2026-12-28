@@ -1,6 +1,8 @@
+import { serviceEvent } from '../services/diagnostics';
+import { selectRecords } from '../services/recordSelection';
 import { Router, type Response } from 'express';
 import mongoose from 'mongoose';
-import crypto from 'node:crypto';
+import { renewTracking } from '../services/trackingRenewal';
 import { protectAdmin, requireCsrf } from '../middlewares/authMiddleware';
 import Order from '../models/Order';
 import Enquiry from '../models/Enquiry';
@@ -11,8 +13,6 @@ import { lockOrder, voidStates } from '../services/orderLocks';
 
 const router = Router();
 const invalid = () => new AppError('Record unavailable', 404);
-const visits = new Map<string, number>();
-setInterval(() => visits.clear(), 60000).unref();
 function headers(res: Response) {
     res.set({
         'Cache-Control': 'private, no-store',
@@ -32,9 +32,6 @@ const day = (v: unknown) => {
     return v;
 };
 router.get('/receipt/:token', async (req, res) => {
-    const key = req.ip || 'local';
-    visits.set(key, (visits.get(key) ?? 0) + 1);
-    if (visits.get(key)! > 60) throw new AppError('Too many requests. Try again in a minute.', 429);
     headers(res);
     const trackingToken = req.params.token;
     if (!/^[a-zA-Z0-9_-]{12,128}$/.test(trackingToken)) throw invalid();
@@ -59,12 +56,8 @@ router.get('/receipt/:token', async (req, res) => {
 router.use(protectAdmin);
 router.post('/:id/renew', requireCsrf, async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) throw invalid();
-    const trackingToken = crypto.randomBytes(24).toString('hex');
-    const job =
-        (await Order.findByIdAndUpdate(req.params.id, { trackingToken })) ??
-        (await Enquiry.findByIdAndUpdate(req.params.id, { trackingToken }));
-    if (!job) throw invalid();
-    res.set('Cache-Control', 'no-store').json({ success: true, data: { trackingToken } });
+    const data = await renewTracking(String(req.params.id), req.body, String(req.user!._id));
+    res.set('Cache-Control', 'private, no-store').json({ success: true, data });
 });
 router.patch('/:id/dates', requireCsrf, async (req, res) => {
     const ready = day(req.body.ready);
@@ -107,41 +100,24 @@ router.patch('/:id/dates', requireCsrf, async (req, res) => {
 });
 router.get('/export', async (req, res) => {
     headers(res);
-    const { id, from, to, state, payment } = req.query;
-    if (id && !mongoose.isObjectIdOrHexString(id)) throw invalid();
-    const filter: Record<string, unknown> = {};
-    if (id) filter._id = id;
-    if (payment) filter.paymentStatus = String(payment);
-    if (from || to) {
-        const start = from ? Date.parse(day(from) + 'T00:00:00+05:30') : 0;
-        const end = to ? Date.parse(day(to) + 'T00:00:00+05:30') + 86400000 : Date.now() + 1;
-        if (end <= start) throw new AppError('Invalid date range', 400);
-        filter.createdAt = { $gte: new Date(start), $lt: new Date(end) };
+    const { id, from, to, state, payment, scope = 'orders', q } = req.query;
+    const settings = req.query.preview === '1' ? null : await getSiteSettingsSingleton();
+    const result = await mongoose.connection.transaction(async session => {
+        const { selected, preview } = await selectRecords(req.query, session);
+        return { preview, rows: settings ? await records(selected, settings, session) : null };
+    }, { readConcern: { level: 'snapshot' } });
+    const { rows, preview } = result;
+    if (!rows) {
+        res.json({ success: true, data: preview });
+        return;
     }
-    const settings = await getSiteSettingsSingleton();
-    const query: Record<string, unknown> = state ? { state: { $in: String(state).split(',') } } : {};
-    const rows = await mongoose.connection.transaction(
-        async (session) => {
-            const orders = await Order.find({ ...filter, ...query })
-                .session(session)
-                .limit(501)
-                .sort({ _id: 1 });
-            const enquiries = await Enquiry.find({ ...filter, ...(state ? { status: String(state) } : {}) })
-                .session(session)
-                .limit(501)
-                .sort({ _id: 1 });
-            if (orders.length + enquiries.length > 500)
-                throw new AppError('Choose a shorter range of at most 500 orders', 400);
-            return records([...orders, ...enquiries], settings, session);
-        },
-        { readConcern: { level: 'snapshot' } },
-    );
-    if (!rows.length) throw invalid();
     const format = req.query.format === 'csv' ? 'csv' : req.query.format === 'print' ? 'print' : 'pdf';
     const label = [
+        scope === 'all' ? 'Orders and enquiries' : scope === 'enquiries' ? 'Enquiries' : 'Orders',
+        q && 'Filtered search',
         'Created (Asia/Kolkata)',
         from || 'start',
-        to || 'today',
+        to || 'end',
         state,
         payment,
         'as of',
@@ -153,6 +129,7 @@ router.get('/export', async (req, res) => {
     const { insertedId } = await audit.insertOne({
         actor: req.user?._id,
         label,
+        selection: preview.selection,
         id,
         format,
         at: new Date(),
@@ -160,8 +137,8 @@ router.get('/export', async (req, res) => {
         result: 'started',
     });
     try {
-        const html = format !== 'csv' ? await printHtml(rows, label, true) : '';
-        const output = format === 'csv' ? csv(rows, label) : format === 'pdf' ? await pdf(html) : html;
+        const html = format !== 'csv' ? await printHtml(rows, q ? label + " · " + q : label, true) : '';
+        const output = format === 'csv' ? csv(rows, q ? label + " · " + q : label) : format === 'pdf' ? await pdf(html) : html;
         await audit.updateOne({ _id: insertedId }, { $set: { result: 'rendered' } });
         if (format === 'print') res.type('html').send(output);
         else
@@ -171,7 +148,7 @@ router.get('/export', async (req, res) => {
     } catch (error) {
         await audit
             .updateOne({ _id: insertedId }, { $set: { result: 'failed' } })
-            .catch(() => console.warn('[EXPORT] Could not mark report failure'));
+            .catch(() => serviceEvent('EXPORT_FAILED'));
         throw error;
     }
 });

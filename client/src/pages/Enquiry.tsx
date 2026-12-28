@@ -1,18 +1,30 @@
+import { DesignPreview } from "../components/catalog/DesignPreview";
+import { deliveryAddress } from "../../../shared/address.mjs";
+import { localDate } from "../lib/orderMessages";
+import { useLabels } from "../lib/labels";
+import { localized } from "../lib/labels";
+import { catalogLink, catalogParams, normalizeClientReturnTo } from "../../../shared/returnPath.mjs";
+import { refreshViews } from "../lib/refresh";
+import { answerIssues } from "../../../shared/fieldIssues.mjs";
+import { compatibleAnswers, focusIssue } from "../components/forms/FormSchemaRenderer";
+import { forgetReference, pendingReference, recoverReference, submitOrderOnce, type SubmissionResult } from "../lib/submissionReference";
 import { startingPrint, hasStock } from "../lib/catalogPresentation";
 import { CheckoutCoupons } from "../components/checkout/CheckoutCoupons";
+import { appendArtwork, selectArtwork } from "../lib/artwork";
 import { LocalFile } from "../components/ArtworkPreview";
 import type { SizeChoice } from "../../../shared/print";
 import { SizePicker } from "../components/checkout/SizePicker";
 import { sizes } from "../lib/printSizes";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Check, Upload, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, Upload, ShieldCheck } from "lucide-react";
 import { isAxiosError } from "axios";
 import { apiClient } from "../lib/axios";
 import { getProduct, formatRupees, type CatalogProduct } from "../lib/catalog";
 import {
     clearOrderDraft,
+    eligibleDraft,
     getOrderDraftStorage,
     readOrderDraft,
     saveOrderDraft,
@@ -43,73 +55,67 @@ const emptyOptions: PrintOptions = {
     bleedMm: "",
     marginNotes: "",
 };
-const selectionKey = "afa-options";
-function restoreOptions(id: string) {
-    try {
-        const data = JSON.parse(sessionStorage.getItem(selectionKey) || "null");
-        if (data?.id === id)
-            return data as {
-                variant: string;
-                options: PrintOptions;
-                choice?: SizeChoice;
-                source?: Submission["designSelection"]["source"];
-            };
-    } catch {
-        /* storage disabled */
-    }
+export function Enquiry({ slug }: { slug?: string }) {
+    const [params] = useSearchParams();
+    return <OrderEntry key={slug || params.toString()} slug={slug} />;
 }
 
-export function Enquiry({ slug }: { slug?: string }) {
+function OrderEntry({ slug }: { slug?: string }) {
+    const tr = useLabels();
     const [params] = useSearchParams();
     const navigate = useNavigate();
     const cache = useQueryClient();
-    const [draft] = useState(() =>
-        slug || params.has("productId") ? null : readOrderDraft(getOrderDraftStorage()),
-    );
-    const target = slug || params.get("productId") || draft?.productId || "";
+    const { state } = useLocation();
+    const from = normalizeClientReturnTo(state?.catalog);
+    const back = from?.split("?")[0] === "/catalog" ? from : catalogLink(params);
+    const target = slug || params.get("productId") || "";
+    const nonce = !slug && params.get("resume") || "";
+    const session = useAuthStore(state => state.session);
+    const [draft] = useState(() => nonce ? readOrderDraft(getOrderDraftStorage(), params) : null);
+    useEffect(() => {
+        if (nonce) clearOrderDraft(getOrderDraftStorage(), nonce);
+    }, [nonce]);
     const query = useQuery({
         queryKey: ["catalog-product", target],
         queryFn: () => getProduct(target),
         enabled: !!target,
     });
     useEffect(() => {
-        if (query.data) {
+        if (target && (query.data === null || (isAxiosError(query.error) && query.error.response?.status === 404))) {
+            setPageMetadata({ title: "Print option unavailable", noindex: true });
+        } else if (query.data) {
             rememberProduct(query.data.id);
             if (slug && query.data.slug && slug !== query.data.slug) {
                 cache.setQueryData(["catalog-product", query.data.slug], query.data);
-                navigate(
-                    {
-                        pathname: "/products/" + encodeURIComponent(query.data.slug),
-                        search: params.toString(),
-                    },
-                    { replace: true },
-                );
+                navigate(catalogLink(params, query.data.slug), { replace: true, state: { catalog: back } });
             }
             if (query.data.metadata) setPageMetadata(query.data.metadata);
         }
-    }, [query.data, slug, cache, navigate, params]);
+    }, [query.data, query.error, target, slug, cache, navigate, params, back]);
     if (!target) return <Catalog />;
-    if (query.isLoading)
+    if (query.isLoading || (nonce && session === "checking"))
         return (
             <div className="journey" role="status">
-                Loading your print…
-            </div>
+                {tr("Loading your print…")}</div>
         );
+    if (query.isError && (!isAxiosError(query.error) || query.error.response?.status !== 404))
+        return <div className="journey" role="alert">{tr("Unable to load this print.")}<button onClick={() => void query.refetch()}>{tr("Retry")}</button></div>;
     if (!query.data)
         return (
             <div className="journey">
-                <h1>This print is unavailable</h1>
-                <Link className="secondary" to="/catalog">
-                    Choose another print
-                </Link>
+                <h1>{tr("This print is unavailable")}</h1>
+                <Link className="secondary" to={back}>
+                    {tr("Choose another print")}</Link>
             </div>
         );
     return (
         <Journey
             key={query.data.id}
             product={query.data}
-            draft={draft?.productId === query.data.id ? draft : null}
-            initialQty={params.get("quantity")}
+            draft={session === "active" ? eligibleDraft(draft, query.data) : null}
+            returning={Boolean(nonce)}
+            back={back}
+            initialQty={catalogParams(params, true).get("quantity")}
         />
     );
 }
@@ -117,20 +123,25 @@ export function Enquiry({ slug }: { slug?: string }) {
 function Journey({
     product: p,
     draft,
+    returning,
+    back,
     initialQty,
 }: {
     product: CatalogProduct;
     draft: OrderDraft | null;
+    returning: boolean;
+    back: string;
     initialQty: string | null;
 }) {
+    const tr = useLabels();
     const navigate = useNavigate();
     const cache = useQueryClient();
-    const { user, isAuthenticated, isLoading, checkAuth } = useAuthStore();
+    const { user, isAuthenticated, isLoading, checkAuth, session } = useAuthStore();
     const { locale } = useLanguage();
     const t = useWords();
-    const [restored] = useState(() => (draft ? restoreOptions(p.id) : undefined));
-    const [current, setStep] = useState(draft?.resumeToDetails && restored ? 2 : 1);
-    const step = current === 2 && !isAuthenticated ? 1 : current;
+    const [restored] = useState(draft);
+    const [current, setStep] = useState(restored ? 0 : 1);
+    const step = !current || (current === 2 && !isAuthenticated) ? 1 : current;
     const [initialPrint] = useState(() => startingPrint(p));
     const [choice, setChoice] = useState<SizeChoice | undefined>(() =>
         p.printVariants?.length
@@ -165,7 +176,7 @@ function Journey({
     const studioPolicy = policy === "studio_or_customer_artwork";
     const hybrid = studioPolicy || policy === "template_or_customer_artwork";
     const [source, setSource] = useState<Submission["designSelection"]["source"]>(
-        hybrid && (restored?.source === "customer_artwork" || params.get("intent") === "custom")
+        hybrid && (restored ? restored.source === "customer_artwork" : params.get("intent") === "custom")
             ? "customer_artwork"
             : studioPolicy
               ? "studio_request"
@@ -192,14 +203,33 @@ function Journey({
     const [optIn, setOptIn] = useState(false);
     const [contact, setContact] = useState<Record<string, string>>({});
     const [showSignIn, setShowSignIn] = useState(false);
-    const [expired, setExpired] = useState(false);
+    const expired = session === "expired";
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const [issues, setIssues] = useState<Record<string, string>>({});
+    const pendingFocus = useRef(false);
+    const checkoutForm = useRef<HTMLFormElement>(null);
+    useEffect(() => {
+        if (!busy && pendingFocus.current && Object.keys(issues).length) {
+            pendingFocus.current = false;
+            focusIssue(checkoutForm.current, issues);
+        }
+    }, [issues, step, busy]);
     const [progress, setProgress] = useState(0);
-    const attempt = useRef<{ key: string; body: string; files: File[] } | null>(null);
+    const scope = "order:" + p.id;
+    const storage = getOrderDraftStorage();
+    const [reference, setReference] = useState(() => pendingReference(storage, scope));
+    const lookup = useQuery({
+        queryKey: ["order-submission", user?.id, reference],
+        enabled: Boolean(reference && isAuthenticated && !busy),
+        retry: false,
+        queryFn: () => recoverReference<SubmissionResult>(apiClient, "/v1/orders/submission", reference!),
+    });
     const posting = useRef(false);
+    const customSheet = choice?.width !== undefined && p.customSizing?.method === "sheet";
     const request: EstimateRequest = {
         productId: p.id,
+        stockVariant: choice ? undefined : variant,
         quantity: Number(quantity),
         fulfillmentMode: courier ? "courier" : "pickup",
         couponCode: code || undefined,
@@ -244,6 +274,21 @@ function Journey({
     const stockKey = price?.printChoice?.stockKey ?? selected?.stockKey ?? variant;
     const stockError = Boolean(price && !hasStock(p, stockKey, Number(quantity)));
     const missingTemplate = !hybrid && templates.isSuccess && !templates.data?.length;
+    if (current === 0 && !estimate.isFetching && (!templates.isFetching || hybrid)) {
+        setStep(price && price.revision === restored?.revision && !stockError && policy && !missingTemplate &&
+            isAuthenticated && (hybrid || templates.isSuccess) ? 2 : 1);
+    }
+    const [seenForm, setSeenForm] = useState(p.category);
+    if (!busy && seenForm.formSchemaVersion !== p.category.formSchemaVersion) {
+        setSeenForm(p.category);
+        setBrief({ ...brief, fields: compatibleAnswers(seenForm.formSchema, p.category.formSchema, brief.fields) });
+        if (current >= 2) {
+            setStep(2);
+            setError(t("The studio updated the form. Review your answers before continuing.",
+                "फ़ॉर्म बदल गया है। आगे बढ़ने से पहले अपने जवाब जाँचें।",
+                "فارم بدل گیا ہے۔ آگے بڑھنے سے پہلے اپنے جواب دیکھیں۔"));
+        }
+    }
     const needsTemplate = source === "admin_template";
     const steps = [
         t("Print", "प्रिंट", "پرنٹ"),
@@ -255,46 +300,39 @@ function Journey({
         if (error || showSignIn || expired)
             document.querySelector(".checkout-total")?.scrollIntoView({ block: "center" });
     }, [error, showSignIn, expired]);
+    function replaceFiles(next: File[]) {
+        setFiles(next);
+        setProgress(0);
+    }
+    function changeSource(next: typeof source) {
+        if (next === source) return;
+        replaceFiles([]);
+        setError("");
+        setSource(next);
+    }
     function go(next: number) {
         setError("");
         setShowSignIn(false);
         setStep(next);
         window.scrollTo(0, 0);
     }
-    function persist(resume: boolean) {
-        const ok = saveOrderDraft(
-            getOrderDraftStorage(),
-            {
-                productId: p.id,
-                quantity,
-                deliveryMode: courier ? "Delivery" : "Pickup",
-                offerCode: code,
-                type: p.category.briefType,
-            },
-            resume,
-        );
-        try {
-            sessionStorage.setItem(
-                selectionKey,
-                JSON.stringify({
-                    id: p.id,
-                    variant,
-                    choice,
-                    source,
-                    options: { ...options, marginNotes: "" },
-                }),
-            );
-        } catch {
-            /* no sensitive data saved */
-        }
-        return ok;
+    function signIn() {
+        if (!price?.revision || !policy) return;
+        const resume = saveOrderDraft(storage, {
+            productId: p.id, quantity: Number(quantity), deliveryMode: courier ? "Delivery" : "Pickup",
+            offerCode: code, variant, source, choice, options, policy, formVersion: p.category.formSchemaVersion,
+            revision: price.revision,
+        });
+        const destination = catalogParams(params);
+        destination.set("productId", p.id);
+        destination.set("resume", resume);
+        window.location.assign(googleSignInUrl("/enquiry?" + destination));
     }
     useEffect(() => {
         if (!expired) return;
         const recheck = async () => {
             await checkAuth(apiClient);
             if (useAuthStore.getState().isAuthenticated) {
-                setExpired(false);
                 setError("");
             }
         };
@@ -305,7 +343,7 @@ function Journey({
         e.preventDefault();
         setError("");
         if (
-            !price ||
+            !price?.revision ||
             estimate.isFetching ||
             estimate.isError ||
             stockError ||
@@ -315,23 +353,45 @@ function Journey({
             posting.current
         )
             return;
+        if (expired || session === "offline") return;
         if (step === 1) {
             if (!isAuthenticated) {
-                if (!persist(true)) setError("Storage unavailable. You may need to select your print again.");
                 setShowSignIn(true);
                 return;
             }
-            persist(true);
             go(2);
             return;
         }
         if (step === 2) {
+            const problems = answerIssues(p.category.formSchema, brief.fields);
+            if (!printReady) {
+                const kind = p.category.briefType ?? "General";
+                const required = kind === "Wedding Card"
+                    ? ["groomName", "groomFather", "brideFather", "venue", ...(brief.copy.printBrideName ? ["brideName"] : [])]
+                    : kind === "Poster/Banner" ? ["textContent"] : isRequest ? ["designBrief"] : [];
+                for (const key of required)
+                    if (!String(brief.copy[key] ?? "").trim()) problems[key] = t("Enter text.", "विवरण भरें।", "متن درج کریں۔");
+            }
+            pendingFocus.current = !!Object.keys(problems).length;
+            setIssues(problems);
+            if (Object.keys(problems).length) return;
             if (needsTemplate && !template) return setError("Select a studio design to continue.");
             if (isArtwork && !files.length) return setError("Choose your artwork first.");
             go(3);
             return;
         }
         if (step === 3) {
+            if (courier) {
+                const { name, phone, addressLine1, addressLine2, city, state, postalCode } = contact;
+                const result = deliveryAddress({ recipientName:name, phone, addressLine1, addressLine2, city, state, postalCode });
+                if (result.errors) {
+                    pendingFocus.current = true;
+                    setIssues(Object.fromEntries(Object.entries(result.errors)
+                        .map(([key, value]) => [key === "recipientName" ? "name" : key, value])));
+                    return;
+                }
+                setContact({ ...contact, phone: result.data.phone, postalCode: result.data.postalCode });
+            }
             go(4);
             return;
         }
@@ -361,34 +421,51 @@ function Journey({
                 ? { shippingAddress: { ...address, phone, recipientName: name, country: "India" } }
                 : {}),
         };
-        const body = JSON.stringify(payload);
-        if (!attempt.current || attempt.current.body !== body || attempt.current.files !== files)
-            attempt.current = { key: crypto.randomUUID(), body, files };
         const form = new FormData();
         for (const [k, v] of Object.entries(payload))
             if (v !== undefined) form.append(k, typeof v === "object" ? JSON.stringify(v) : String(v));
-        if (isArtwork) files.forEach((f) => form.append("attachments", f));
+        if (isArtwork && !appendArtwork(form, files)) {
+            replaceFiles([]);
+            go(2);
+            setError("Choose your artwork first.");
+            return;
+        }
         posting.current = true;
         setBusy(true);
         setProgress(0);
         try {
-            const { data } = await apiClient.post("/v1/orders", form, {
-                headers: { "Idempotency-Key": attempt.current.key },
-                onUploadProgress: ({ progress }) => setProgress(Math.round((progress || 0) * 100)),
-            });
-            clearOrderDraft(getOrderDraftStorage());
-            try {
-                sessionStorage.removeItem(selectionKey);
-            } catch {
-                /* optional */
+            const result = await submitOrderOnce(apiClient, storage, scope, form,
+                ({ progress }) => setProgress(Math.round((progress || 0) * 100)));
+            if (result.recovered) {
+                cache.setQueryData(["order-submission", user?.id, result.key], result.order);
+                setReference(result.key);
+                setError(t("The earlier order was saved. Review it before starting another.",
+                    "पिछला ऑर्डर सहेजा गया था। नया ऑर्डर देने से पहले उसे देखें।",
+                    "پچھلا آرڈر محفوظ ہے۔ نیا آرڈر دینے سے پہلے اسے دیکھیں۔"));
+                return;
             }
-            void cache.invalidateQueries({ queryKey: ["my-orders"] });
-            void cache.invalidateQueries({ queryKey: ["storefront-content"] });
-            void cache.invalidateQueries({ queryKey: ["catalog-products"] });
-            void cache.invalidateQueries({ queryKey: ["catalog-product"] });
-            navigate("/account/orders/" + data.data.id, { replace: true });
+            setReference(null);
+            void refreshViews(cache, "orders", user?.id);
+            navigate("/account/orders/" + result.order.id, { replace: true });
         } catch (err) {
-            if (isAxiosError(err) && [401, 403].includes(err.response?.status || 0)) setExpired(true);
+            const pending = pendingReference(storage, scope);
+            setReference(pending);
+            if (pending && pending === reference) void lookup.refetch();
+            if (isAxiosError(err) && err.response?.data?.code === "QUOTE_CHANGED") {
+                go(1);
+                setError(t("Review the updated total and advance, then confirm again.",
+                    "बदली हुई कुल और अग्रिम राशि की जाँच करें।", "نئی قیمت اور پیشگی رقم دوبارہ دیکھیں۔"));
+                void estimate.refetch();
+                return;
+            }
+            if (isAxiosError(err) && err.response?.data?.code === "FORM_ISSUES") {
+                const data = err.response.data;
+                pendingFocus.current = true;
+                setIssues(data.fieldErrors);
+                go(data.step === 3 ? 3 : 2);
+                if (data.fieldErrors._form) setError(data.message);
+                return;
+            }
             if (
                 isAxiosError(err) &&
                 (err.response?.status === 409 || (code && err.response?.status === 400))
@@ -406,16 +483,20 @@ function Journey({
     }
     const field = (key: string, label: string, auto: string, required = true, type = "text") => (
         <label>
-            {label}
+            {tr(label)}
             {required ? " *" : ""}
-            <input
+            <input dir={type === "tel" || type === "email" || key === "postalCode" ? "ltr" : "auto"}
                 type={type}
                 autoComplete={auto}
                 required={required}
+                id={key}
+                aria-invalid={!!issues[key]}
+                aria-describedby={issues[key] ? key + "-error" : undefined}
                 value={contact[key] || ""}
-                maxLength={180}
+                maxLength={courier ? undefined : key === "name" ? 120 : key === "phone" ? 32 : 254}
                 onChange={(e) => setContact({ ...contact, [key]: e.target.value })}
             />
+            {issues[key] && <span id={key + "-error"} role="alert">{tr(issues[key], "Check this field.")}</span>}
         </label>
     );
     const summary = (
@@ -424,34 +505,34 @@ function Journey({
                 <>
                     <div className="price-row">
                         <span>
-                            {quantity} × {formatRupees(price.unitPricePaise)}
+                            {quantity} × <bdi dir="ltr">{formatRupees(price.unitPricePaise)}</bdi>
                         </span>
-                        <span>{formatRupees(price.subtotalPaise)}</span>
+                        <span><bdi dir="ltr">{formatRupees(price.subtotalPaise)}</bdi></span>
                     </div>
                     {price.discountPaise > 0 && (
                         <div className="price-row">
-                            <span>{code}</span>
-                            <span>−{formatRupees(price.discountPaise)}</span>
+                            <span><bdi dir="ltr">{code}</bdi></span>
+                            <span>−<bdi dir="ltr">{formatRupees(price.discountPaise)}</bdi></span>
                         </div>
                     )}
                     <div className="price-row">
-                        <span>{courier ? "Home Delivery" : "Shop Pickup: Free (₹0)"}</span>
-                        {courier && <span>{formatRupees(price.deliveryChargePaise)}</span>}
+                        <span>{courier ? tr("Home Delivery") : tr("Shop Pickup: Free (₹0)")}</span>
+                        {courier && <span><bdi dir="ltr">{formatRupees(price.deliveryChargePaise)}</bdi></span>}
                     </div>
                     <p className="text-sm">
                         {price.printChoice?.label} {price.printChoice?.basis}
                     </p>
                     <p className="text-sm font-semibold">
-                        Ready by {price.estimatedReadyDate}
-                        {price.estimatedDeliveryDate && " · Delivery by " + price.estimatedDeliveryDate}
+                        {tr("Ready by")} <bdi>{localDate(price.estimatedReadyDate ?? "", locale)}</bdi>
+                        {price.estimatedDeliveryDate && <> · {tr("Delivery by")} <bdi>{localDate(price.estimatedDeliveryDate, locale)}</bdi></>}
                     </p>
                     <div className="price-row">
                         <strong>{t("Total", "कुल", "کل")}</strong>
-                        <strong>{formatRupees(price.totalPaise)}</strong>
+                        <strong><bdi dir="ltr">{formatRupees(price.totalPaise)}</bdi></strong>
                     </div>
                     <div className="price-row">
                         <span>{t("Balance when ready", "तैयार होने पर शेष", "تیاری پر بقایا")}</span>
-                        <span>{formatRupees(price.balancePaise)}</span>
+                        <span><bdi dir="ltr">{formatRupees(price.balancePaise)}</bdi></span>
                     </div>
                 </>
             )}
@@ -459,18 +540,62 @@ function Journey({
     );
     return (
         <div className="journey" lang={locale} dir={locale === "ur" ? "rtl" : "ltr"}>
+            {(params.has("designId") || params.has("designSampleId")) && (
+                <p role="status">{t("This gallery sample cannot be attached. Choose a current design in the Design step.",
+                    "यह नमूना नहीं जोड़ा जा सकता। डिज़ाइन चरण में उपलब्ध डिज़ाइन चुनें।",
+                    "یہ نمونہ شامل نہیں کیا جا سکتا۔ ڈیزائن کے مرحلے میں دستیاب ڈیزائن منتخب کریں۔")}</p>
+            )}
+            {returning && (
+                <p role="status">
+                    {restored && step !== 1
+                        ? t("Print choices restored.", "प्रिंट के विकल्प वापस मिल गए।", "پرنٹ کے انتخاب بحال ہو گئے۔")
+                        : t("Please check your print choices. They may have changed or expired.",
+                            "प्रिंट विकल्प जाँचें। वे बदल गए या समाप्त हो गए होंगे।", "پرنٹ کے انتخاب دیکھیں۔ یہ بدل گئے ہوں یا ان کی مدت ختم ہو گئی ہو۔")}
+                    {" "}<button type="button" disabled={busy} className="underline"
+                        onClick={() => navigate("/enquiry?productId=" + p.id, { replace: true, state: { catalog: back } })}>
+                        {t("Start over", "फिर शुरू करें", "دوبارہ شروع کریں")}
+                    </button>
+                </p>
+            )}
             <div className="journey-head">
                 {step === 1 ? (
-                    <Link to="/catalog">
-                        <ArrowLeft size={17} /> Catalog
-                    </Link>
+                    <Link to={back}>
+                        <ArrowLeft className="rtl:rotate-180" size={17} /> {tr("Catalog")}</Link>
                 ) : (
                     <button disabled={busy} onClick={() => go(step - 1)}>
-                        <ArrowLeft size={17} /> {t("Back", "पीछे", "واپس")}
+                        <ArrowLeft className="rtl:rotate-180" size={17} /> {t("Back", "पीछे", "واپس")}
                     </button>
                 )}
                 <span>{t("Step " + step + " of 4", "चरण " + step + " / 4", "مرحلہ " + step + " / 4")}</span>
             </div>
+            {reference && isAuthenticated && (
+                <section className="panel" aria-live="polite">
+                    {lookup.isFetching && <p>{t("Checking the last order…", "पिछला ऑर्डर जाँच रहे हैं…", "پچھلا آرڈر دیکھ رہے ہیں…")}</p>}
+                    {lookup.isError && (
+                        <button type="button" className="secondary" onClick={() => void lookup.refetch()}>
+                            {t("Retry order check", "ऑर्डर फिर जाँचें", "آرڈر دوبارہ دیکھیں")}
+                        </button>
+                    )}
+                    {lookup.data && (
+                        <>
+                            <p>{t("Your earlier order was saved.", "पिछला ऑर्डर सहेजा गया है।", "پچھلا آرڈر محفوظ ہے۔")}</p>
+                            <Link className="primary" to={"/account/orders/" + lookup.data.id} onClick={() => {
+                                forgetReference(storage, scope, reference);
+                            }}>
+                                {t("Open order", "ऑर्डर देखें", "آرڈر دیکھیں")} <bdi>{lookup.data.orderNumber}</bdi>
+                            </Link>
+                            <button type="button" className="secondary" disabled={busy || lookup.isFetching} onClick={() => {
+                                if (!confirm(t("Start a separate order? The previous order will remain.",
+                                    "अलग ऑर्डर शुरू करें? पिछला ऑर्डर बना रहेगा।",
+                                    "الگ آرڈر شروع کریں؟ پچھلا آرڈر موجود رہے گا۔"))) return;
+                                forgetReference(storage, scope, reference);
+                                setReference(null);
+                                setError("");
+                            }}>{t("Start a separate order", "अलग ऑर्डर शुरू करें", "الگ آرڈر شروع کریں")}</button>
+                        </>
+                    )}
+                </section>
+            )}
             <ol className="stepper">
                 {steps.map((name, i) => (
                     <li
@@ -482,7 +607,15 @@ function Journey({
                     </li>
                 ))}
             </ol>
-            <form onSubmit={submit} className="checkout-grid">
+            <form ref={checkoutForm} onSubmit={submit} className="checkout-grid"
+                onInput={event => {
+                    const key = (event.target as HTMLInputElement).id;
+                    if (issues[key]) setIssues(current => {
+                        const next = { ...current };
+                        delete next[key];
+                        return next;
+                    });
+                }}>
                 <div className="checkout-body">
                     {step === 1 && (
                         <>
@@ -490,7 +623,7 @@ function Journey({
                                 <ProductImage
                                     className="w-full aspect-[5/3] rounded-2xl"
                                     src={photo}
-                                    alt={p.name}
+                                    alt={localized(p.localizedName, p.name, locale)}
                                 />
                             )}
                             {p.gallery && p.gallery.length > 1 && (
@@ -506,7 +639,7 @@ function Journey({
                                             <ProductImage
                                                 className="size-16 object-cover rounded"
                                                 src={url}
-                                                alt={p.name + " view " + (i + 1)}
+                                                alt={localized(p.localizedName, p.name, locale) + " · " + (i + 1)}
                                             />
                                         </button>
                                     ))}
@@ -514,17 +647,17 @@ function Journey({
                             )}
                             <section>
                                 <p className="eyebrow">
-                                    {p.category.localizedName?.[locale] || p.category.name}
+                                    {localized(p.category.localizedName, p.category.name, locale)}
                                 </p>
-                                <h1>{p.localizedName?.[locale] || p.name}</h1>
+                                <h1>{localized(p.localizedName, p.name, locale)}</h1>
                                 <p className="mt-2">{p.sizeLabel}</p>
-                                <p className="mt-2">{p.localizedDescription?.[locale] || p.description}</p>
+                                <p className="mt-2">{localized(p.localizedDescription, p.description, locale)}</p>
                             </section>
                             <section className="panel">
                                 <h2>{t("Print options", "प्रिंट विकल्प", "پرنٹ کے اختیارات")}</h2>
                                 <p>
                                     {!policy
-                                        ? "Contact us to order this print."
+                                        ? tr("Contact us to order this print.")
                                         : studioPolicy
                                           ? t(
                                                 "Send us your wording for a custom design, or upload finished artwork.",
@@ -532,16 +665,16 @@ function Journey({
                                                 "ڈیزائن کے لیے متن بھیجیں یا تیار فائل اپ لوڈ کریں۔",
                                             )
                                           : hybrid
-                                            ? "Choose a studio design or upload your own artwork."
-                                            : "Choose from our studio designs."}
+                                            ? tr("Choose a studio design or upload your own artwork.")
+                                            : tr("Choose from our studio designs.")}
                                 </p>
                                 <label>
                                     {t("Quantity", "मात्रा", "تعداد")}
-                                    <input
+                                    <input dir="ltr"
                                         type="number"
                                         inputMode="numeric"
                                         required
-                                        min={Math.min(...tiers.map((s) => s.minQty))}
+                                        min={customSheet ? 1 : Math.min(...tiers.map((s) => s.minQty))}
                                         max="1000000"
                                         value={quantity}
                                         onChange={(e) => setQuantity(e.target.value)}
@@ -596,12 +729,10 @@ function Journey({
                                 )}
                                 {!choice && Boolean(p.variants?.length) && (
                                     <label>
-                                        Stock variant
-                                        <select value={variant} onChange={(e) => setVariant(e.target.value)}>
+                                        {tr("Stock variant")}<select value={variant} onChange={(e) => setVariant(e.target.value)}>
                                             {p.variants?.map((v) => (
                                                 <option key={v.key} value={v.key}>
-                                                    {v.key} · {v.available} available
-                                                </option>
+                                                    {v.key} · {v.available} {tr("available")}</option>
                                             ))}
                                         </select>
                                     </label>
@@ -640,7 +771,7 @@ function Journey({
                                             type="button"
                                             aria-pressed={!isArtwork}
                                             onClick={() =>
-                                                setSource(studioPolicy ? "studio_request" : "admin_template")
+                                                changeSource(studioPolicy ? "studio_request" : "admin_template")
                                             }
                                         >
                                             {studioPolicy
@@ -654,7 +785,7 @@ function Journey({
                                         <button
                                             type="button"
                                             aria-pressed={isArtwork}
-                                            onClick={() => setSource("customer_artwork")}
+                                            onClick={() => changeSource("customer_artwork")}
                                         >
                                             <Upload size={16} />{" "}
                                             {t("Upload artwork", "फ़ाइल अपलोड करें", "فائل اپ لوڈ کریں")}
@@ -672,8 +803,9 @@ function Journey({
                                         </p>
                                         {(!p.category.briefType || p.category.briefType === "General") && (
                                             <label>
-                                                Design instructions and wording
-                                                <textarea
+                                                {tr("Design instructions and wording")}<textarea
+                                                    id="designBrief" aria-invalid={!!issues.designBrief}
+                                                    aria-describedby={issues.designBrief ? "designBrief-error" : undefined}
                                                     value={String(brief.copy.designBrief || "")}
                                                     dir="auto"
                                                     required
@@ -689,43 +821,36 @@ function Journey({
                                                         })
                                                     }
                                                 />
+                                                {issues.designBrief && <span id="designBrief-error" role="alert">{tr(issues.designBrief, "Check this field.")}</span>}
                                             </label>
                                         )}
                                     </>
                                 ) : needsTemplate ? (
                                     <>
                                         {templates.isLoading ? (
-                                            <p>Loading designs…</p>
+                                            <p>{tr("Loading designs…")}</p>
                                         ) : templates.isError ? (
                                             <button type="button" onClick={() => templates.refetch()}>
-                                                Retry loading designs
-                                            </button>
+                                                {tr("Retry loading designs")}</button>
                                         ) : !templates.data?.length ? (
                                             <p>
-                                                No templates available.{" "}
+                                                {tr("No templates available.")}{" "}
                                                 {hybrid
-                                                    ? "Upload your artwork instead."
-                                                    : "Please contact the studio."}
+                                                    ? tr("Upload your artwork instead.")
+                                                    : tr("Please contact the studio.")}
                                             </p>
                                         ) : null}
                                         <div className="grid grid-cols-2 gap-3">
                                             {templates.data?.map((item) => (
-                                                <button
-                                                    type="button"
-                                                    key={item.id}
-                                                    className="template"
-                                                    aria-pressed={templateId === item.id}
-                                                    onClick={() => {
-                                                        setTemplateId(item.id);
-                                                        setPersonal({});
-                                                    }}
-                                                >
-                                                    <img src={item.previewUrl} alt="" loading="lazy" />
-                                                    {item.title}{" "}
-                                                    {item.id === templateId && (
-                                                        <Check className="inline" size={18} />
-                                                    )}
-                                                </button>
+                                                <DesignPreview key={item.id} src={item.previewUrl}
+                                                    name={item.title + " · " + item.code + " · " + tr("Version") + " " + item.version}
+                                                    selected={templateId === item.id}
+                                                    onSelect={() => {
+                                                        if (templateId !== item.id) {
+                                                            setTemplateId(item.id);
+                                                            setPersonal({});
+                                                        }
+                                                    }} />
                                             ))}
                                         </div>
                                         {template?.personalizationFields.map((field) => (
@@ -749,47 +874,27 @@ function Journey({
                                 ) : (
                                     <>
                                         <label>
-                                            Upload Your Own Design / Ready File · PDF, JPG, PNG or WebP · 5
-                                            files, 20 MB each
-                                            <input
+                                            {tr("Upload Your Own Design / Ready File · PDF, JPG, PNG or WebP · 5 files, 20 MiB each")}<input
                                                 type="file"
                                                 multiple
                                                 accept="image/jpeg,image/png,image/webp,application/pdf"
                                                 onChange={(e) => {
-                                                    const chosen = Array.from(e.target.files || []);
-                                                    const invalid =
-                                                        chosen.length > 5 ||
-                                                        chosen.some(
-                                                            (f) =>
-                                                                ![
-                                                                    "image/jpeg",
-                                                                    "image/png",
-                                                                    "image/webp",
-                                                                    "application/pdf",
-                                                                ].includes(f.type) ||
-                                                                f.size > 20 * 1024 * 1024 ||
-                                                                !f.size,
-                                                        );
-                                                    setError(
-                                                        invalid
-                                                            ? "Select up to five non-empty PDF, JPG, PNG or WebP files, 20 MB each."
-                                                            : "",
-                                                    );
-                                                    if (invalid) {
-                                                        e.currentTarget.value = "";
-                                                        return;
-                                                    }
-                                                    setFiles(chosen);
+                                                    const { files: chosen, invalid } = selectArtwork(e.currentTarget.files);
+                                                    replaceFiles(chosen);
+                                                    if (invalid) e.currentTarget.value = "";
+                                                    setError(invalid
+                                                        ? tr("Select up to five non-empty PDF, JPG, PNG or WebP files, 20 MiB each.")
+                                                        : "");
+
                                                 }}
                                             />
                                         </label>
                                         {p.printSpecificationOptions?.minimumImageResolutionPx && (
                                             <p>
-                                                Minimum image size{" "}
+                                                {tr("Minimum image size")}{" "}
                                                 {p.printSpecificationOptions.minimumImageResolutionPx.width} ×{" "}
                                                 {p.printSpecificationOptions.minimumImageResolutionPx.height}{" "}
-                                                pixels
-                                            </p>
+                                                {tr("pixels")}</p>
                                         )}
                                         {files.map((f, i) => (
                                             <LocalFile key={i} file={f} />
@@ -797,7 +902,7 @@ function Journey({
                                     </>
                                 )}
                             </section>
-                            <PrintBrief product={p} brief={brief} set={setBrief} printReady={printReady} />
+                            <PrintBrief issues={issues} product={p} brief={brief} set={setBrief} printReady={printReady} />
                         </>
                     )}
                     {step === 3 && (
@@ -812,11 +917,10 @@ function Journey({
                                     checked={optIn}
                                     onChange={(e) => setOptIn(e.target.checked)}
                                 />{" "}
-                                Email me occasional offers at my signed-in email. Unsubscribe anytime.
-                            </label>
+                                {tr("Email me occasional offers at my signed-in email. Unsubscribe anytime.")}</label>
                             {courier && (
                                 <>
-                                    <h2>Delivery address</h2>
+                                    <h2>{tr("Delivery address")}</h2>
                                     {field("addressLine1", "Street and house number", "address-line1")}
                                     {field("addressLine2", "Landmark", "address-line2", false)}
                                     {field("city", "City", "address-level2")}
@@ -831,7 +935,7 @@ function Journey({
                             <section className="panel">
                                 <h1>{t("Review your order", "ऑर्डर जाँचें", "آرڈر کا جائزہ")}</h1>
                                 <strong>
-                                    {p.name} · {quantity} {Number(quantity) === 1 ? "copy" : "copies"}
+                                    {p.name} · {quantity} {Number(quantity) === 1 ? tr("copy") : tr("copies")}
                                 </strong>
                                 <p>
                                     {[
@@ -846,9 +950,13 @@ function Journey({
                                         .join(" · ")}
                                 </p>
                                 <p>
-                                    {price?.printChoice?.label}{" "}
+                                    {price?.printChoice && (
+                                        <span className="block" dir="auto">
+                                            {price.printChoice.label} · {t("Billed on", "बिल का आधार", "بل کی بنیاد")} {price.printChoice.basis}
+                                        </span>
+                                    )}
                                     {isRequest
-                                        ? "Studio design request"
+                                        ? tr("Studio design request")
                                         : needsTemplate
                                           ? template?.title
                                           : files.map((f) => f.name).join(", ")}
@@ -867,7 +975,7 @@ function Journey({
                                           ]
                                               .filter(Boolean)
                                               .join(", ")
-                                        : "Collect from studio"}
+                                        : tr("Collect from studio")}
                                 </p>
                                 <button
                                     className="secondary"
@@ -884,29 +992,25 @@ function Journey({
                             />
                             <section className="panel">{coupons}</section>
                             <p className="text-sm leading-6">
-                                By placing your order, you agree to our{" "}
+                                {tr("By placing your order, you agree to our")}{" "}
                                 <Link to="/terms" target="_blank" rel="noreferrer" className="underline">
-                                    terms
-                                </Link>
-                                . Review our{" "}
+                                    {tr("terms")}</Link>
+                                {tr(". Review our")}{" "}
                                 <Link to="/privacy" target="_blank" rel="noreferrer" className="underline">
-                                    privacy
-                                </Link>
+                                    {tr("privacy")}</Link>
                                 ,{" "}
                                 <Link to="/shipping" target="_blank" rel="noreferrer" className="underline">
-                                    delivery
-                                </Link>{" "}
-                                and{" "}
+                                    {tr("delivery")}</Link>{" "}
+                                {tr("and")}{" "}
                                 <Link to="/refunds" target="_blank" rel="noreferrer" className="underline">
-                                    refund policies
-                                </Link>
+                                    {tr("refund policies")}</Link>
                                 .
                             </p>
                             <p className="flex items-center gap-2">
                                 <ShieldCheck size={20} />
                                 {price?.advancePaise
-                                    ? "Place your order here. Pay the advance securely on the order page."
-                                    : "No advance is due. We’ll review your design after you place the order."}
+                                    ? tr("Place your order here. Pay the advance securely on the order page.")
+                                    : tr("No advance is due. We’ll review your design after you place the order.")}
                             </p>
                         </>
                     )}
@@ -914,26 +1018,24 @@ function Journey({
                 <aside className="panel checkout-total" aria-live="polite">
                     <h2>{p.name}</h2>
                     {summary}
-                    {!request.quantity && <p role="alert">Enter the number of copies.</p>}
-                    {estimate.isFetching && <p role="status">Updating price…</p>}
+                    {!request.quantity && <p role="alert">{tr("Enter the number of copies.")}</p>}
+                    {estimate.isFetching && <p role="status">{tr("Updating price…")}</p>}
                     {estimate.isError && (
                         <p role="alert">
-                            {messageFor(estimate.error)}{" "}
+                            {tr(messageFor(estimate.error), "Could not load a price. Check your choices or retry.")}{" "}
                             <button type="button" onClick={() => estimate.refetch()}>
-                                Retry
-                            </button>
+                                {tr("Retry")}</button>
                         </p>
                     )}
                     {step !== 1 && (stockError || estimate.isError || !request.quantity) && (
                         <button type="button" className="secondary" onClick={() => go(1)}>
-                            Change quantity, delivery or coupon
-                        </button>
+                            {tr("Change quantity, delivery or coupon")}</button>
                     )}
                     {stockError && (
                         <p role="alert">
                             {startingPrint(p)
-                                ? "Choose a smaller quantity or a different print option."
-                                : "This print is out of stock."}{" "}
+                                ? tr("Choose a smaller quantity or a different print option.")
+                                : tr("This print is out of stock.")}{" "}
                             <button
                                 className="underline"
                                 type="button"
@@ -941,19 +1043,18 @@ function Journey({
                                     void cache.invalidateQueries({ queryKey: ["catalog-product"] })
                                 }
                             >
-                                Check stock again
-                            </button>
+                                {tr("Check stock again")}</button>
                         </p>
                     )}
                     {(!policy || missingTemplate) && (
                         <p role="alert">
                             {!policy
-                                ? "This print is currently unavailable."
-                                : "Studio designs are unavailable."}{" "}
-                            <Link to="/catalog">Choose another print</Link>
+                                ? tr("This print is currently unavailable.")
+                                : tr("Studio designs are unavailable.")}{" "}
+                            <Link to={back}>{tr("Choose another print")}</Link>
                         </p>
                     )}
-                    {error && <p role="alert">{error}</p>}
+                    {error && <p role="alert">{tr(error, "Check the form and try again.")}</p>}
 
                     {expired && (
                         <a
@@ -962,10 +1063,9 @@ function Journey({
                             target="_blank"
                             rel="noreferrer"
                         >
-                            Sign in again, then return to this tab
-                        </a>
+                            {tr("Sign in again, then return to this tab")}</a>
                     )}
-                    {busy && <progress max="100" value={progress} aria-label="Order upload" />}
+                    {busy && <progress max="100" value={progress} aria-label={tr("Order upload")} />}
                     <div className="checkout-action">
                         <span>
                             <span>
@@ -978,27 +1078,24 @@ function Journey({
                             </strong>
                         </span>
                         {showSignIn &&
-                        !isAuthenticated &&
+                        !expired && session !== "offline" && !isAuthenticated &&
                         !isLoading &&
                         price &&
                         !estimate.isFetching &&
                         !stockError &&
                         policy &&
                         !missingTemplate ? (
-                            <a
-                                className="primary"
-                                href={googleSignInUrl("/enquiry")}
-                                onClick={() => persist(true)}
-                            >
+                            <button type="button" className="primary" onClick={signIn}>
                                 {t("Continue with Google", "Google से आगे बढ़ें", "Google سے آگے بڑھیں")}
-                            </a>
+                            </button>
                         ) : (
                             <button
                                 className="primary"
                                 type="submit"
                                 disabled={
                                     busy ||
-                                    isLoading ||
+                                    (step === 4 && Boolean(reference && (lookup.isFetching || lookup.isError || lookup.data))) ||
+                                    expired || session === "offline" || isLoading ||
                                     !price ||
                                     estimate.isFetching ||
                                     estimate.isError ||
@@ -1009,7 +1106,7 @@ function Journey({
                             >
                                 {busy
                                     ? progress === 100
-                                        ? "Saving…"
+                                        ? tr("Saving…")
                                         : progress + "%"
                                     : step === 4
                                       ? t("Place order", "ऑर्डर दें", "آرڈر دیں")
@@ -1018,11 +1115,11 @@ function Journey({
                                         : step === 3
                                           ? t("Review order", "ऑर्डर जाँचें", "آرڈر دیکھیں")
                                           : t("Continue", "आगे बढ़ें", "آگے بڑھیں")}{" "}
-                                <ArrowRight size={17} />
+                                <ArrowRight className="rtl:rotate-180" size={17} />
                             </button>
                         )}
                     </div>
-                    {user && <small>Signed in as {user.email}</small>}
+                    {user && <small>{tr("Signed in as")} <bdi dir="ltr">{user.email}</bdi></small>}
                 </aside>
             </form>
         </div>

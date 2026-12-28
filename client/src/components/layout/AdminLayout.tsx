@@ -12,6 +12,7 @@ import {
     Users,
 } from "lucide-react";
 import { useAuthStore } from "../../store/useAuthStore";
+import { loginPath } from "../../lib/auth";
 import { apiClient } from "../../lib/axios";
 import { getAdminRouteDecision } from "../../lib/access.js";
 import { AccessDenied } from "../auth/AccessDenied";
@@ -25,8 +26,8 @@ const adminNavigation = [
 ];
 
 export const AdminLayout = () => {
-    const {pathname} = useLocation();
-    const { user, isAuthenticated, isLoading, checkAuth, logout } = useAuthStore();
+    const { pathname, search } = useLocation();
+    const { user, isAuthenticated, session, isLoading, checkAuth, logout } = useAuthStore();
 
     useEffect(() => {
         void checkAuth(apiClient);
@@ -40,8 +41,11 @@ export const AdminLayout = () => {
         );
     }
 
+    if (!isAuthenticated && session === "offline")
+        return <main className="p-6" role="status">Waiting for the studio connection.</main>;
+
     const routeDecision = getAdminRouteDecision(user, isAuthenticated);
-    if (routeDecision === "sign-in") return <Navigate to="/admin/login" replace />;
+    if (routeDecision === "sign-in") return <Navigate to={loginPath(pathname + search)} replace />;
     if (routeDecision === "public-home") {
         return <AccessDenied title="Admin access required" message="You’re signed in, but this account is not authorized to use the studio dashboard." />;
     }
@@ -69,13 +73,13 @@ export const AdminLayout = () => {
                         <span className="min-w-0"><span className="block font-serif text-lg leading-tight">Al-Falah Art</span><span className="mt-1 block text-[10px] uppercase tracking-[0.2em] text-[#cbb9a4]">Studio admin</span></span>
                     </Link>
                     <div className="flex shrink-0 items-center gap-2 lg:hidden">
-                        <Link to="/" aria-label="Back to storefront" title="Back to storefront" className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-white/20 px-2.5 text-xs font-semibold text-[#f3e9dc] transition hover:bg-white/10"><Home className="h-4 w-4" /><span className="hidden sm:inline">Home</span></Link>
+                        <Link to="/" aria-label="Home · Back to storefront" title="Back to storefront" className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-white/20 px-2.5 text-xs font-semibold text-[#f3e9dc] transition hover:bg-white/10"><Home className="h-4 w-4" /><span className="hidden sm:inline">Home</span></Link>
                         {logoutButton(true)}
                     </div>
                 </div>
 
-                <nav aria-label="Admin navigation" className="flex gap-2 overflow-x-auto px-3 py-3 lg:flex-1 lg:flex-col lg:gap-1.5 lg:overflow-y-auto lg:px-4 lg:py-7">
-                    <p className="hidden px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#a99680] lg:block">Workspace</p>
+                <nav aria-label="Admin navigation" className="flex bg-[#332721] gap-2 overflow-x-auto px-3 py-3 lg:flex-1 lg:flex-col lg:gap-1.5 lg:overflow-y-auto lg:px-4 lg:py-7">
+                    <p className="hidden px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#cbb9a4] lg:block">Workspace</p>
                     {adminNavigation.map(({ to, label, icon: Icon, end }) => (
                         <NavLink
                             key={to}

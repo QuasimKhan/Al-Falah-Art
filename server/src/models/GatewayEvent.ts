@@ -6,6 +6,7 @@ export default model(
     new Schema(
         {
             eventId: { type: String, unique: true, required: true },
+            attemptId: { type: Schema.Types.ObjectId, ref: 'Payment', index: true },
             captureKey: { type: String, unique: true, sparse: true },
             enquiryId: { type: Schema.Types.ObjectId, ref: 'Enquiry', index: true },
             kind: { type: String, required: true },

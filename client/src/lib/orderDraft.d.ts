@@ -1,12 +1,16 @@
+import type { CatalogProduct, CheckoutSelection, SizeChoice, PrintOptions } from "../../../shared/print";
 export interface OrderDraft {
-    version: 1;
-    type: "Wedding Card" | "Poster/Banner" | "General";
     productId: string;
-    designId: string;
     quantity: number;
     deliveryMode: "Pickup" | "Delivery";
     offerCode: string;
-    resumeToDetails: boolean;
+    variant: string;
+    source: CheckoutSelection["source"];
+    options: PrintOptions;
+    choice?: SizeChoice;
+    formVersion: number;
+    revision: string;
+    policy: CatalogProduct["designSourcePolicy"];
 }
 
 export interface DraftStorage {
@@ -16,7 +20,7 @@ export interface DraftStorage {
 }
 
 export function getOrderDraftStorage(): DraftStorage | undefined;
-export function createOrderDraft(values: object, resumeToDetails?: boolean): OrderDraft;
-export function saveOrderDraft(storage: DraftStorage | undefined, values: object, resumeToDetails?: boolean): boolean;
-export function readOrderDraft(storage: DraftStorage | undefined): OrderDraft | null;
-export function clearOrderDraft(storage: DraftStorage | undefined): void;
+export function saveOrderDraft(storage: DraftStorage | undefined, values: OrderDraft): string;
+export function readOrderDraft(storage: DraftStorage | undefined, params: URLSearchParams): OrderDraft | null;
+export function eligibleDraft(draft: OrderDraft | null, product: CatalogProduct): OrderDraft | null;
+export function clearOrderDraft(storage: DraftStorage | undefined, nonce: string): void;

@@ -1,8 +1,11 @@
+import { useLabels } from "../../lib/labels";
+import { chatLink } from "../../lib/whatsapp";
 import { useEffect } from "react";
 import { Home, LayoutGrid, ClipboardList, User, MessageCircle } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useLanguage, useWords, type Locale } from "../../lib/studio";
 export function LanguagePicker() {
+    const tr = useLabels();
     const { locale, choose } = useLanguage();
     useEffect(() => {
         try {
@@ -15,7 +18,7 @@ export function LanguagePicker() {
     return (
         <select
             className="min-h-11 max-w-[5rem] text-sm font-medium"
-            aria-label="Language"
+            aria-label={tr("Language")}
             value={locale}
             onChange={(e) => choose(e.target.value as Locale)}
         >
@@ -26,9 +29,10 @@ export function LanguagePicker() {
     );
 }
 export function StudioNavigation({ phone }: { phone?: string }) {
+    const tr = useLabels();
     const t = useWords();
     const { pathname } = useLocation();
-    const digits = phone?.replace(/\D/g, "");
+    const chat = chatLink(import.meta.env.VITE_SHOP_WHATSAPP || phone);
     const links = [
         ["/", t("Home", "होम", "ہوم"), Home],
         ["/catalog", t("Catalog", "कैटलॉग", "کیٹلاگ"), LayoutGrid],
@@ -38,19 +42,18 @@ export function StudioNavigation({ phone }: { phone?: string }) {
     if (pathname === "/enquiry" || pathname.startsWith("/products/")) return null;
     return (
         <>
-            {digits && !pathname.startsWith("/account") && (
+            {chat && !pathname.startsWith("/account") && (
                 <a
-                    href={"https://wa.me/" + (digits.length === 10 ? "91" : "") + digits}
+                    href={chat}
                     target="_blank"
                     rel="noreferrer"
                     className="chat-link"
-                    aria-label="Ask the studio on WhatsApp"
                 >
                     <MessageCircle size={21} />
-                    <span className="hidden sm:inline">Chat with us</span>
+                    <span>{t("Ask the studio on WhatsApp", "WhatsApp पर स्टूडियो से पूछें", "واٹس ایپ پر اسٹوڈیو سے پوچھیں")}</span>
                 </a>
             )}
-            <nav aria-label="Quick links" className="dock lg:hidden">
+            <nav aria-label={tr("Quick links")} className="dock lg:hidden">
                 {links.map(([to, label, Icon]) => (
                     <NavLink key={to} to={to} end={to === "/"}>
                         <Icon size={21} strokeWidth={1.65} />

@@ -27,7 +27,20 @@ export function priceVariant(
         height = custom ? choice.height! : selected.height;
     const w = hundredths(width, unit),
         h = hundredths(height, unit);
+    function rate(row: PrintVariant) {
+        const source = row.sharedRatesFrom ? rows?.find(item => item.id === row.sharedRatesFrom) : row;
+        if (!source || source.sharedRatesFrom || row.width !== source.width || row.height !== source.height ||
+            row.unit !== source.unit) throw new AppError('This price list needs a direct same-size rate', 409);
+        const matches = source.tiers.filter(t => quantity >= t.minQty && (t.maxQty == null || quantity <= t.maxQty));
+        if (matches.length > 1) throw new AppError('Overlapping rates need review', 409);
+        const tier = matches[0];
+        if (tier && (!Number.isSafeInteger(tier.unitPricePaise) || tier.unitPricePaise < 0))
+            throw new AppError('Invalid print rate', 409);
+        return tier;
+    }
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw new AppError('Invalid quantity', 400);
     let bill = selected;
+    let tier = rate(selected);
     if (custom) {
         if (
             !rules ||
@@ -46,13 +59,14 @@ export function priceVariant(
                 )
                 .map((v) => ({ v, x: hundredths(v.width, v.unit), y: hundredths(v.height, v.unit) }))
                 .filter(({ x, y }) => (x >= w && y >= h) || (rules.rotate && x >= h && y >= w))
-                .sort((a, b) => a.x * a.y - b.x * b.y || a.v.id.localeCompare(b.v.id))[0];
-            if (!fit) throw new AppError('No available sheet fits this size', 400);
+                .map(item => ({ ...item, tier: rate(item.v) }))
+                .filter(item => item.tier)
+                .sort((a, b) => a.x * a.y - b.x * b.y || (a.v.id < b.v.id ? -1 : a.v.id > b.v.id ? 1 : 0))[0];
+            if (!fit) throw new AppError('No matching sheet covers this size and quantity', 400);
             bill = fit.v;
+            tier = fit.tier;
         }
     }
-    const prices = bill.sharedRatesFrom ? rows.find((row) => row.id === bill.sharedRatesFrom) : bill;
-    const tier = prices?.tiers.find((t) => quantity >= t.minQty && (t.maxQty == null || quantity <= t.maxQty));
     if (!tier) throw new AppError('Choose a quantity covered by this size', 400);
     const area = rules?.method === 'area';
     const value = area

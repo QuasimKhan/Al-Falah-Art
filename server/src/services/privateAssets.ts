@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { stageAsset, finishAsset, abandonAssets } from './assetLifecycle';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { AppError } from '../utils/AppError';
@@ -10,16 +10,7 @@ type ArtworkFile = Express.Multer.File & { buffer: Buffer };
 type UploadedArtworkAsset = { publicId: string; resourceType: 'raw' | 'image' };
 
 export async function cleanupPrivateArtworkAssets(assets: readonly UploadedArtworkAsset[]) {
-    await Promise.allSettled(
-        assets.map((asset) =>
-            Promise.resolve().then(() =>
-                privateCloudinary.uploader.destroy(asset.publicId, {
-                    resource_type: asset.resourceType,
-                    type: 'authenticated',
-                }),
-            ),
-        ),
-    );
+    await abandonAssets(assets);
 }
 
 export async function validateContent(file: ArtworkFile, publicImage = false) {
@@ -47,15 +38,18 @@ export async function validateContent(file: ArtworkFile, publicImage = false) {
 
 export async function uploadPrivateArtwork(
     file: ArtworkFile,
+    owner: import('mongoose').Types.ObjectId,
     mimeType = inspectPrintArtwork(file.buffer, file.mimetype).mimeType,
 ) {
     await validateContent(file);
     const resourceType: 'raw' | 'image' = mimeType === 'application/pdf' ? 'raw' : 'image';
+    const staged = await stageAsset(owner, 'authenticated', resourceType);
     const uploaded = await new Promise<{ publicId: string; sizeBytes: number }>((resolve, reject) => {
         const uploadStream = privateCloudinary.uploader.upload_stream(
             {
-                folder: 'al-falah-art/private-references',
-                public_id: randomUUID() + (resourceType === 'raw' ? '.pdf' : ''),
+                folder: staged.folder,
+                public_id: staged.name,
+                overwrite: false,
                 resource_type: resourceType,
                 type: 'authenticated',
                 access_mode: 'authenticated',
@@ -71,5 +65,6 @@ export async function uploadPrivateArtwork(
         uploadStream.once('error', reject);
         Readable.from(file.buffer).pipe(uploadStream);
     });
+    await finishAsset(staged.id, uploaded.publicId);
     return { ...uploaded, resourceType };
 }

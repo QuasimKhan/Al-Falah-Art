@@ -1,3 +1,4 @@
+import { useLabels } from "../../lib/labels";
 import { useEffect, useRef, useState } from "react";
 import { PrintIllustration } from "./PrintIllustration";
 import { ImageOff } from "lucide-react";
@@ -10,6 +11,7 @@ interface ProductImageProps {
 }
 
 export function ProductImage({ src, alt, illustration, className = "" }: ProductImageProps) {
+    const tr = useLabels();
     const [failed, setFailed] = useState<string>();
 
     return (
@@ -29,11 +31,11 @@ export function ProductImage({ src, alt, illustration, className = "" }: Product
             ) : (
                 <div
                     role="img"
-                    aria-label={`${alt} image unavailable`}
-                    className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[#8a7d70]"
+                    aria-label={`${alt} ${tr("Image unavailable")}`}
+                    className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[#65574d]"
                 >
                     <ImageOff aria-hidden="true" className="h-5 w-5" />
-                    <span className="text-[10px] leading-tight">Image unavailable</span>
+                    <span className="text-[10px] leading-tight">{tr("Image unavailable")}</span>
                 </div>
             )}
         </div>

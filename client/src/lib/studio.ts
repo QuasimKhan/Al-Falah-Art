@@ -4,7 +4,7 @@ import { create } from "zustand";
 export function messageFor(error: unknown, fallback = "Something went wrong. Please try again.") {
     return isAxiosError(error)
         ? error.response?.data?.message ||
-              (error.response?.status === 413 ? "Upload too large. Please reduce your file sizes." : fallback)
+              (error.response?.status === 413 ? "Upload too large for this host. Reduce the file sizes or contact the studio." : fallback)
         : error instanceof Error
           ? error.message
           : fallback;
@@ -44,20 +44,4 @@ export function rememberProduct(productId: string) {
         /* optional history */
     }
 }
-export function stateLabel(value: string) {
-    return (
-        (
-            {
-                PENDING_ADVANCE: "Advance due",
-                PROOF_SHARED: "Review your proof",
-                ARTWORK_CHANGES_REQUIRED: "Updated artwork needed",
-                CANCELLATION_REQUESTED: "Cancellation requested",
-                DISPATCHED: "On the way",
-            } as Record<string, string>
-        )[value] ??
-        value
-            .replaceAll("_", " ")
-            .toLowerCase()
-            .replace(/^./, (c) => c.toUpperCase())
-    );
-}
+export { stateLabel } from "./orderMessages";

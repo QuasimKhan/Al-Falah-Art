@@ -41,3 +41,53 @@ test("stock selection skips unavailable sizes and uses shared prices with the ch
     assert.equal(startingPrint({...product, printVariants: [], pricingSlabs: [tier]}).stockKey, "gloss");
     assert.equal(startingPrint({pricingSlabs: [tier]}).stockKey, "default");
 });
+import { catalogLink, normalizeClientReturnTo } from "../../../shared/returnPath.mjs";
+test("product, alias, checkout and back preserve only approved context", () => {
+    const input = new URLSearchParams({ category: "cards", q: "A+B & more", sort: "newest", intent: "custom",
+        quantity: "250", designId: "b".repeat(24), other: "//external" });
+    const link = catalogLink(input, "card");
+    assert.equal(normalizeClientReturnTo(link), link);
+    const params = new URL(link, "https://example.test").searchParams;
+    assert.equal(params.get("quantity"), "250");
+    assert.equal(params.get("designId"), "b".repeat(24));
+    assert.equal(params.has("other"), false);
+    assert.equal(catalogLink(params), "/catalog?category=cards&q=A%2BB+%26+more&sort=newest&intent=custom");
+    assert.equal(catalogLink(new URLSearchParams("category=//bad&q=yes&q=no&sort=bad")), "/catalog");
+    assert.equal(catalogLink(new URLSearchParams("designId=wrong&quantity=-1"), "card"), "/products/card");
+});
+import { QueryClient, InfiniteQueryObserver } from "@tanstack/react-query";
+import { distinctProducts } from "./catalogPresentation.js";
+test("switching filters cancels a late page, refresh replays from the first cursor and deduplicates", async () => {
+    for (const fail of [false, true]) {
+        const cache = new QueryClient();
+        let reject, resolve, signal, refreshed = false;
+        const options = filter => ({
+            queryKey: ["catalog-products", filter, "", "name_asc"], initialPageParam: null, retry: false,
+            queryFn: async context => {
+                if (!context.pageParam) return { items: [{ id: refreshed ? "renamed" : filter }], next: "next" };
+                if (filter === "B") return { items: [{ id: "renamed" }, { id: "tail" }] };
+                signal = context.signal;
+                return new Promise((yes, no) => { resolve = yes; reject = no; });
+            },
+            getNextPageParam: page => page.next,
+        });
+        const observer = new InfiniteQueryObserver(cache, options("A"));
+        const stop = observer.subscribe(() => {});
+        await observer.refetch();
+        const late = observer.fetchNextPage();
+        observer.setOptions(options("B"));
+        assert.equal(signal.aborted, true);
+        if (fail) reject(Error("late")); else resolve({ items: [{ id: "A" }] });
+        await late;
+        await observer.refetch();
+        assert.equal(observer.getCurrentResult().isError, false);
+        await observer.fetchNextPage();
+        refreshed = true;
+        const result = await observer.refetch();
+        assert.deepEqual(distinctProducts(result.data.pages).map(item => item.id), ["renamed", "tail"]);
+        await cache.resetQueries({ queryKey: options("B").queryKey });
+        assert.equal(observer.getCurrentResult().data.pages.length, 1);
+        stop();
+        cache.clear();
+    }
+});

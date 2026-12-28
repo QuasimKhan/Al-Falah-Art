@@ -12,7 +12,7 @@ import { createRequestFingerprint } from '../services/idempotency';
 process.env.MONGO_URI ??= 'mongodb://127.0.0.1:27017/order-artwork-policy-test';
 process.env.JWT_SECRET ??= 'order-artwork-policy-test-secret-with-at-least-32-characters';
 
-test('order creation rejects forbidden artwork, stale templates, and spoofed file signatures', async () => {
+test('order creation rejects forbidden artwork, stale templates, and spoofed file signatures', async t => {
     const [{ createCustomerOrder, cleanupPrivateArtworkAssets }, { privateCloudinary }] = await Promise.all([
         import('./orderController'),
         import('../config/cloudinary'),
@@ -55,7 +55,7 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
 
     Product.findById = (() => product) as unknown as typeof Product.findById;
     Category.findById = (() => category) as unknown as typeof Category.findById;
-    SiteSettings.findOne = (() => Promise.resolve(settings)) as unknown as typeof SiteSettings.findOne;
+    SiteSettings.findOne = (() => ({ session: async () => settings })) as unknown as typeof SiteSettings.findOne;
     DesignTemplate.findOne = (() => {
         activeTemplateLookup += 1;
         return { lean: async () => null };
@@ -71,6 +71,8 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
         printSpecifications?: Record<string, unknown>;
     }) => {
         category.designSourcePolicy = input.policy;
+        const { estimateOrderPrice } = await import('../services/orderPricing');
+        const quote = await estimateOrderPrice({ productId: String(productId), quantity: 100, fulfillmentMode: 'pickup' });
         let forwardedError: unknown;
         await createCustomerOrder(
             {
@@ -79,6 +81,7 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
                 body: {
                     productId: productId.toString(),
                     quantity: '100',
+                    expectedRevision: quote.revision, expectedTotalPaise: quote.totalPaise, expectedAdvancePaise: quote.advancePaise,
                     fulfillmentMode: 'pickup',
                     contactName: 'Test customer',
                     phone: '1234567890',
@@ -149,13 +152,16 @@ test('order creation rejects forbidden artwork, stale templates, and spoofed fil
         assert.equal(spoofedFile?.statusCode, 400);
         assert.match(spoofedFile?.message ?? '', /does not match/);
 
+        const { ManagedAsset } = await import('../services/assetLifecycle');
+        const schedule = t.mock.method(ManagedAsset, 'updateMany', async () => ({}));
         const cleanedAssets: string[] = [];
         privateCloudinary.uploader.destroy = (async (publicId: string) => {
             cleanedAssets.push(publicId);
             throw new Error('Best-effort cleanup failure');
         }) as unknown as typeof privateCloudinary.uploader.destroy;
         await cleanupPrivateArtworkAssets([{ publicId: 'private-references/staged-file', resourceType: 'image' }]);
-        assert.deepEqual(cleanedAssets, ['private-references/staged-file']);
+        assert.deepEqual(cleanedAssets, []);
+        assert.equal(schedule.mock.callCount(), 1);
 
         const idempotencyKey = 'order-retry-123';
         const repeatedBody = { productId: 'invalid-product' };

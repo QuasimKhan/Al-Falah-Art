@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import jwt from 'jsonwebtoken';
+import { afterLogin, loginPath, staffReturn } from '../../../shared/returnPath.mjs';
 import {
-    consumeOAuthState,
-    createOAuthState,
     createCsrfToken,
     isAllowlistedEmail,
     normalizeClientReturnTo,
@@ -11,7 +10,6 @@ import {
     signAppToken,
     verifyCsrfToken,
 } from './authService';
-import type { OAuthStateSession } from './authService';
 
 const secret = 's'.repeat(32);
 
@@ -23,26 +21,9 @@ test('issues and reads a signed app session for a verified user', () => {
     assert.equal(claims?.role, 'customer');
 });
 
-test('OAuth state is accepted once and invalid state is rejected', () => {
-    const session: OAuthStateSession = {};
-    const state = createOAuthState(session, 1000, '/enquiry');
-    assert.equal(session.googleOAuthState?.returnTo, '/enquiry');
-
-    assert.equal(consumeOAuthState(session, state, 1500), true);
-    assert.equal(consumeOAuthState(session, state, 1600), false);
-
-    const secondSession = {};
-    createOAuthState(secondSession, 1000);
-    assert.equal(consumeOAuthState(secondSession, 'attacker-controlled-state', 1500), false);
+test('return paths never accept other origins', () => {
     assert.equal(normalizeClientReturnTo('https://attacker.example'), undefined);
     assert.equal(normalizeClientReturnTo('//attacker.example'), undefined);
-});
-
-test('OAuth state expires after its short-lived session window', () => {
-    const session = {};
-    const state = createOAuthState(session, 1000);
-
-    assert.equal(consumeOAuthState(session, state, 1000 + 10 * 60 * 1000 + 1), false);
 });
 
 test('admin access is limited to normalized allowlisted email addresses', () => {
@@ -64,4 +45,32 @@ test('CSRF tokens are bound to their signed-in user and cannot be forged', () =>
     assert.equal(verifyCsrfToken(token, 'another-user', secret), false);
     assert.equal(verifyCsrfToken(token, 'user-123', 'x'.repeat(32)), false);
     assert.equal(verifyCsrfToken(`${token.slice(0, -1)}x`, 'user-123', secret), false);
+});
+
+test('a typed return survives staff login and a failed retry and never grants an unauthorized role', () => {
+    const id = 'a'.repeat(24);
+    for (const path of ['/admin/orders?state=PRINTING%2CQUALITY_CHECK&payment=Advance+Paid&page=2&q=A%26B',
+        '/admin/enquiry/' + id + '?queue=legacy&q=A%2BB&status=Revision+Requested&page=2',
+        '/admin/orders?queue=legacy&q=A%2BB&status=Revision+Requested&page=2',
+        '/admin/enquiry/' + id, '/admin/catalog?tab=print&product=' + id, '/admin/customers/' + id]) {
+        for (const link of [loginPath(path), afterLogin(path)]) {
+            const target = new URL(link, 'https://shop.test');
+            assert.equal(target.pathname, '/admin/login');
+            assert.equal(staffReturn(target.searchParams.get('returnTo')), path);
+        }
+        assert.equal(afterLogin(path, 'admin'), path);
+        assert.equal(afterLogin(path, 'customer'), '/admin/login?auth=unauthorized');
+    }
+    for (const path of ['/account/orders/' + id, '/enquiry', '/enquiry?intent=custom&productId=' + id,
+        '/products/card?quantity=100']) {
+        assert.equal(afterLogin(path, 'admin'), path);
+        assert.equal(afterLogin(path, 'customer'), path);
+        assert.ok(afterLogin(path).endsWith('auth=failed'));
+    }
+    for (const unsafe of ['//other.test', 'https://other.test', '/admin/enquiry/not-an-id', '/admin/../admin',
+        '/admin/orders?state=invalid', '/admin/orders?page=2&page=3', '/admin/login?returnTo=//other.test',
+        '/admin/orders?q=%0D', '/products/%2f', '/admin/orders?page=0', '/account/profile#other']) {
+        assert.equal(afterLogin(unsafe, 'admin'), '/admin');
+        assert.equal(afterLogin(unsafe, 'customer'), '/');
+    }
 });

@@ -1,3 +1,5 @@
+import { answerIssue } from '../../../shared/fieldIssues.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
 const localizedLabel = z.object({
@@ -62,7 +64,7 @@ export function validateCustomFormData(fields: unknown[], input: unknown): FormD
     }
 
     const source = input as Record<string, unknown>;
-    const errors: Record<string, string> = {};
+    const errors: Record<string, string> = Object.create(null);
     const allowedKeys = new Set(schema.data.map((field) => field.key));
     for (const key of Object.keys(source)) {
         if (!allowedKeys.has(key)) errors[key] = 'This field is not part of the current form.';
@@ -70,50 +72,38 @@ export function validateCustomFormData(fields: unknown[], input: unknown): FormD
 
     const clean: Record<string, unknown> = {};
     for (const field of schema.data) {
-        const value = source[field.key];
-        if (empty(value)) {
-            if (field.required) errors[field.key] = 'This field is required.';
-            continue;
-        }
-
-        switch (field.type) {
-            case 'text':
-            case 'textarea':
-                if (typeof value !== 'string') errors[field.key] = 'Enter text for this field.';
-                else if (field.minLength !== undefined && value.trim().length < field.minLength) errors[field.key] = `Enter at least ${field.minLength} characters.`;
-                else if (field.maxLength !== undefined && value.length > field.maxLength) errors[field.key] = `Enter no more than ${field.maxLength} characters.`;
-                else clean[field.key] = value;
-                break;
-            case 'number':
-                if (typeof value !== 'number' || !Number.isFinite(value)) errors[field.key] = 'Enter a valid number.';
-                else if (field.minimum !== undefined && value < field.minimum) errors[field.key] = `Enter a number of at least ${field.minimum}.`;
-                else if (field.maximum !== undefined && value > field.maximum) errors[field.key] = `Enter a number no greater than ${field.maximum}.`;
-                else clean[field.key] = value;
-                break;
-            case 'date':
-                if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-                    errors[field.key] = 'Enter a valid date.';
-                } else {
-                    const [year, month, day] = value.split('-').map(Number);
-                    const date = new Date(Date.UTC(year, month - 1, day));
-                    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) errors[field.key] = 'Enter a valid date.';
-                    else clean[field.key] = value;
-                }
-                break;
-            case 'time':
-                if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) errors[field.key] = 'Enter a valid time.';
-                else clean[field.key] = value;
-                break;
-            case 'select':
-                if (typeof value !== 'string' || !field.options?.some((option) => option.value === value)) errors[field.key] = 'Choose one of the listed options.';
-                else clean[field.key] = value;
-                break;
-            case 'checkbox':
-                if (typeof value !== 'boolean') errors[field.key] = 'Choose yes or no.';
-                else clean[field.key] = value;
-                break;
-        }
+        const value = Object.hasOwn(source, field.key) ? source[field.key] : undefined;
+        const issue = answerIssue(field, value);
+        if (issue) errors[field.key] = issue;
+        else if (!empty(value)) clean[field.key] = typeof value === 'string' &&
+            (field.type === 'text' || field.type === 'textarea') ? value.trim() : value;
     }
 
     return Object.keys(errors).length ? { valid: false, errors } : { valid: true, data: clean };
+}
+
+type CategoryForm = { formSchemaVersion?: number; formSchema?: unknown[] };
+type ProductForm = { formRevision?: number; inheritedAt?: number; formSchema?: unknown[] | null };
+
+export function effectiveVersion(product: ProductForm, category: CategoryForm) {
+    // An override is independent. When inheritance resumes, only subsequent category
+    // edits advance the product from the revision customers last saw.
+    if (product.formSchema != null) return product.formRevision ?? 1;
+    const version = category.formSchemaVersion ?? 1;
+    return product.inheritedAt == null ? version : (product.formRevision ?? 1) + version - product.inheritedAt;
+}
+
+export function sameQuestions(left: unknown[], right: unknown[]) {
+    const canonical = (fields: unknown[]) => customFormSchema.parse(fields)
+        .map(field => ({ ...field, required: field.required ?? false, direction: field.direction ?? 'auto' }));
+    return isDeepStrictEqual(canonical(left), canonical(right));
+}
+
+export function productFormRevision(existing: ProductForm, before: CategoryForm, after: CategoryForm,
+    override: unknown[] | null | undefined) {
+    const changed = !sameQuestions(existing.formSchema ?? before.formSchema ?? [], override ?? after.formSchema ?? []);
+    return {
+        formRevision: effectiveVersion(existing, before) + Number(changed),
+        inheritedAt: override == null ? after.formSchemaVersion ?? 1 : undefined,
+    };
 }

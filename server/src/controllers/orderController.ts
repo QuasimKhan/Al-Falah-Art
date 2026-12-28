@@ -1,9 +1,14 @@
-import { evaluateCouponEligibility } from '../services/catalogAdminContract';
+import { deliveryAddress } from '../../../shared/address.mjs';
+import { jobFilter } from '../services/jobFilters';
+import { carrierDestination } from '../../../shared/carrier.mjs';
+import { serverEnvironment } from '../config/env';
+import { linkAssets } from '../services/assetLifecycle';
+import { fields, detailView, summaryView, proofView } from '../services/orderViews';
+import { reserveCoupon } from '../services/couponRedemption';
 import { z } from 'zod';
-import SiteSettings from '../models/SiteSettings';
 import { identity } from '../services/identity';
 import type { Submission, EstimateRequest } from '../../../shared/print';
-import { clearCommitments, lockOrder, voidStates } from '../services/orderLocks';
+import { clearCommitments, lockOrder, retainDebitClaims } from '../services/orderLocks';
 import GatewayEvent from '../models/GatewayEvent';
 import StockReservation from '../models/StockReservation';
 import type { Request, Response, NextFunction } from 'express';
@@ -12,16 +17,16 @@ import mongoose from 'mongoose';
 import Order, { type IOrder } from '../models/Order';
 import Customer from '../models/Customer';
 import Product from '../models/Product';
-import Coupon from '../models/Coupon';
 import Category, { briefTypeFor } from '../models/Category';
 import DesignSample from '../models/DesignSample';
-import { createFormSnapshot, validateCustomFormData } from '../services/customFormSchema';
+import { createFormSnapshot, validateCustomFormData, effectiveVersion } from '../services/customFormSchema';
 import { validatePosterForm, validateTextDirections, validateWeddingForm } from '../services/curatedPrintForms';
-import { estimateOrderPrice } from '../services/orderPricing';
-import { transitionOrder } from '../services/orderTransitions';
-import { AppError } from '../utils/AppError';
+import { confirmQuoteSettings, estimateOrderPrice, requireQuote } from '../services/orderPricing';
+import { canTransitionOrder, transitionOrder } from '../services/orderTransitions';
+import { AppError, FormIssue } from '../utils/AppError';
 import { ORDER_STATES, type OrderState } from '../models/Order';
-import { ledger, summaryFor, statuses, paymentHistory } from '../services/finance';
+import { paymentPage } from '../services/paymentReporting';
+import { checkoutState, groupByParent, ledger, orderAmounts, requireReconciled, statuses, summarizeLedger } from '../services/finance';
 import Payment from '../models/Payment';
 import { privateCloudinary } from '../config/cloudinary';
 import Proof from '../models/Proof';
@@ -31,8 +36,8 @@ import {
     validateArtworkCount,
     validatePrintSpecifications,
 } from '../services/printArtworkValidation';
-import { consumeOrderStock, releaseOrderStock, reserveOrderStock } from '../services/stockReservations';
-import { createRequestFingerprint, isDuplicateKeyError, readIdempotencyKey } from '../services/idempotency';
+import { STOCK_RESERVATION_TTL_MS, consumeOrderStock, releaseOrderStock, reserveOrderStock } from '../services/stockReservations';
+import { submissionFingerprints, isDuplicateKeyError, readIdempotencyKey } from '../services/idempotency';
 
 import { cleanupPrivateArtworkAssets, uploadPrivateArtwork } from '../services/privateAssets';
 export { cleanupPrivateArtworkAssets } from '../services/privateAssets';
@@ -87,6 +92,21 @@ function validateTemplatePersonalization(
     }
 }
 
+const phoneField = z.string().trim().max(32).regex(/^[+()\d. -]+$/).refine(value => {
+    const count = value.replace(/\D/g, '').length;
+    return count >= 7 && count <= 15;
+}, 'Enter a phone number with 7 to 15 digits.');
+const contactFields = z.object({
+    name: z.string().trim().min(1).max(120), phone: phoneField,
+    email: z.union([z.string().trim().email().max(254), z.literal('')]).optional(),
+});
+function contactErrors(error: z.ZodError) {
+    return new FormIssue(Object.fromEntries(error.issues.map(issue => {
+        const field = String(issue.path[0] ?? '_form');
+        return [field === 'recipientName' ? 'name' : field, issue.message];
+    })), 3);
+}
+
 function parseObject(value: unknown, label: string) {
     if (typeof value === 'string') {
         try {
@@ -130,6 +150,7 @@ export async function estimatePrice(req: Request<object, unknown, EstimateReques
             quantity: req.body.quantity,
             fulfillmentMode: req.body.fulfillmentMode,
             couponCode: req.body.couponCode,
+            stockVariant: req.body.stockVariant,
             choice: req.body.choice,
         });
         const { product, settingsAt: _settingsAt, ...price } = estimate;
@@ -139,25 +160,41 @@ export async function estimatePrice(req: Request<object, unknown, EstimateReques
     }
 }
 
+export async function recoverCustomerOrder(req: Request, res: Response, next: NextFunction) {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        if (!req.user?._id) throw new AppError('Sign in to check this submission', 401);
+        const idempotencyKey = readIdempotencyKey(req.get('Idempotency-Key'));
+        if (!idempotencyKey) throw new AppError('Enter a valid submission reference', 400);
+        const order = await Order.findOne({ userId: req.user._id, idempotencyKey })
+            .select('_id orderNumber state').lean();
+        res.json({ success: true, data: order ?
+            { id: String(order._id), orderNumber: order.orderNumber, state: order.state } : null });
+    } catch (error) {
+        next(error);
+    }
+}
+
 export async function createCustomerOrder(req: Request, res: Response, next: NextFunction) {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     const uploadedAssets: UploadedArtworkAsset[] = [];
     let idempotencyKey: string | null = null;
-    let requestFingerprint: string | undefined;
+    let matchesFingerprint: ((value?: string) => boolean) | undefined;
+    let committed = false;
     try {
         const user = req.user;
         if (!user) throw new AppError('Sign in to place an order', 401);
         const orderIdempotencyKey = readIdempotencyKey(req.get('Idempotency-Key'));
         if (!orderIdempotencyKey) throw new AppError('A valid Idempotency-Key header is required', 400);
-        const fingerprint = createRequestFingerprint(
+        const fingerprint = submissionFingerprints(
             (req.body ?? {}) as Record<string, unknown>,
             files.map((file) => (file as ArtworkFile).buffer),
         );
         idempotencyKey = orderIdempotencyKey;
-        requestFingerprint = fingerprint;
+        matchesFingerprint = fingerprint.matches;
         const previousOrder = await Order.findOne({ userId: user._id, idempotencyKey: orderIdempotencyKey }).lean();
         if (previousOrder) {
-            if (previousOrder.requestFingerprint !== fingerprint) {
+            if (!fingerprint.matches(previousOrder.requestFingerprint)) {
                 throw new AppError('This idempotency key was already used with different order details', 409);
             }
             return res.status(200).json({
@@ -175,9 +212,6 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
             quantity,
             fulfillmentMode,
             couponCode,
-            contactName,
-            phone,
-            email,
             formSchemaVersion,
             shippingAddress,
             designSampleId,
@@ -185,25 +219,19 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
         validateArtworkCount(files.length);
         if (!mongoose.Types.ObjectId.isValid(String(productId ?? '')))
             throw new AppError('Choose a valid product', 400);
-        if (typeof contactName !== 'string' || !contactName.trim() || typeof phone !== 'string' || !phone.trim())
-            throw new AppError('Contact name and phone are required', 400);
+        const contact = contactFields.safeParse({ name: req.body.contactName, phone: req.body.phone, email: req.body.email });
+        if (!contact.success) throw contactErrors(contact.error);
+        const { name: contactName, phone, email } = contact.data;
 
         const estimate = await estimateOrderPrice({
             productId,
             quantity,
             fulfillmentMode,
             couponCode,
+            stockVariant: req.body.stockVariant,
             choice: parseObject(req.body.choice, 'Size') as Submission['choice'],
         });
-        if ((req.body.expectedRevision || estimate.printChoice) && req.body.expectedRevision !== estimate.revision)
-            throw new AppError('Print details or delivery date changed. Review the new quote.', 409);
-        if (
-            req.body.expectedTotalPaise !== undefined &&
-            (Number(req.body.expectedTotalPaise) !== estimate.totalPaise ||
-                Number(req.body.expectedAdvancePaise) !== estimate.advancePaise)
-        ) {
-            throw new AppError('Your price changed. Review the latest estimate before placing the order.', 409);
-        }
+        requireQuote(req.body, estimate, serverEnvironment.BASE_QUOTE_COMPAT_UNTIL);
         const stockVariant =
             estimate.printChoice?.stockKey ??
             (typeof req.body.stockVariant === 'string' ? req.body.stockVariant.trim().toLowerCase() : 'default');
@@ -276,7 +304,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
             ),
         );
         const version = Number(formSchemaVersion ?? 1);
-        if (!Number.isSafeInteger(version) || version !== (category.formSchemaVersion || 1))
+        if (!Number.isSafeInteger(version) || version !== effectiveVersion(product, category))
             throw new AppError('The order form changed. Refresh and try again.', 409);
 
         let customization = parseObject(req.body.customizationData ?? {}, 'Customization data') as Record<
@@ -288,7 +316,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
         const categoryFields = customization.categoryFields ?? {};
         const formValidation = validateCustomFormData(product.formSchema ?? category.formSchema ?? [], categoryFields);
         if (!formValidation.valid)
-            throw new AppError(`Please correct form fields: ${Object.values(formValidation.errors).join(' ')}`, 400);
+            throw FormIssue.custom(formValidation.errors);
         customization.categoryFields = formValidation.data;
 
         const configuredBrief = product.briefType ?? briefTypeFor(category);
@@ -301,7 +329,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                 !customization.designBrief.trim() ||
                 customization.designBrief.length > 8000)
         ) {
-            throw new AppError('Describe your design in up to 8,000 characters', 400);
+            throw new FormIssue({ designBrief: 'Describe your design in up to 8,000 characters' });
         }
         if (studioPolicy && !studioRequest) customization = { categoryFields: formValidation.data };
         const directions = validateTextDirections(customization.textDirections ?? {});
@@ -312,38 +340,32 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
             delete weddingInput.categoryFields;
             delete weddingInput.textDirections;
             const wedding = validateWeddingForm(weddingInput);
-            if (!wedding.valid) throw new AppError(`Please correct wedding details: ${wedding.errors.join(' ')}`, 400);
+            if (!wedding.valid) throw new FormIssue(wedding.fields);
             customization = { categoryFields: formValidation.data, textDirections, ...wedding.data };
         } else if (kind === 'Poster/Banner') {
             const posterInput = { ...customization };
             delete posterInput.categoryFields;
             delete posterInput.textDirections;
             const poster = validatePosterForm(posterInput, estimate.printChoice?.label);
-            if (!poster.valid) throw new AppError(`Please correct poster details: ${poster.errors.join(' ')}`, 400);
+            if (!poster.valid) throw new FormIssue(poster.fields);
             customization = { categoryFields: formValidation.data, textDirections, ...poster.data };
+        }
+
+        if (kind === 'General') {
+            customization = {
+                categoryFields: formValidation.data,
+                ...(studioRequest && { designBrief: String(customization.designBrief).trim() }),
+                textDirections: Object.fromEntries(Object.entries(textDirections).filter(([key]) =>
+                    Object.hasOwn(formValidation.data, key) || (studioRequest && key === 'designBrief'))),
+            };
         }
 
         let parsedShippingAddress: Record<string, string> | undefined;
         if (fulfillmentMode === 'courier') {
-            const address = parseObject(shippingAddress, 'Shipping address') as Record<string, unknown>;
-            if (!address || typeof address !== 'object' || Array.isArray(address))
-                throw new AppError('Enter a complete shipping address', 400);
-            const requiredAddressFields = ['recipientName', 'phone', 'addressLine1', 'city', 'postalCode'];
-            if (
-                requiredAddressFields.some(
-                    (key) => typeof address[key] !== 'string' || !(address[key] as string).trim(),
-                )
-            )
-                throw new AppError(
-                    'Recipient, phone, street, city, and postal code are required for courier delivery',
-                    400,
-                );
-            parsedShippingAddress = Object.fromEntries(
-                Object.entries(address)
-                    .filter(([, value]) => typeof value === 'string')
-                    .map(([key, value]) => [key, (value as string).trim()]),
-            );
-            if (!parsedShippingAddress.country) parsedShippingAddress.country = 'India';
+            const address = deliveryAddress(parseObject(shippingAddress, 'Shipping address'));
+            if (address.errors) throw new FormIssue(Object.fromEntries(Object.entries(address.errors)
+                .map(([key, value]) => [key === 'recipientName' ? 'name' : key, value])), 3);
+            parsedShippingAddress = address.data;
         }
         let designSampleSnapshot: { sampleId: mongoose.Types.ObjectId; title: string; imageUrl: string } | undefined;
         if (designSampleId) {
@@ -358,16 +380,10 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                 throw new AppError('Selected design reference is unavailable for this product', 400);
             designSampleSnapshot = { sampleId: sample._id, title: sample.title, imageUrl: sample.imageUrl };
         }
-        if (
-            email != null &&
-            (typeof email !== 'string' ||
-                (email.trim() && !z.string().email().max(254).safeParse(email.trim()).success))
-        )
-            throw new AppError('Provide a valid contact email or leave it blank', 400);
         const normalizedEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : user.email;
         const attachments: IOrder['attachments'] = [];
         for (const [index, file] of files.entries()) {
-            const uploaded = await uploadPrivateArtwork(file as ArtworkFile, artworkMetadata[index].mimeType);
+            const uploaded = await uploadPrivateArtwork(file as ArtworkFile, user._id, artworkMetadata[index].mimeType);
             uploadedAssets.push({ publicId: uploaded.publicId, resourceType: uploaded.resourceType });
             attachments.push({
                 storageKey: uploaded.publicId,
@@ -386,7 +402,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     idempotencyKey: orderIdempotencyKey,
                 }).session(session);
                 if (concurrentOrder) {
-                    if (concurrentOrder.requestFingerprint !== fingerprint) {
+                    if (!fingerprint.matches(concurrentOrder.requestFingerprint)) {
                         throw new AppError('This idempotency key was already used with different order details', 409);
                     }
                     createdOrder = {
@@ -406,16 +422,13 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     throw new AppError('Product is no longer available. Refresh and try again.', 409);
                 if (
                     currentCategory.id !== category.id ||
-                    currentCategory.formSchemaVersion !== version ||
+                    effectiveVersion(currentProduct, currentCategory) !== version ||
                     (currentProduct.briefType ?? briefTypeFor(currentCategory)) !== configuredBrief ||
                     currentProduct.updatedAt.getTime() !== product.updatedAt.getTime()
                 ) {
                     throw new AppError('Print details have changed. Refresh the price and details.', 409);
                 }
-                const settings = await SiteSettings.findOne({ key: 'global', updatedAt: estimate.settingsAt }).session(
-                    session,
-                );
-                if (!settings) throw new AppError('Shop terms changed. Review the updated quote.', 409);
+                const settings = await confirmQuoteSettings(estimate.settingsAt, session);
                 const currentPolicy = currentProduct.designSourcePolicy ?? currentCategory.designSourcePolicy;
                 if (currentPolicy !== effectivePolicy)
                     throw new AppError('Product design policy changed during checkout. Refresh and try again.', 409);
@@ -496,47 +509,15 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     throw error;
                 }
 
-                let couponId: mongoose.Types.ObjectId | undefined;
-                if (estimate.couponSnapshot) {
-                    const now = new Date();
-                    const coupon = await Coupon.findOne({
-                        code: estimate.couponSnapshot.code,
-                        isActive: true,
-                        validFrom: { $lte: now },
-                        validUntil: { $gt: now },
-                        minimumSubtotalPaise: { $lte: estimate.subtotalPaise },
-                        discountType: estimate.couponSnapshot.discountType,
-                        discountValue: estimate.couponSnapshot.discountValue,
-                    }).session(session);
-                    const eligibility = coupon && evaluateCouponEligibility(coupon, estimate.subtotalPaise, now);
-                    if (!coupon || !eligibility?.eligible || eligibility.discountPaise !== estimate.discountPaise) {
-                        throw new AppError('Coupon is no longer available. Recalculate the order total.', 409);
-                    }
-                    couponId = coupon._id;
-                    const countCondition =
-                        coupon.maxRedemptions === undefined
-                            ? coupon.redemptionCount
-                            : { $lt: coupon.maxRedemptions, $eq: coupon.redemptionCount };
-                    const update = await Coupon.updateOne(
-                        {
-                            _id: coupon._id,
-                            isActive: true,
-                            validFrom: { $lte: now },
-                            validUntil: { $gt: now },
-                            redemptionCount: countCondition,
-                        },
-                        { $inc: { redemptionCount: 1 } },
-                        { session },
-                    );
-                    if (update.modifiedCount !== 1) throw new AppError('Coupon redemption limit has been reached', 409);
-                }
-
+                const couponId = await reserveCoupon(estimate, session);
+                const advanceExpiresAt = estimate.advancePaise > 0
+                    ? new Date(Date.now() + STOCK_RESERVATION_TTL_MS) : undefined;
                 const [order] = await Order.create(
                     [
                         {
                             userId: user._id,
                             idempotencyKey: orderIdempotencyKey,
-                            requestFingerprint: fingerprint,
+                            requestFingerprint: fingerprint.current,
                             customerId: customer._id,
                             stockVariant,
                             printChoice: estimate.printChoice,
@@ -567,7 +548,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                             formSnapshot: {
                                 categoryId: currentCategory._id,
                                 ...createFormSnapshot(
-                                    currentCategory.formSchemaVersion || 1,
+                                    version,
                                     currentProduct.formSchema ?? currentCategory.formSchema ?? [],
                                 ),
                             },
@@ -591,17 +572,20 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                                 advancePaise: estimate.advancePaise,
                                 balancePaise: estimate.balancePaise,
                             },
+                            advanceExpiresAt,
                             state: 'PENDING_ADVANCE',
                         },
                     ],
                     { session },
                 );
+                await linkAssets(attachments.map(file => file.storageKey), user._id, session);
                 await reserveOrderStock({
                     orderId: order._id,
                     productId: currentProduct._id,
                     quantity: estimate.quantity,
                     session,
                     variantKey: stockVariant,
+                    orderDeadline: advanceExpiresAt,
                     holdForPayment: estimate.advancePaise > 0,
                 });
                 if (estimate.advancePaise === 0) {
@@ -615,6 +599,7 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
                     state: order.state,
                 };
             });
+            committed = Boolean(createdOrder) && !reusedExistingOrder;
         } finally {
             await session.endSession();
         }
@@ -622,29 +607,28 @@ export async function createCustomerOrder(req: Request, res: Response, next: Nex
         if (reusedExistingOrder) await cleanupPrivateArtworkAssets(uploadedAssets);
         res.status(reusedExistingOrder ? 200 : 201).json({ success: true, data: createdOrder });
     } catch (error) {
-        await cleanupPrivateArtworkAssets(uploadedAssets);
-        if (idempotencyKey && requestFingerprint && isDuplicateKeyError(error)) {
+        if (committed || res.headersSent) return next(error);
+        const uncertain = (error as { hasErrorLabel?: (label: string) => boolean } | null)
+            ?.hasErrorLabel?.('UnknownTransactionCommitResult') === true;
+        if (idempotencyKey && matchesFingerprint && (uncertain || isDuplicateKeyError(error))) {
             try {
                 const existing = await Order.findOne({ userId: req.user?._id, idempotencyKey }).lean();
-                if (existing && existing.requestFingerprint === requestFingerprint) {
-                    return res.status(200).json({
-                        success: true,
-                        data: {
-                            id: existing._id.toString(),
-                            orderNumber: existing.orderNumber,
-                            trackingToken: existing.trackingToken,
-                            state: existing.state,
-                        },
-                    });
+                if (existing) {
+                    const live = new Set(existing.attachments?.map(file => file.storageKey));
+                    await cleanupPrivateArtworkAssets(uploadedAssets.filter(asset => !live.has(asset.publicId)));
+                    if (!matchesFingerprint(existing.requestFingerprint))
+                        return next(new AppError('This idempotency key was already used with different order details', 409));
+                    return res.status(200).json({ success: true, data: {
+                        id: String(existing._id), orderNumber: existing.orderNumber,
+                        trackingToken: existing.trackingToken, state: existing.state,
+                    } });
                 }
-                if (existing)
-                    return next(
-                        new AppError('This idempotency key was already used with different order details', 409),
-                    );
             } catch (lookupError) {
                 return next(lookupError);
             }
         }
+        // A transaction with an unknown outcome may still own these private files.
+        if (!uncertain) await cleanupPrivateArtworkAssets(uploadedAssets);
         next(error);
     }
 }
@@ -658,21 +642,10 @@ export async function listMyOrders(req: Request, res: Response, next: NextFuncti
                 .lean(),
         );
         const ids = orders.map((order) => order._id);
-        const totals = await Payment.aggregate([
-            { $match: { orderId: { $in: ids }, status: 'verified' } },
-            { $group: { _id: '$orderId', settledPaise: { $sum: '$amountPaise' } } },
-        ]);
-        const paid = new Map(totals.map((item) => [String(item._id), item.settledPaise]));
+        const receipts = groupByParent(await Payment.find({ orderId: { $in: ids } }).lean()).orders;
         const data = orders.map((order) => ({
-            ...order,
-            ...summaryFor(order, paid.get(String(order._id)) ?? 0),
-            attachments: order.attachments.map(({ storageKey: _storageKey, ...file }) => file),
-            paymentSummary: {
-                settledPaise: paid.get(String(order._id)) ?? 0,
-                outstandingPaise: voidStates.includes(order.state)
-                    ? 0
-                    : Math.max(0, order.priceSnapshot.totalPaise - (paid.get(String(order._id)) ?? 0)),
-            },
+            ...summaryView(order),
+            ...orderAmounts(order, summarizeLedger(receipts.get(String(order._id)) ?? [])),
         }));
         res.json({ success: true, data });
     } catch (error) {
@@ -687,31 +660,22 @@ export async function getMyOrder(req: Request, res: Response, next: NextFunction
             .lean();
         if (!foundOrder) throw new AppError('Order not found', 404);
         const [order] = await includeProductImages([foundOrder]);
-        const [proofs, review, hold, checkout] = await Promise.all([
+        const [proofs, hold, result] = await Promise.all([
             Proof.find({ orderId: order._id }).sort({ version: -1 }).lean(),
-            GatewayEvent.exists({ orderId: order._id, outcome: 'review' }),
             StockReservation.findOne({ orderId: order._id, state: 'held' }).lean(),
-            Payment.findOne({ orderId: order._id, status: 'pending', expiresAt: { $gt: new Date() } }).lean(),
+            ledger({ orderId: order._id }),
         ]);
-        const { history, paid: settledPaise } = await ledger({ orderId: order._id });
+        const amounts = orderAmounts(order, result);
+        const deadline = order.state === 'PENDING_ADVANCE' ? order.advanceExpiresAt ?? hold?.expiresAt : undefined;
         res.json({
             success: true,
             data: {
-                ...order,
-                ...summaryFor(order, settledPaise),
-                transactionHistory: history,
-                paymentReview: Boolean(review),
-                holdExpiresAt: hold?.expiresAt,
-                verificationPending: checkout?.verificationPending,
-                checkoutActive: Boolean(checkout),
-                attachments: order.attachments.map(({ storageKey: _storageKey, ...file }) => file),
-                paymentSummary: {
-                    settledPaise,
-                    outstandingPaise: voidStates.includes(order.state)
-                        ? 0
-                        : Math.max(0, order.priceSnapshot.totalPaise - settledPaise),
-                },
-                proofs: proofs.map(({ storageKey: _key, ...proof }) => proof),
+                ...detailView(order),
+                ...amounts,
+                transactionHistory: result.history,
+                ...checkoutState(result, order.state, amounts.balanceDue, deadline),
+                holdExpiresAt: deadline,
+                proofs: proofs.map(proofView),
             },
         });
     } catch (error) {
@@ -726,29 +690,16 @@ export async function listAdminOrders(req: Request, res: Response, next: NextFun
             .filter((v) => ORDER_STATES.includes(v as OrderState));
         const page = Math.min(100000, Math.max(1, Math.floor(Number(req.query.page) || 1)));
         const limit = 24;
-        const filter: Record<string, unknown> = {};
-        if (statuses.some((s) => s === req.query.payment)) filter.paymentStatus = req.query.payment;
-        if (states.length) filter.state = { $in: states };
-        const term = String(req.query.q ?? '')
-            .trim()
-            .slice(0, 100);
-        if (term) {
-            const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-            const customers = await Customer.find({
-                $or: [{ phone: pattern }, { name: pattern }, { email: pattern }],
-            }).distinct('_id');
-            filter.$or = [
-                { customerId: { $in: customers } },
-                { orderNumber: pattern },
-                { 'productSnapshot.productName': pattern },
-                { 'deliveryTracking.trackingNumber': pattern },
-                ...(mongoose.isObjectIdOrHexString(term) ? [{ _id: term }] : []),
-            ];
+        const payment = statuses.find(s => s === req.query.payment);
+        const filter = await jobFilter(false, states, String(req.query.q ?? ''));
+        if (payment) {
+            const candidates = Order.find(filter).select('state priceSnapshot').sort({ createdAt: -1, _id: -1 }).lean().cursor();
+            filter._id = { $in: await paymentPage(candidates, payment, (page - 1) * limit, limit + 1) };
         }
         const result = await Order.find(filter)
             .populate('customerId', 'name phone email')
             .sort({ createdAt: -1, _id: -1 })
-            .skip((page - 1) * limit)
+            .skip(payment ? 0 : (page - 1) * limit)
             .limit(limit + 1)
             .lean();
         const orders = await includeProductImages(result.slice(0, limit));
@@ -759,47 +710,23 @@ export async function listAdminOrders(req: Request, res: Response, next: NextFun
         const receipts = await Payment.find({ orderId: { $in: ids } })
             .sort({ createdAt: 1 })
             .lean();
-        const [payments, proofs] = await Promise.all([
-            Payment.aggregate([
-                { $match: { orderId: { $in: ids }, status: 'verified' } },
-                {
-                    $group: {
-                        _id: '$orderId',
-                        settledPaise: { $sum: '$amountPaise' },
-                        references: { $push: '$razorpayPaymentId' },
-                    },
-                },
-            ]),
-            Proof.find({ orderId: { $in: ids } })
-                .sort({ version: -1 })
-                .lean(),
-        ]);
-        const paid = new Map(payments.map((item) => [String(item._id), item.settledPaise]));
+        const proofs = await Proof.find({ orderId: { $in: ids } }).sort({ version: -1 }).lean();
+        const byOrder = groupByParent(receipts).orders;
+        const failed = groupByParent(failures).orders;
         const latestProof = new Map<string, (typeof proofs)[number]>();
         for (const proof of proofs)
             if (!latestProof.has(String(proof.orderId))) latestProof.set(String(proof.orderId), proof);
         const data = orders.map((order) => {
-            const settledPaise = paid.get(String(order._id)) ?? 0;
-            const proof = latestProof.get(String(order._id));
+            const key = String(order._id);
+            const result = summarizeLedger(byOrder.get(key) ?? [], failed.get(key));
+            const proof = latestProof.get(key);
             return {
-                ...order,
-                ...summaryFor(order, settledPaise),
-                transactionHistory: paymentHistory(
-                    receipts.filter((p) => p.orderId?.equals(order._id)),
-                    failures.filter((p) => p.orderId?.equals(order._id)),
-                ),
-                refundReferences:
-                    order.state === 'REFUND_PENDING'
-                        ? payments.find((p) => String(p._id) === String(order._id))?.references
-                        : undefined,
-                attachments: order.attachments.map(({ storageKey: _storageKey, ...file }) => file),
-                paymentSummary: {
-                    settledPaise,
-                    outstandingPaise: voidStates.includes(order.state)
-                        ? 0
-                        : Math.max(0, order.priceSnapshot.totalPaise - settledPaise),
-                },
-                latestProof: proof ? (({ storageKey: _key, ...safeProof }) => safeProof)(proof) : undefined,
+                ...detailView(order, true),
+                ...orderAmounts(order, result),
+                transactionHistory: result.history,
+                hasReceipt: result.history.some(m => ['verified', 'Success'].includes(m.status)),
+                refundReferences: order.state === 'REFUND_PENDING' ? result.references : undefined,
+                latestProof: proof ? proofView(proof) : undefined,
             };
         });
         res.json({ success: true, data, pagination: { page, hasMore: result.length > limit } });
@@ -865,9 +792,15 @@ export async function changeAdminOrderState(req: Request, res: Response, next: N
             }
             if (toState === 'PRINTING') await consumeOrderStock(order._id, session);
             if (toState === 'CANCELLED' || toState === 'REFUND_PENDING') {
-                const paid = await Payment.exists({ orderId: order._id, status: 'verified' }).session(session);
+                if (!canTransitionOrder(order.state, toState, 'admin'))
+                    throw new AppError('The order can no longer be cancelled from this stage', 409);
+                const result = await ledger({ orderId: order._id }, session);
+                const paid = toState === 'REFUND_PENDING'
+                    ? result.history.some(m => ['verified', 'Success'].includes(m.status))
+                    : requireReconciled(result);
                 if (Boolean(paid) !== (toState === 'REFUND_PENDING'))
                     throw new AppError('Paid orders require a refund. Unpaid orders can be cancelled directly.', 409);
+                await retainDebitClaims(order, session);
                 await releaseOrderStock(order._id, session);
                 await clearCommitments(order, session);
             }
@@ -878,7 +811,7 @@ export async function changeAdminOrderState(req: Request, res: Response, next: N
         });
         const order = changedOrder.value;
         if (!order) throw new AppError('Order state could not be updated', 500);
-        res.json({ success: true, data: order });
+        res.json({ success: true, data: fields(order, '_id __v state orderNumber') });
     } catch (error) {
         next(error);
     } finally {
@@ -888,35 +821,34 @@ export async function changeAdminOrderState(req: Request, res: Response, next: N
 
 export async function dispatchCourierOrder(req: Request, res: Response, next: NextFunction) {
     try {
-        const order = await Order.findById(req.params.id);
-        if (!order) throw new AppError('Order not found', 404);
-        if (order.fulfillmentMode !== 'courier' || order.state !== 'READY_FOR_DISPATCH')
-            throw new AppError('Only ready courier orders can be dispatched', 409);
-        const settled = await Payment.aggregate([
-            { $match: { orderId: order._id, status: 'verified' } },
-            { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-        ]);
-        if ((settled[0]?.total ?? 0) < order.priceSnapshot.totalPaise)
-            throw new AppError('Settle the full order balance and delivery charge before dispatch', 409);
-        const carrier = typeof req.body.carrier === 'string' ? req.body.carrier.trim() : '';
-        const trackingNumber = typeof req.body.trackingNumber === 'string' ? req.body.trackingNumber.trim() : '';
-        const trackingUrl = typeof req.body.trackingUrl === 'string' ? req.body.trackingUrl.trim() : '';
-        if (!carrier || !trackingNumber || (trackingUrl && !/^https:\/\//i.test(trackingUrl)))
-            throw new AppError('Enter the carrier, tracking number, and a valid HTTPS tracking link', 400);
-        order.deliveryTracking = {
-            carrier,
-            trackingNumber,
-            trackingUrl: trackingUrl || undefined,
-            dispatchedAt: new Date(),
-        };
-        transitionOrder(
-            order,
-            'DISPATCHED',
-            { type: 'admin', id: req.user?._id.toString() },
-            `Dispatched via ${carrier} · ${trackingNumber}`,
-        );
-        await order.save();
-        res.json({ success: true, data: order.deliveryTracking });
+        const data = await mongoose.connection.transaction(async (session) => {
+            const order = await lockOrder(String(req.params.id), session);
+            if (order.fulfillmentMode !== 'courier' || order.state !== 'READY_FOR_DISPATCH')
+                throw new AppError('Only ready courier orders can be dispatched', 409);
+            const paid = requireReconciled(await ledger({ orderId: order._id }, session));
+            if (paid < order.priceSnapshot.totalPaise)
+                throw new AppError('Settle the full order balance and delivery charge before dispatch', 409);
+            const carrier = typeof req.body.carrier === 'string' ? req.body.carrier.trim() : '';
+            const trackingNumber = typeof req.body.trackingNumber === 'string' ? req.body.trackingNumber.trim() : '';
+            const trackingUrl = carrierDestination(req.body.trackingUrl);
+            if (!carrier || !trackingNumber || trackingUrl === null)
+                throw new AppError('Enter the carrier, tracking number, and a valid HTTPS tracking link', 400);
+            order.deliveryTracking = {
+                carrier,
+                trackingNumber,
+                trackingUrl: trackingUrl || undefined,
+                dispatchedAt: new Date(),
+            };
+            transitionOrder(
+                order,
+                'DISPATCHED',
+                { type: 'admin', id: req.user?._id.toString() },
+                `Dispatched via ${carrier} · ${trackingNumber}`,
+            );
+            await order.save({ session });
+            return order.deliveryTracking;
+        });
+        res.json({ success: true, data });
     } catch (error) {
         next(error);
     }
@@ -924,37 +856,36 @@ export async function dispatchCourierOrder(req: Request, res: Response, next: Ne
 
 export async function completeOrder(req: Request, res: Response, next: NextFunction) {
     try {
-        const order = await Order.findById(req.params.id);
-        if (!order) throw new AppError('Order not found', 404);
-        const pickupReady =
-            order.fulfillmentMode === 'pickup' && ['READY_FOR_PICKUP', 'READY_FOR_DISPATCH'].includes(order.state);
-        const courierReady =
-            order.fulfillmentMode === 'courier' &&
-            (order.state === 'DISPATCHED' ||
-                (order.state === 'READY_FOR_DISPATCH' && Boolean(order.deliveryTracking?.dispatchedAt)));
-        if (!pickupReady && !courierReady)
-            throw new AppError('Only collected pickup orders or dispatched courier orders can be completed', 409);
-        if (order.fulfillmentMode === 'pickup' && req.body.collectionConfirmed !== true)
-            throw new AppError('Confirm that the customer collected the order', 400);
-        if (
-            order.fulfillmentMode === 'courier' &&
-            (!order.deliveryTracking?.dispatchedAt || req.body.deliveryConfirmed !== true)
-        )
-            throw new AppError('Record dispatch and confirm delivery before completion', 400);
-        const settled = await Payment.aggregate([
-            { $match: { orderId: order._id, status: 'verified' } },
-            { $group: { _id: null, total: { $sum: '$amountPaise' } } },
-        ]);
-        if ((settled[0]?.total ?? 0) < order.priceSnapshot.totalPaise)
-            throw new AppError('Settle the full outstanding balance before completion', 409);
-        transitionOrder(
-            order,
-            'COMPLETED',
-            { type: 'admin', id: req.user?._id.toString() },
-            order.fulfillmentMode === 'pickup' ? 'Collected at shop' : 'Delivery confirmed',
-        );
-        await order.save();
-        res.json({ success: true, data: order });
+        const data = await mongoose.connection.transaction(async (session) => {
+            const order = await lockOrder(String(req.params.id), session);
+            const pickupReady =
+                order.fulfillmentMode === 'pickup' && ['READY_FOR_PICKUP', 'READY_FOR_DISPATCH'].includes(order.state);
+            const courierReady =
+                order.fulfillmentMode === 'courier' &&
+                (order.state === 'DISPATCHED' ||
+                    (order.state === 'READY_FOR_DISPATCH' && Boolean(order.deliveryTracking?.dispatchedAt)));
+            if (!pickupReady && !courierReady)
+                throw new AppError('Only collected pickup orders or dispatched courier orders can be completed', 409);
+            if (order.fulfillmentMode === 'pickup' && req.body.collectionConfirmed !== true)
+                throw new AppError('Confirm that the customer collected the order', 400);
+            if (
+                order.fulfillmentMode === 'courier' &&
+                (!order.deliveryTracking?.dispatchedAt || req.body.deliveryConfirmed !== true)
+            )
+                throw new AppError('Record dispatch and confirm delivery before completion', 400);
+            const paid = requireReconciled(await ledger({ orderId: order._id }, session));
+            if (paid < order.priceSnapshot.totalPaise)
+                throw new AppError('Settle the full outstanding balance before completion', 409);
+            transitionOrder(
+                order,
+                'COMPLETED',
+                { type: 'admin', id: req.user?._id.toString() },
+                order.fulfillmentMode === 'pickup' ? 'Collected at shop' : 'Delivery confirmed',
+            );
+            await order.save({ session });
+            return fields(order, '_id __v state orderNumber');
+        });
+        res.json({ success: true, data });
     } catch (error) {
         next(error);
     }
