@@ -104,10 +104,10 @@ export function CustomerProfile() {
         return (
             <div
                 role="status"
-                className="flex min-h-[60vh] flex-col items-center justify-center gap-3 bg-[#fbf8f2] text-[#7c2638]"
+                className="flex min-h-[60vh] flex-col items-center justify-center gap-3 bg-background text-primary"
             >
                 <Loader2 className="h-7 w-7 animate-spin" />
-                <p className="text-xs font-medium tracking-wide text-[#766a5e]">
+                <p className="text-xs font-medium tracking-wide text-muted-foreground">
                     {tr("Loading your account…")}</p>
             </div>
         );
@@ -115,28 +115,28 @@ export function CustomerProfile() {
 
     if (!authenticated) {
         return (
-            <main className="min-h-[75vh] bg-[#fbf8f2] px-4 py-14 sm:py-24">
-                <section className="relative mx-auto max-w-lg overflow-hidden rounded-3xl border border-[#e5dace] bg-white p-8 text-center shadow-[0_24px_60px_-15px_rgba(41,35,31,0.1)] sm:p-11">
+            <section className="min-h-[75vh] bg-background px-4 py-14 sm:py-24">
+                <section className="relative mx-auto max-w-lg overflow-hidden rounded-lg border border-border bg-white p-8 text-center shadow-none sm:p-11">
                     <div
                         aria-hidden="true"
-                        className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-[#7c2638] via-[#d7ba8b] to-[#8c624a]"
+                        className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-primary via-inverse-secondary to-warning"
                     />
-                    <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#e6dcd0] bg-[#fbf8f2] text-[#7c2638]">
+                    <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-lg border border-border bg-background text-primary">
                         <User className="h-6 w-6" />
                     </span>
-                    <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#8c624a]">
+                    <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.24em] text-warning">
                         {tr("Al-Falah Art · Customer Portal")}</p>
-                    <h1 className="mt-2 font-serif text-3xl text-[#241e1a] sm:text-4xl">
+                    <h1 className="mt-2 font-serif text-3xl text-foreground sm:text-4xl">
                         {tr("Your profile")}</h1>
-                    <p className="mt-3 text-sm leading-6 text-[#6c6156]">
+                    <p className="mt-3 text-sm leading-6 text-muted-foreground">
                         {tr("Sign in to manage your saved delivery addresses and speed up future print orders.")}</p>
                     <a
                         href={googleSignInUrl("/account/profile")}
-                        className="mt-7 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white shadow-md shadow-[#7c2638]/20 transition hover:bg-[#64202f]"
+                        className="mt-7 inline-flex min-h-12 w-full items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-md shadow-primary/20 hover:bg-primary-hover"
                     >
                         {tr("Sign in with Google")}</a>
                 </section>
-            </main>
+            </section>
         );
     }
 
@@ -152,20 +152,20 @@ export function CustomerProfile() {
         .toUpperCase();
 
     return (
-        <main className="min-h-[75vh] bg-[#fbf8f2] text-[#29231f]">
+        <section className="min-h-[75vh] bg-background text-foreground">
             <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
                 {/* Account Header */}
-                <header className="mb-8 flex flex-col gap-5 border-b border-[#e6dcd0] pb-7 sm:flex-row sm:items-center sm:justify-between">
+                <header className="mb-8 flex flex-col gap-5 border-b border-border pb-7 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-4">
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-[#dfd2c3] bg-gradient-to-br from-[#7c2638] to-[#561826] font-serif text-xl font-semibold text-white shadow-sm">
+                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-primary font-serif text-xl font-semibold text-white shadow-sm">
                             {initials || <User className="h-6 w-6" />}
                         </div>
                         <div className="min-w-0">
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#8c624a]">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-warning">
                                 {tr("Account & Delivery Book")}</p>
-                            <h1 className="mt-1 truncate font-serif text-3xl tracking-tight text-[#241e1a] sm:text-4xl">
+                            <h1 className="mt-1 truncate font-serif text-3xl tracking-tight text-foreground sm:text-4xl">
                                 {tr("Saved addresses")}</h1>
-                            <p className="mt-1 truncate text-xs text-[#6c6156] sm:text-sm">
+                            <p className="mt-1 truncate text-xs text-muted-foreground sm:text-sm">
                                 {displayName}
                                 {displayEmail ? ` · ${displayEmail}` : ""}
                             </p>
@@ -175,14 +175,14 @@ export function CustomerProfile() {
                     <div className="flex flex-wrap items-center gap-2.5">
                         <Link
                             to="/account/orders"
-                            className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#dfd2c3] bg-white px-4 py-2 text-xs font-semibold text-[#3d342d] shadow-2xs transition hover:border-[#b99f84] hover:bg-[#fdfaf5] sm:text-sm"
+                            className="inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-white px-4 py-2 text-xs font-semibold text-foreground shadow-2xs hover:border-input hover:bg-background sm:text-sm"
                         >
-                            <Package className="h-4 w-4 text-[#7c2638]" />
+                            <Package className="h-4 w-4 text-primary" />
                             <span>{tr("My orders")}</span>
                         </Link>
                         <Link
                             to="/enquiry"
-                            className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-[#7c2638] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#64202f] sm:text-sm"
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-primary-hover sm:text-sm"
                         >
                             <Sparkles className="h-3.5 w-3.5" />
                             <span>{tr("New quote")}</span>
@@ -201,14 +201,14 @@ export function CustomerProfile() {
                             <div>
                                 <h2
                                     id="saved-addresses-heading"
-                                    className="font-serif text-2xl text-[#241e1a]"
+                                    className="font-serif text-2xl text-foreground"
                                 >
                                     {tr("Your delivery locations")}</h2>
-                                <p className="mt-0.5 text-xs text-[#766a5e]">
+                                <p className="mt-0.5 text-xs text-muted-foreground">
                                     {tr("Used for courier shipments of wedding cards, posters, and custom prints.")}</p>
                             </div>
                             {!isLoading && !isError && (
-                                <span className="rounded-full border border-[#e5dace] bg-white px-3 py-1 font-mono text-xs font-medium text-[#6c6156]">
+                                <span className="rounded-full border border-border bg-white px-3 py-1 font-mono text-xs font-medium text-muted-foreground">
                                     {addresses.length}{" "}
                                     {tr("saved")}
                                 </span>
@@ -224,21 +224,21 @@ export function CustomerProfile() {
                                 {[...Array(2)].map((_, idx) => (
                                     <div
                                         key={idx}
-                                        className="animate-pulse rounded-3xl border border-[#e5dace] bg-white p-5 sm:p-6"
+                                        className="animate-pulse rounded-lg border border-border bg-white p-5 sm:p-6"
                                     >
                                         <div className="flex items-center justify-between">
-                                            <div className="h-4 w-40 rounded bg-[#ebe2d5]" />
-                                            <div className="h-5 w-16 rounded-full bg-[#f1e7da]" />
+                                            <div className="h-4 w-40 rounded bg-border" />
+                                            <div className="h-5 w-16 rounded-full bg-secondary" />
                                         </div>
-                                        <div className="mt-3 h-3.5 w-3/4 rounded bg-[#efe7dc]" />
-                                        <div className="mt-2 h-3.5 w-1/2 rounded bg-[#efe7dc]" />
+                                        <div className="mt-3 h-3.5 w-3/4 rounded bg-muted" />
+                                        <div className="mt-2 h-3.5 w-1/2 rounded bg-muted" />
                                     </div>
                                 ))}
                             </div>
                         ) : isError ? (
                             <div
                                 role="alert"
-                                className="flex items-start gap-3 rounded-2xl border border-[#f1c4c8] bg-[#fff0f1] p-4 text-sm text-[#9b293b]"
+                                className="flex items-start gap-3 rounded-lg border border-border bg-danger-surface p-4 text-sm text-destructive"
                             >
                                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
                                 <div>
@@ -249,13 +249,13 @@ export function CustomerProfile() {
                                 </div>
                             </div>
                         ) : addresses.length === 0 ? (
-                            <div className="rounded-3xl border border-dashed border-[#d8cbbd] bg-white/80 p-8 text-center sm:p-11">
-                                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f5efe6] text-[#8c624a]">
+                            <div className="rounded-lg border border-dashed border-border bg-white/80 p-8 text-center sm:p-11">
+                                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-secondary text-warning">
                                     <Home className="h-5 w-5" />
                                 </span>
-                                <h3 className="mt-4 font-serif text-xl text-[#241e1a]">
+                                <h3 className="mt-4 font-serif text-xl text-foreground">
                                     {tr("No addresses saved yet")}</h3>
-                                <p className="mx-auto mt-1.5 max-w-sm text-xs leading-5 text-[#766a5e] sm:text-sm">
+                                <p className="mx-auto mt-1.5 max-w-sm text-xs leading-5 text-muted-foreground sm:text-sm">
                                     {tr("Add a home, office, or venue address using the form to make future courier deliveries seamless.")}</p>
                             </div>
                         ) : (
@@ -263,16 +263,16 @@ export function CustomerProfile() {
                                 {addresses.map((item) => (
                                     <article
                                         key={item._id}
-                                        className={`group relative overflow-hidden rounded-3xl border p-5 transition-all sm:p-6 ${
+                                        className={`group relative overflow-hidden rounded-lg border p-5 transition-transform sm:p-6 ${
                                             item.isDefault
-                                                ? "border-[#7c2638]/40 bg-gradient-to-br from-[#fdf8f5] to-white shadow-sm"
-                                                : "border-[#e5dace] bg-white hover:border-[#c9b49c] hover:shadow-xs"
+                                                ? "border-primary/40 bg-background shadow-sm"
+                                                : "border-border bg-white hover:border-border hover:shadow-xs"
                                         }`}
                                     >
                                         {item.isDefault && (
                                             <span
                                                 aria-hidden="true"
-                                                className="absolute inset-y-0 start-0 w-1 bg-[#7c2638]"
+                                                className="absolute inset-y-0 start-0 w-1 bg-primary"
                                             />
                                         )}
 
@@ -281,49 +281,49 @@ export function CustomerProfile() {
                                                 <span
                                                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                                                         item.isDefault
-                                                            ? "bg-[#7c2638] text-white"
-                                                            : "bg-[#f5efe6] text-[#7c5842]"
+                                                            ? "bg-primary text-white"
+                                                            : "bg-secondary text-warning"
                                                     }`}
                                                 >
                                                     <MapPin className="h-4 w-4" />
                                                 </span>
                                                 <div>
-                                                    <h3 className="font-serif text-lg font-medium text-[#241e1a]">
+                                                    <h3 className="font-serif text-lg font-medium text-foreground">
                                                         {item.recipientName}
                                                     </h3>
-                                                    <p className="inline-flex items-center gap-1.5 font-mono text-xs text-[#6c6156]">
-                                                        <Phone className="h-3 w-3 text-[#8c624a]" />
+                                                    <p className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
+                                                        <Phone className="h-3 w-3 text-warning" />
                                                         {item.phone}
                                                     </p>
                                                 </div>
                                             </div>
 
                                             {item.isDefault && (
-                                                <span className="inline-flex items-center gap-1 rounded-full border border-[#d9b8bf] bg-[#f9ecee] px-3 py-1 text-[11px] font-semibold text-[#7c2638]">
+                                                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-danger-surface px-3 py-1 text-[11px] font-semibold text-primary">
                                                     <CheckCircle2 className="h-3 w-3" />
                                                     {tr("Default")}</span>
                                             )}
                                         </div>
 
-                                        <div className="mt-4 border-t border-[#f0e8dd] pt-3.5 text-sm leading-relaxed text-[#4d433a]">
+                                        <div className="mt-4 border-t border-border pt-3.5 text-sm leading-relaxed text-foreground">
                                             <p>
                                                 {item.addressLine1}
                                                 {item.addressLine2
                                                     ? `, ${item.addressLine2}`
                                                     : ""}
                                             </p>
-                                            <p className="mt-0.5 text-[#6c6156]">
+                                            <p className="mt-0.5 text-muted-foreground">
                                                 {item.city}
                                                 {item.state
                                                     ? `, ${item.state}`
                                                     : ""}{" "}
                                                 {item.postalCode && (
-                                                    <span className="font-mono font-medium text-[#3d342d]">
+                                                    <span className="font-mono font-medium text-foreground">
                                                         — {item.postalCode}
                                                     </span>
                                                 )}
                                             </p>
-                                            <p className="mt-0.5 text-xs uppercase tracking-wider text-[#8c624a]">
+                                            <p className="mt-0.5 text-xs uppercase tracking-wider text-warning">
                                                 {item.country}
                                             </p>
                                         </div>
@@ -340,7 +340,7 @@ export function CustomerProfile() {
                                 const field = (event.target as HTMLInputElement).name;
                                 if (issues[field]) setIssues(current => ({ ...current, [field]: "" }));
                             }}
-                            className="space-y-4 rounded-3xl border border-[#e5dace] bg-white p-5 shadow-[0_20px_45px_-15px_rgba(41,35,31,0.08)] sm:p-7"
+                            className="space-y-4 rounded-lg border border-border bg-white p-5 shadow-none sm:p-7"
                             onSubmit={(event) => {
                                 event.preventDefault();
                                 setJustSaved(false);
@@ -351,19 +351,19 @@ export function CustomerProfile() {
                                 save.mutate();
                             }}
                         >
-                            <div className="border-b border-[#efe7dc] pb-4">
-                                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#8c624a]">
+                            <div className="border-b border-border pb-4">
+                                <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-warning">
                                     {tr("New Destination")}</p>
-                                <h2 className="mt-1 font-serif text-2xl text-[#241e1a]">
+                                <h2 className="mt-1 font-serif text-2xl text-foreground">
                                     {tr("Add an address")}</h2>
                             </div>
 
                             {justSaved && (
                                 <div
                                     role="status"
-                                    className="flex items-center gap-2 rounded-xl border border-[#b7d9ba] bg-[#edf7ee] px-3.5 py-2.5 text-xs font-medium text-[#1f4d26]"
+                                    className="flex items-center gap-2 rounded-xl border border-border bg-success-surface px-3.5 py-2.5 text-xs font-medium text-success"
                                 >
-                                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2e6b37]" />
+                                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                                     <span>
                                         {tr("Address saved to your delivery book.")}</span>
                                 </div>
@@ -373,7 +373,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-recipient"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("Recipient name *")}</Label>
                                     <Input
@@ -390,7 +390,7 @@ export function CustomerProfile() {
                                                     event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("recipientName")}
                                 </div>
@@ -398,7 +398,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-phone"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("Phone number *")}</Label>
                                     <Input
@@ -415,7 +415,7 @@ export function CustomerProfile() {
                                                 phone: event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("phone")}
                                 </div>
@@ -423,7 +423,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label
                                         htmlFor="addr-line1"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("Street address / house no. *")}</Label>
                                     <Input
@@ -440,7 +440,7 @@ export function CustomerProfile() {
                                                     event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("addressLine1")}
                                 </div>
@@ -448,10 +448,10 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5 sm:col-span-2">
                                     <Label
                                         htmlFor="addr-line2"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("Apartment or landmark")}{" "}
-                                        <span className="font-normal text-[#8a7d70]">
+                                        <span className="font-normal text-muted-foreground">
                                             {tr("(optional)")}</span>
                                     </Label>
                                     <Input
@@ -467,7 +467,7 @@ export function CustomerProfile() {
                                                     event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("addressLine2")}
                                 </div>
@@ -475,7 +475,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-city"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("City / Town *")}</Label>
                                     <Input
@@ -491,7 +491,7 @@ export function CustomerProfile() {
                                                 city: event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("city")}
                                 </div>
@@ -499,10 +499,10 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-state"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("State")}{" "}
-                                        <span className="font-normal text-[#8a7d70]">
+                                        <span className="font-normal text-muted-foreground">
                                             {tr("(optional)")}</span>
                                     </Label>
                                     <Input
@@ -517,7 +517,7 @@ export function CustomerProfile() {
                                                 state: event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("state")}
                                 </div>
@@ -525,7 +525,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-postal"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("PIN / Postal code *")}</Label>
                                     <Input
@@ -542,7 +542,7 @@ export function CustomerProfile() {
                                                 postalCode: event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-white font-mono focus-visible:border-[#7c2638] focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-white font-mono focus-visible:border-primary focus-visible:ring-primary/20"
                                     />
                                     {feedback("postalCode")}
                                 </div>
@@ -550,7 +550,7 @@ export function CustomerProfile() {
                                 <div className="space-y-1.5">
                                     <Label
                                         htmlFor="addr-country"
-                                        className="text-xs font-medium text-[#3d342d]"
+                                        className="text-xs font-medium text-foreground"
                                     >
                                         {tr("Country")}</Label>
                                     <Input
@@ -564,13 +564,13 @@ export function CustomerProfile() {
                                                 country: event.target.value,
                                             }))
                                         }
-                                        className="h-11 rounded-xl border-[#d8cbbd] bg-[#fbf8f2] text-[#5c5248] focus-visible:border-[#7c2638] focus-visible:bg-white focus-visible:ring-[#7c2638]/20"
+                                        className="min-h-11 rounded-md border-input bg-background text-muted-foreground focus-visible:border-primary focus-visible:bg-white focus-visible:ring-primary/20"
                                     />
                                     {feedback("country")}
                                 </div>
                             </div>
 
-                            <label className="flex cursor-pointer items-center gap-2.5 rounded-2xl border border-[#efe7dc] bg-[#fbf8f2] px-3.5 py-3 text-xs font-medium text-[#3d342d] transition hover:border-[#cbb9a6]">
+                            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-background px-3.5 py-3 text-xs font-medium text-foreground hover:border-border">
                                 <input
                                     type="checkbox"
                                     checked={address.isDefault}
@@ -580,7 +580,7 @@ export function CustomerProfile() {
                                             isDefault: event.target.checked,
                                         }))
                                     }
-                                    className="h-4 w-4 rounded accent-[#7c2638]"
+                                    className="h-4 w-4 rounded accent-primary"
                                 />
                                 <span>{tr("Set as default delivery address")}</span>
                             </label>
@@ -588,7 +588,7 @@ export function CustomerProfile() {
                             {save.isError && (
                                 <div
                                     role="alert"
-                                    className="flex items-start gap-2 rounded-xl border border-[#f1c4c8] bg-[#fff0f1] p-3 text-xs font-medium text-[#9b293b]"
+                                    className="flex items-start gap-2 rounded-xl border border-border bg-danger-surface p-3 text-xs font-medium text-destructive"
                                 >
                                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                                     <span>
@@ -599,7 +599,7 @@ export function CustomerProfile() {
                             <Button
                                 type="submit"
                                 disabled={save.isPending}
-                                className="h-12 w-full rounded-full bg-[#7c2638] text-sm font-semibold text-white shadow-md shadow-[#7c2638]/20 transition hover:bg-[#64202f]"
+                                className="h-12 w-full rounded-full bg-primary text-sm font-semibold text-white shadow-md shadow-primary/20 hover:bg-primary-hover"
                             >
                                 {save.isPending ? (
                                     <>
@@ -613,14 +613,14 @@ export function CustomerProfile() {
                             </Button>
                         </form>
 
-                        <div className="flex items-start gap-3 rounded-2xl border border-[#e6dcd0] bg-white/70 p-4 text-xs leading-relaxed text-[#6c6156]">
-                            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#7c2638]" />
+                        <div className="flex items-start gap-3 rounded-lg border border-border bg-white/70 p-4 text-xs leading-relaxed text-muted-foreground">
+                            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                             <p>
                                 {tr("Your address and phone number are shared only with our studio dispatch team and courier partners for order delivery.")}</p>
                         </div>
                     </aside>
                 </div>
             </div>
-        </main>
+        </section>
     );
 }

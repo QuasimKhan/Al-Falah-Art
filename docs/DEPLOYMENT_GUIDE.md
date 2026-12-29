@@ -91,7 +91,21 @@ UPLOAD_CONCURRENCY defaults to two simultaneous multipart requests across the de
 Set SHUTDOWN_GRACE_MS below the platform termination window. The default is 25 seconds. On TERM or INT the API rejects new requests, stops worker scheduling, closes event streams and drains active requests and passes before closing MongoDB. A forced exit leaves claims for lease recovery. Test SIGTERM during each pass on staging, confirm readiness fails during drain and verify the same business event produces one recipient notification after restart. Review interrupted dispatches before authorizing any retry.
 ### Public routes on Vercel
 
-Set `PUBLIC_URL` to the verified shop origin and expose `VITE_API_URL` to the build and function runtime. Use the client project root with access to the sibling shared directory. The Node function and container use the same renderer. Verify a direct category link, a staff deep link, a missing product and a random missing path on a preview deployment. Expect 404 and noindex for misses and 503 with Retry-After for an unavailable catalog API. Keep asset delivery on the filesystem.
+The active split profile serves the storefront from Vercel and the API from Render. Set the Vercel project root to `client`, include the sibling `shared` directory and use the repository build command from `vercel.json`. Clear dashboard overrides for the output directory and build command. Configure these public values before building.
+
+| Host | Setting | Active public value |
+| --- | --- | --- |
+| Vercel | `PUBLIC_URL` | `https://alfalahart.vercel.app` |
+| Vercel | `VITE_API_URL` | `https://al-falah-art.onrender.com/api` |
+| Render | `CLIENT_URL` | `https://alfalahart.vercel.app` |
+| Render | `PUBLIC_API_ORIGIN` | `https://al-falah-art.onrender.com` |
+
+Use separate preview values with matching CORS and OAuth settings for browser journeys. If PUBLIC_URL is omitted the build uses VERCEL_PROJECT_PRODUCTION_URL. A change of public origin requires a rebuild. The Node 22 build packages HTML and SSR dependencies into one function using the [Vercel Build Output API](https://vercel.com/docs/build-output-api/primitives). Only client assets enter the static tree. The isolated smoke test uses a fixture API and fails the build if rendering fails.
+
+Before promotion, verify direct visits and refreshes on home, catalog, a real product, account orders, enquiry and Admin login. Verify robots and sitemap contain the expected origin. Expect 404 and noindex on missing products and 503 with Retry-After on catalog outage. Check the API readiness response, a browser sign-in round trip, scheduled worker activity and a fixture receipt PDF on staging. Workers need an active Render process. PDF creation needs Chromium at a supported executable path. A preview build cannot confirm these runtime settings.
+
+GitHub Actions validates both builds. Publishing Docker images and running the SSH deployment require the explicit repository variable `DEPLOY_PROFILE=docker`. Leave it unset for the split profile. Roll back through the relevant hosting provider to a previously verified deployment if the direct-route or session checks fail.
+
 ### Release contract checks
 
 Deploy the version-aware checkout and staff clients alongside the API. Keep BASE_QUOTE_COMPAT_UNTIL unset for strict checks. See [order operations](ADMIN_OPERATIONS.md) for the optional bounded rollout window. Check [request contracts](CHECKOUT_RECORDS_API.md) against a staging fixture before enabling customer traffic.

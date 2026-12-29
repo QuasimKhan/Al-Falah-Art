@@ -50,12 +50,13 @@ module.exports = async ({ mongoose, request, customer, artwork }) => {
     await correctPurpleCard(card.id, 'apply');
     const current = await request(old);
     assert.equal(current.slug, 'purple-card');
+    await request('catalog/recent?ids=bad,' + card.id, undefined, customer, 400);
     assert.equal(current.category.briefType, 'Wedding Card');
     assert.equal(current.designSourcePolicy, 'studio_or_customer_artwork');
     assert.deepEqual((await Product.findById(other.id)).toObject(), other.toObject());
     assert.deepEqual((await Product.findById(card.id)).pricingSlabs.toObject(), card.pricingSlabs.toObject());
     assert.deepEqual(
-        (await request('catalog/recent?ids=bad,' + card.id + ',' + card.id + ',' + conflict.id)).map((x) => x.id),
+        (await request('catalog/recent?ids=' + card.id + ',' + card.id + ',' + conflict.id)).map((x) => x.id),
         [card.id],
     );
     await Product.updateOne({ _id: card.id }, { isActive: false });

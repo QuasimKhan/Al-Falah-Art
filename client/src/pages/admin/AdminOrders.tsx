@@ -1,3 +1,5 @@
+import { pollEvery } from "../../lib/requestPolicy";
+import { useDialog } from "../../components/ui/useDialog";
 import { carrierDestination } from "../../../../shared/carrier.mjs";
 import { refreshViews } from "../../lib/refresh";
 import { forgetReference, pendingReference, recordCounterPayment, recoverReference } from "../../lib/submissionReference";
@@ -7,7 +9,7 @@ import { FilePicker, PrivateFile, type FileInfo } from "../../components/Artwork
 import { orderContact } from "../../lib/orderContact";
 import { useLiveOrders } from "../../lib/liveOrders";
 import { PaymentSummary } from "../../components/PaymentSummary";
-import { useRef, useState, useEffect } from "react";
+import { useState } from "react";
 import { LegacyQueue } from "./LegacyQueue";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -102,7 +104,7 @@ function ProductionQueue() {
                 data: Job[];
                 pagination: { hasMore: boolean };
             },
-        refetchInterval: 4500,
+        refetchInterval: pollEvery(4500),
     });
     const open = async (path: string, download = false) => {
         setError("");
@@ -205,7 +207,7 @@ function ProductionQueue() {
                                 </p>
                             </div>
                             <div>
-                                <strong className="inline-block text-sm text-[#7c2638] px-2 py-1 bg-[#f6ebe9] rounded-md">{stateLabel(order.state)}</strong>
+                                <strong className="inline-block text-sm text-primary px-2 py-1 bg-danger-surface rounded-md">{stateLabel(order.state)}</strong>
                                 <p>
                                     {formatRupees(money.settledPaise)} received ·{" "}
                                     {formatRupees(money.outstandingPaise)} due
@@ -320,12 +322,7 @@ function ProductionQueue() {
 }
 
 function ActionSheet({ order, kind, title, close }: Action & { close: () => void }) {
-    const dialog = useRef<HTMLDialogElement>(null);
-    useEffect(() => {
-        const node = dialog.current!;
-        node.showModal();
-        return () => node.close();
-    }, []);
+    const dialog = useDialog();
     const [progress, setProgress] = useState(0);
     const cache = useQueryClient();
     const path = base + "/" + order._id;

@@ -1,13 +1,13 @@
 import { useLabels } from "../../lib/labels";
 import { chatLink } from "../../lib/whatsapp";
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import { Home, LayoutGrid, ClipboardList, User, MessageCircle } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useLanguage, useWords, type Locale } from "../../lib/studio";
 export function LanguagePicker() {
     const tr = useLabels();
     const { locale, choose } = useLanguage();
-    useEffect(() => {
+    useLayoutEffect(() => {
         try {
             const lang = localStorage.getItem("afa-language");
             if (lang === "hi" || lang === "ur") choose(lang);
@@ -15,6 +15,9 @@ export function LanguagePicker() {
             /* optional */
         }
     }, [choose]);
+    useLayoutEffect(() => {
+        if (locale === "ur") delete document.documentElement.dataset.studioRtl;
+    }, [locale]);
     return (
         <select
             className="min-h-11 max-w-[5rem] text-sm font-medium"
@@ -22,9 +25,9 @@ export function LanguagePicker() {
             value={locale}
             onChange={(e) => choose(e.target.value as Locale)}
         >
-            <option value="en">English</option>
-            <option value="hi">हिन्दी</option>
-            <option value="ur">اردو</option>
+            <option lang="en" value="en">English</option>
+            <option lang="hi" value="hi">हिन्दी</option>
+            <option lang="ur" dir="rtl" value="ur">اردو</option>
         </select>
     );
 }
@@ -56,7 +59,7 @@ export function StudioNavigation({ phone }: { phone?: string }) {
             <nav aria-label={tr("Quick links")} className="dock lg:hidden">
                 {links.map(([to, label, Icon]) => (
                     <NavLink key={to} to={to} end={to === "/"}>
-                        <Icon size={21} strokeWidth={1.65} />
+                        <Icon size={21} strokeWidth={2} />
                         {label}
                     </NavLink>
                 ))}

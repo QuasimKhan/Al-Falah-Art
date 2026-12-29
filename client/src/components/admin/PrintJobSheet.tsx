@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useDialog } from "../ui/useDialog";
 import { orderContact } from "../../lib/orderContact";
 import { createPortal } from "react-dom";
 import { stateLabel } from "../../lib/studio";
@@ -70,12 +70,7 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
 
     const shop = order.recordSnapshot?.shop;
     const customer = orderContact(order);
-    const dialog = useRef<HTMLDialogElement>(null);
-    useEffect(() => {
-        const node = dialog.current!;
-        node.showModal();
-        return () => node.close();
-    }, []);
+    const dialog = useDialog();
     const { categoryFields, textDirections, ...brief } = order.customizationData ?? {};
     const savedLabels = new Map(
         order.formSnapshot?.fields?.map((field) => [
@@ -119,7 +114,7 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                 <article id="print-job-sheet" className="bg-white p-4 sm:p-8">
                     <header className="print-job-actions mb-4 flex flex-wrap items-start justify-between gap-4 border-b pb-4">
                         <div>
-                            <p className="text-xs font-semibold uppercase tracking-widest text-[#8c624a]">
+                            <p className="text-xs font-semibold uppercase tracking-widest text-warning">
                                 Production copy
                             </p>
                             <h2 className="mt-1 font-serif text-2xl" id="print-job-title">
@@ -141,8 +136,8 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                         </div>
                     </header>
 
-                    <div className="job-content space-y-5 text-sm text-[#332921]">
-                        <div className="job-header border-t-4 border-[#79253a] pt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="job-content space-y-5 text-sm text-foreground">
+                        <div className="job-header border-t-4 border-primary pt-3 flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <strong dir="auto" className="text-xl">
                                     {shop?.shopName || "Al-Falah Art"}
@@ -156,7 +151,7 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                         </div>
                         <section className="grid gap-3 border-b pb-5 sm:grid-cols-2">
                             <div>
-                                <p className="text-xs uppercase tracking-wide text-[#766a5e]">Order</p>
+                                <p className="text-xs uppercase tracking-wide text-muted-foreground">Order</p>
                                 <p className="mt-1 text-lg font-semibold">{order.orderNumber}</p>
                                 <p>
                                     {new Date(order.createdAt).toLocaleString("en-IN", {
@@ -169,7 +164,7 @@ export function PrintJobSheet({ order, onClose }: { order: PrintJobOrder; onClos
                                 </p>
                             </div>
                             <div>
-                                <p className="text-xs uppercase tracking-wide text-[#766a5e]">Customer</p>
+                                <p className="text-xs uppercase tracking-wide text-muted-foreground">Customer</p>
                                 <p className="mt-1 font-semibold">{customer?.name || "Customer"}</p>
                                 <p>{customer?.phone || "—"}</p>
                                 <p>{customer?.email || "—"}</p>

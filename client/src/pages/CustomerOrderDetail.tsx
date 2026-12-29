@@ -1,7 +1,8 @@
+import { pollEvery } from "../lib/requestPolicy";
 import { localDate } from "../lib/orderMessages";
 import { useLabels } from "../lib/labels";
 import { carrierDestination } from "../../../shared/carrier.mjs";
-import { refreshViews } from "../lib/refresh";
+import { permanentFailure, refreshViews } from "../lib/refresh";
 import { runCheckout } from "../lib/checkout";
 import { FilePicker, PrivateFile, type FileInfo } from "../components/ArtworkPreview";
 import { useLiveOrders } from "../lib/liveOrders";
@@ -9,6 +10,7 @@ import { verifyCheckout } from "../lib/payment";
 import { PaymentSummary } from "../components/PaymentSummary";
 import { messageFor, stateLabel, useLanguage } from "../lib/studio";
 import { useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../lib/axios";
@@ -19,7 +21,7 @@ import { getStorefrontContent } from "../lib/catalog";
 import { googleSignInUrl } from "../lib/auth";
 import { ProductImage } from "../components/catalog/ProductImage";
 import { AccessDenied } from "../components/auth/AccessDenied";
-import { Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 
 function OrderTimeline({
     order,
@@ -46,20 +48,20 @@ function OrderTimeline({
                             className="relative flex gap-3"
                         >
                             <span
-                                className={`mt-1 h-3 w-3 shrink-0 rounded-full ${index === history.length - 1 ? "bg-[#7c2638]" : "bg-[#d5c7b8]"}`}
+                                className={`mt-1 h-3 w-3 shrink-0 rounded-full ${index === history.length - 1 ? "bg-primary" : "bg-border"}`}
                             />
                             <div className="min-w-0">
                                 <p className="font-medium">
                                     {stateLabel(event.toState, locale)}
                                 </p>
                                 {event.note && (
-                                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-stone-600">
+                                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">
                                         {event.note}
                                     </p>
                                 )}
                                 {event.occurredAt && (
                                     <time
-                                        className="mt-1 block text-xs text-stone-500"
+                                        className="mt-1 block text-xs text-muted-foreground"
                                         dateTime={event.occurredAt}
                                     >
                                         <bdi>{localDate(event.occurredAt, locale, true)}</bdi>
@@ -81,12 +83,12 @@ export function CustomerOrderDetail() {
     const queryClient = useQueryClient();
     const { user, isAuthenticated, session, isLoading: authLoading } = useAuthStore();
     useLiveOrders(isAuthenticated);
-    const [comment, setComment] = useState("");
+    const [revision, setRevision] = useState({ proofId: "", text: "" });
     const query = useQuery({
         queryKey: ["order", user?.id, id],
         enabled: !authLoading && isAuthenticated && Boolean(user?.id && id),
         queryFn: async () => (await apiClient.get(`/v1/orders/${id}`)).data.data,
-        refetchInterval: 4500,
+        refetchInterval: pollEvery(4500),
     });
     const storefront = useQuery({
         queryKey: ["storefront-content"],
@@ -96,20 +98,40 @@ export function CustomerOrderDetail() {
     const proofsQuery = useQuery({
         queryKey: ["order-proofs", user?.id, id],
         queryFn: async () => (await apiClient.get(`/v1/orders/${id}/proofs`)).data.data,
-        enabled: Boolean(query.data),
-        refetchInterval: 20000,
+        enabled: Boolean(query.data) && !permanentFailure(query.error),
+        refetchInterval: pollEvery(20000),
     });
+    const currentId = proofsQuery.data?.[0]?._id;
+    const comment = revision.proofId === currentId ? revision.text : "";
+    const [checked, setChecked] = useState("");
+    const deciding = useRef(false);
     const decision = useMutation({
-        mutationFn: async ({ proofId, decision: value }: { proofId: string; decision: string }) =>
-            apiClient.patch(`/v1/orders/${id}/proofs/${proofId}/decision`, { decision: value, comment }),
+        mutationFn: async ({ proofId, ...payload }: { proofId: string; decision: string; comment?: string }) =>
+            apiClient.patch(`/v1/orders/${id}/proofs/${proofId}/decision`, payload),
         onSuccess: () => {
-            setComment("");
-            void refreshViews(queryClient, "orders", user?.id);
+            setRevision({ proofId: "", text: "" });
+            setChecked("");
+            return refreshViews(queryClient, "orders", user?.id);
         },
+        onError: async error => {
+            if (isAxiosError(error) && error.response?.status === 409) {
+                setChecked("");
+                await proofsQuery.refetch();
+            }
+        },
+        onSettled: () => { deciding.current = false; },
     });
+    // Both buttons act on the same version. Block a second intent even
+    // before the pending state has rendered.
+    function decide(proofId: string, value: "approved" | "changes_requested") {
+        if (deciding.current || decision.isPending || proofsQuery.isError) return;
+        const note = comment.trim();
+        if (proofId !== currentId || (value === "approved" ? checked !== proofId || !!note : !note)) return;
+        deciding.current = true;
+        decision.mutate({ proofId, decision: value, ...(note ? { comment: note } : {}) });
+    }
     const [verifying, setVerifying] = useState("");
     const [notice, setNotice] = useState("");
-    const [checked, setChecked] = useState("");
     const [paying, setPaying] = useState(false);
     const attempt = useRef("");
     const [progress, upload] = useState(0);
@@ -132,6 +154,7 @@ export function CustomerOrderDetail() {
                 scope: [user?.id, id, purpose].join(":"),
                 name: query.data?.recordSnapshot?.shop?.shopName || tr("Print studio"),
                 description: `${tr(purpose)} · ${query.data?.orderNumber}`,
+                onInterrupted: () => query.refetch(),
                 prepare: async () => {
                     const latest = await query.refetch({ throwOnError: true });
                     if (latest.data?.state !== query.data?.state || latest.data?.paymentReview ||
@@ -163,22 +186,22 @@ export function CustomerOrderDetail() {
         return <section className="p-6" role="status">{tr("Waiting for a connection to check your account.")}</section>;
     if (authLoading)
         return (
-            <div role="status" className="flex min-h-[50vh] items-center justify-center text-[#7c2638]">
+            <div role="status" className="flex min-h-[50vh] items-center justify-center text-primary">
                 <Loader2 className="h-7 w-7 animate-spin" />
             </div>
         );
     if (!isAuthenticated)
         return (
             <section className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-center justify-center px-5 py-12 text-center">
-                <h1 className="font-serif text-3xl text-[#332921]">{tr("Sign in to view this order")}</h1>
-                <p className="mt-3 text-sm leading-6 text-[#766a5e]">
+                <h1 className="font-serif text-3xl text-foreground">{tr("Sign in to view this order")}</h1>
+                <p className="mt-3 text-sm leading-6 text-muted-foreground">
                     {tr("Use the Google account that placed the order to view its details, payment status, and proofs.")}</p>
                 <a
-                    className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-[#7c2638] px-5 text-sm font-semibold text-white"
+                    className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-5 text-sm font-semibold text-white"
                     href={googleSignInUrl(`/account/orders/${id}`)}
                 >
                     {tr("Continue with Google")}</a>
-                <Link to="/account/orders" className="mt-4 text-sm font-medium text-[#7c2638] underline">
+                <Link to="/account/orders" className="mt-4 text-sm font-medium text-primary underline">
                     {tr("All orders")}</Link>
             </section>
         );
@@ -186,9 +209,9 @@ export function CustomerOrderDetail() {
         return (
             <div
                 role="status"
-                className="flex min-h-[50vh] items-center justify-center gap-3 text-sm text-[#766a5e]"
+                className="flex min-h-[50vh] items-center justify-center gap-3 text-sm text-muted-foreground"
             >
-                <Loader2 className="h-5 w-5 animate-spin text-[#7c2638]" />
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
                 {tr("Loading order…")}</div>
         );
     if (query.isError || !query.data) {
@@ -196,11 +219,11 @@ export function CustomerOrderDetail() {
         if (status === 401)
             return (
                 <section className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-center justify-center px-5 py-12 text-center">
-                    <h1 className="font-serif text-3xl text-[#332921]">{tr("Sign in required")}</h1>
-                    <p className="mt-3 text-sm leading-6 text-[#766a5e]">
+                    <h1 className="font-serif text-3xl text-foreground">{tr("Sign in required")}</h1>
+                    <p className="mt-3 text-sm leading-6 text-muted-foreground">
                         {tr("Your session has expired. Sign in with the Google account that placed this order.")}</p>
                     <a
-                        className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-[#7c2638] px-5 text-sm font-semibold text-white"
+                        className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-5 text-sm font-semibold text-white"
                         href={googleSignInUrl(`/account/orders/${id}`)}
                     >
                         {tr("Continue with Google")}</a>
@@ -216,8 +239,10 @@ export function CustomerOrderDetail() {
                 />
             );
         return (
-            <p role="alert" className="mx-auto max-w-xl px-5 py-12 text-center text-sm text-[#9b293b]">
-                {tr("We couldn’t load this order. Please refresh and try again.")}</p>
+            <p role="alert" className="mx-auto max-w-xl px-5 py-12 text-center text-sm text-destructive">
+                {tr("We couldn’t load this order. Please refresh and try again.")}
+                <button className="underline min-h-11 px-3" disabled={query.isFetching}
+                    onClick={() => void query.refetch()}>{tr("Retry")}</button></p>
         );
     }
     const order = query.data;
@@ -231,10 +256,10 @@ export function CustomerOrderDetail() {
     const balanceReady = order.state === "READY_FOR_PICKUP" || order.state === "READY_FOR_DISPATCH";
     return (
         <section className="mx-auto max-w-4xl flex flex-col gap-5 px-4 py-10">
-            <Link to="/account/orders" className="text-sm text-[#7c2638] underline">
-                <span className="inline-block rtl:rotate-180" aria-hidden="true">←</span> {tr("All orders")}
+            <Link to="/account/orders" className="text-sm text-primary underline">
+                <ArrowLeft size={16} className="inline-block rtl:rotate-180" aria-hidden="true" /> {tr("All orders")}
             </Link>
-            <header className="flex flex-col gap-4 rounded-xl bg-[#332721] p-5 text-white sm:flex-row sm:items-center sm:p-6">
+            <header className="flex flex-col gap-4 rounded-xl bg-inverse p-5 text-white sm:flex-row sm:items-center sm:p-6">
                 {order.productSnapshot.imageUrl && (
                     <ProductImage
                         src={order.productSnapshot.imageUrl}
@@ -243,14 +268,14 @@ export function CustomerOrderDetail() {
                     />
                 )}
                 <div className="min-w-0">
-                    <p className="text-sm text-[#d8b879]"><bdi dir="ltr">{order.orderNumber}</bdi></p>
+                    <p className="text-sm text-inverse-secondary"><bdi dir="ltr">{order.orderNumber}</bdi></p>
                     <h1 className="mt-1 break-words font-serif text-2xl sm:text-3xl">
                         <bdi>{order.productSnapshot.productName}</bdi>
                     </h1>
                     <p className="mt-2">
                         {stateLabel(order.state, locale)} · {order.quantity} {tr("copies")}</p>
                     {order.state === "CANCELLED" && (
-                        <p className="mt-2 text-sm text-[#f3c8c8]">
+                        <p className="mt-2 text-sm text-muted-foreground">
                             {tr("This order was cancelled and its inventory hold was released.")}</p>
                     )}
                     <Link
@@ -313,10 +338,10 @@ export function CustomerOrderDetail() {
                     {tr("Checkout started. If you already paid, wait for verification. Otherwise you can resume checkout below.")}</p>
             )}
 
-            <section className={order.state === "PROOF_SHARED" ? "panel border-[#b88b58]" : "panel order-1"}>
+            <section className={order.state === "PROOF_SHARED" ? "panel border-warning" : "panel order-1"}>
                 <h2 className="font-serif text-xl">{tr("Design proofs")}</h2>
                 {proofsQuery.isLoading && (
-                    <p role="status" className="mt-3 text-sm text-stone-600">
+                    <p role="status" className="mt-3 text-sm text-muted-foreground">
                         {tr("Loading proofs…")}</p>
                 )}
                 {proofsQuery.isError && (
@@ -324,7 +349,7 @@ export function CustomerOrderDetail() {
                         {tr("Proofs could not be loaded. Refresh to try again.")}</p>
                 )}
                 {!proofsQuery.isLoading && !proofsQuery.isError && !proofsQuery.data?.length && (
-                    <p className="mt-3 text-sm text-stone-600">
+                    <p className="mt-3 text-sm text-muted-foreground">
                         {tr("The designer will add your proof here after the artwork review.")}</p>
                 )}
                 <div className="mt-4 space-y-3">
@@ -366,35 +391,37 @@ export function CustomerOrderDetail() {
                             {tr("Revision notes (required to request changes)")}<textarea
                                 className="mt-1 min-h-24 w-full rounded border p-3"
                                 value={comment}
-                                onChange={(event) => setComment(event.target.value)}
+                                readOnly={decision.isPending}
+                                maxLength={4000}
+                                onChange={(event) => {
+                                    setRevision({ proofId: latestProof._id, text: event.target.value });
+                                    if (event.target.value.trim()) setChecked("");
+                                }}
                                 dir="auto"
                             />
                         </label>
                         <div className="flex flex-wrap gap-3">
                             <Button
                                 variant="outline"
-                                disabled={!comment.trim() || decision.isPending}
-                                onClick={() =>
-                                    decision.mutate({
-                                        proofId: latestProof._id,
-                                        decision: "changes_requested",
-                                    })
-                                }
+                                disabled={!comment.trim() || proofsQuery.isError}
+                                pending={decision.isPending}
+                                onClick={() => decide(latestProof._id, "changes_requested")}
                             >
                                 {tr("Request changes")}</Button>
+                            {comment.trim() && <p className="w-full text-sm">{tr("Clear revision notes to approve this proof.")}</p>}
                             <label className="flex w-full gap-3 items-center">
                                 <input
                                     type="checkbox"
-                                    className="size-5"
+                                    className="size-6 shrink-0 accent-primary"
+                                    disabled={decision.isPending || !!comment.trim() || proofsQuery.isError}
                                     checked={checked === latestProof._id}
                                     onChange={(e) => setChecked(e.target.checked ? latestProof._id : "")}
                                 />
                                 {tr("I checked spelling, names, dates and layout on this version.")}</label>
                             <Button
-                                disabled={decision.isPending || checked !== latestProof._id}
-                                onClick={() =>
-                                    decision.mutate({ proofId: latestProof._id, decision: "approved" })
-                                }
+                                disabled={!!comment.trim() || checked !== latestProof._id || proofsQuery.isError}
+                                pending={decision.isPending}
+                                onClick={() => decide(latestProof._id, "approved")}
                             >
                                 {tr("Approve for print")}</Button>
                         </div>
@@ -501,7 +528,7 @@ export function CustomerOrderDetail() {
             )}
             <OrderTimeline order={order} />
             {user && (
-                <p className="order-3 text-xs text-stone-500">
+                <p className="order-3 text-xs text-muted-foreground">
                     {tr("Signed in as")} <bdi dir="ltr">{user.email}</bdi>{tr(". Order updates refresh automatically.")}</p>
             )}
         </section>

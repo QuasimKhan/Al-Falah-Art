@@ -25,7 +25,7 @@ export function SizePicker({
                 {rows.map((v) => (
                     <button
                         type="button"
-                        className="p-3 border rounded-xl text-start aria-pressed:border-[#7c2638] aria-pressed:bg-rose-50"
+                        className="p-3 border rounded-xl text-start aria-pressed:border-primary aria-pressed:bg-rose-50"
                         aria-pressed={choice.variantId === v.id}
                         key={v.id}
                         onClick={() => change({ variantId: v.id })}
@@ -119,7 +119,7 @@ export function SizePicker({
             {width > 0 && height > 0 && (
                 <div className="flex gap-4 items-center justify-center bg-stone-50 rounded-xl p-4">
                     <div
-                        className="bg-white shadow border border-[#7c2638]"
+                        className="bg-white shadow border border-primary"
                         style={{ width: (120 * width) / scale, height: (120 * height) / scale }}
                     />
                     <small>

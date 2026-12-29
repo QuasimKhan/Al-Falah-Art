@@ -55,6 +55,9 @@ module.exports = async function checkMobile({
     ]);
     const summary = (tab) => tab.locator('section[aria-label="Payment summary"]');
     const status = (tab, value) => summary(tab).getByText(value, { exact: true }).waitFor({ timeout: 4900 });
+    const displayedDate = (iso, language) => staff.evaluate(([date, locale]) =>
+        new Date(date).toLocaleString(locale + '-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }),
+    [iso, language]);
     async function finish(name) {
         const id = page.url().split('/').at(-1);
         const job = await Order.findById(id);
@@ -156,10 +159,10 @@ module.exports = async function checkMobile({
         assert.equal(await article.locator('a[href^="https://wa.me/"]').count(), 0);
         await article.getByLabel('Confirm recipient for').check();
         assert.equal(await article.getByText('Call', { exact: true }).getAttribute('href'), 'tel:+919876543210');
-        for (const [lang, greeting] of [
-            ['ur', 'السلام'],
-            ['hi', 'नमस्ते'],
-            ['en', 'Salaam'],
+        for (const [lang, greeting, ready] of [
+            ['ur', 'السلام', 'وصولی کے لیے تیار'],
+            ['hi', 'नमस्ते', 'ले जाने के लिए तैयार'],
+            ['en', 'Salaam', 'Ready for pickup'],
         ]) {
             await article.getByLabel('Message language').selectOption(lang);
             const href = new URL(await article.getByText('WhatsApp', { exact: true }).getAttribute('href'));
@@ -168,9 +171,9 @@ module.exports = async function checkMobile({
                 greeting,
                 job.orderNumber,
                 '/track/' + job.trackingToken,
-                job.estimatedReadyDate,
+                await displayedDate(job.estimatedReadyDate, lang),
                 '₹',
-                'Ready',
+                ready,
             ])
                 assert.ok(href.searchParams.get('text').includes(bit), String(bit));
         }
@@ -193,7 +196,7 @@ module.exports = async function checkMobile({
         for (const tab of [staff, page]) {
             const block = summary(tab);
             assert.equal(await block.locator('dd').last().innerText(), '₹0.00');
-            assert.ok((await block.innerText()).includes(job.estimatedReadyDate));
+            assert.ok((await block.innerText()).includes(await displayedDate(job.estimatedReadyDate, 'en')));
             await block.getByText('Transaction History (3)').click();
         }
         assert.deepEqual(
@@ -258,9 +261,18 @@ module.exports = async function checkMobile({
         await page.getByLabel('Width', { exact: true }).fill('4');
         await page.getByLabel('Height', { exact: true }).fill('2');
         await button('Choose design').click();
-        await page.waitForFunction(() => sessionStorage.getItem('afa-options'));
-        await signIn(customer);
-        await page.goto(url + '/enquiry');
+        // Exercise the current single-use return draft without contacting Google.
+        await page.route('**/api/v1/auth/google?*', async route => {
+            const destination = new URL(route.request().url()).searchParams.get('returnTo');
+            const target = new URL(destination, url);
+            assert.equal(target.origin, url);
+            assert.equal(target.pathname, '/enquiry');
+            assert.match(target.searchParams.get('resume'), /^[a-f0-9]{32}$/);
+            await signIn(customer);
+            target.searchParams.set('auth', 'signed-in');
+            await route.fulfill({ status: 302, headers: { location: target.href } });
+        }, { times: 1 });
+        await button('Continue with Google').click();
         await button('Upload artwork').waitFor();
         assert.equal(await button('Upload artwork').getAttribute('aria-pressed'), 'true');
         await page
@@ -415,15 +427,15 @@ module.exports = async function checkMobile({
         await page.getByLabel('Language', { exact: true }).selectOption('hi');
         await page.locator('.studio[lang=hi]').waitFor();
         await check('hindi');
-        await page.getByLabel('Language', { exact: true }).selectOption('ur');
+        await page.getByLabel('भाषा', { exact: true }).selectOption('ur');
         await page.locator('.studio[dir=rtl]').waitFor();
         await check('urdu');
-        await page.getByLabel('Language', { exact: true }).selectOption('en');
+        await page.getByLabel('زبان', { exact: true }).selectOption('en');
         await page.locator('.studio-search input').fill('Letterhead');
         await page.locator('.studio-search input').press('Enter');
-        await page.locator('a[href="/products/letterhead"]').first().waitFor();
+        await page.locator('a[href^="/products/letterhead"]').first().waitFor();
         await check('catalog');
-        await page.locator('a[href="/products/letterhead"]').first().click();
+        await page.locator('a[href^="/products/letterhead"]').first().click();
         await page.getByLabel('Paper (GSM)').selectOption('120');
         await check('configure');
         assert.equal(await button('100').count(), 0, 'Do not suggest more than remaining stock');
@@ -518,13 +530,13 @@ module.exports = async function checkMobile({
         await page.locator('summary').filter({hasText:'Policies & customer rights'}).click();
         await page.getByLabel('Manager name', { exact: true }).fill('Test Studio Manager');
         await page
-            .getByLabel('Manager photo', { exact: false })
+            .getByLabel('Studio portrait', { exact: false })
             .first()
             .setInputFiles({ name: 'portrait.webp', mimeType: 'image/webp', buffer: webp });
         await page.getByText('Image ready.', { exact: false }).waitFor();
         await check('portrait-preview');
         await button('Save website settings').click();
-        await page.getByText('Changes saved successfully.').waitFor();
+        await page.getByText('Changes saved.', { exact: true }).waitFor();
         await button('Dismiss message').click();
         await page.locator('summary').filter({hasText:'Checkout coupons'}).click();
         await page.getByPlaceholder('EID15').fill('shop15');

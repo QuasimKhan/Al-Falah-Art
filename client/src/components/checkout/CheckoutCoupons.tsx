@@ -1,3 +1,4 @@
+import { pollEvery } from "../../lib/requestPolicy";
 import { useLanguage } from "../../lib/studio";
 import { useLabels } from "../../lib/labels";
 import { useQuery } from "@tanstack/react-query";
@@ -23,7 +24,7 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
         queryKey: ["storefront-content"],
         queryFn: getStorefrontContent,
         staleTime: 0,
-        refetchInterval: 60000,
+        refetchInterval: pollEvery(60000),
         refetchOnWindowFocus: true,
     });
     const offers = coupons.data?.offers ?? [];
@@ -72,7 +73,7 @@ export function CheckoutCoupons({ code, input, subtotal, discount, change, apply
                                     )}
                                 </div>
                                 <button
-                                    className="min-h-11 px-2 font-semibold text-[#79253a] disabled:text-stone-500"
+                                    className="min-h-11 px-2 font-semibold text-primary disabled:text-stone-500"
                                     type="button"
                                     aria-label={(active ? tr("Remove ") : tr("Apply ")) + offer.code}
                                     disabled={short && !active}

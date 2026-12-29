@@ -1,9 +1,11 @@
+import { pollEvery } from "../../lib/requestPolicy";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../lib/axios";
 import { messageFor } from "../../lib/studio";
 type Status = {
     eligible: number;
+    pagination?: { hasMore: boolean; hasMoreCampaigns: boolean };
     failed: { _id: string; updatedAt: string; deliveryKey?: string; subject: string; lastError: string; uncertain: boolean }[];
     campaigns: { _id: string; updatedAt: string; providerId?: number; subject: string; state: string; count?: number; excluded?: number }[];
 };
@@ -49,6 +51,17 @@ function DeliveryReview({ kind, item, refresh }: {
     );
 }
 
+function DeliveryPages({ label, page, more, change }: {
+    label: string; page: number; more?: boolean; change: (page: number) => void;
+}) {
+    if (page === 1 && !more) return null;
+    return <nav className="work-actions" aria-label={label}>
+        <button type="button" disabled={page <= 1} onClick={() => change(page - 1)}>Previous</button>
+        <span>{label} · Page {page}</span>
+        <button type="button" disabled={!more} onClick={() => change(page + 1)}>Next</button>
+    </nav>;
+}
+
 export function Campaigns() {
     const [subject, title] = useState(""),
         [body, text] = useState(""),
@@ -56,11 +69,16 @@ export function Campaigns() {
         [busy, wait] = useState(false);
     const [key, reset] = useState("");
     const [open, toggle] = useState(false);
-    const { data, refetch } = useQuery({
-        queryKey: ["mail-status"],
+    const [page, setPage] = useState(1);
+    const [campaignPage, setCampaignPage] = useState(1);
+    const { data, refetch, isError, isLoading } = useQuery({
+        queryKey: ["mail-status", page, campaignPage],
+        staleTime: 0,
         enabled: open,
-        refetchInterval: open ? 15000 : false,
-        queryFn: async () => (await apiClient.get("/v1/mail/status")).data.data as Status,
+        refetchInterval: open ? pollEvery(15000) : false,
+        queryFn: async ({ signal }) => (await apiClient.get("/v1/mail/status", {
+            signal, params: { page: page > 1 ? page : undefined, campaignPage: campaignPage > 1 ? campaignPage : undefined },
+        })).data.data as Status,
     });
     return (
         <details className="panel setup-form" onToggle={(e) => toggle(e.currentTarget.open)}>
@@ -150,6 +168,8 @@ export function Campaigns() {
                 </button>
             </form>
             <p role="status">{message}</p>
+            {isLoading && <p role="status">Checking deliveries…</p>}
+            {isError && <p role="alert">Could not check deliveries. <button type="button" onClick={() => void refetch()}>Retry</button></p>}
             {data?.campaigns.map((c) => (
                 <div key={c._id} dir="auto">
                     {c.subject} · {c.state} · {c.count ?? 0} selected · {c.excluded ?? 0} removed
@@ -157,6 +177,8 @@ export function Campaigns() {
                     {c.state === "uncertain" && <DeliveryReview key={c.updatedAt} kind="campaign" item={c} refresh={refetch} />}
                 </div>
             ))}
+            <DeliveryPages label="Campaigns awaiting review" page={campaignPage}
+                more={data?.pagination?.hasMoreCampaigns} change={setCampaignPage} />
             {data?.failed.map((f) => (
                 <div key={f._id}>
                     <p dir="auto">
@@ -180,6 +202,8 @@ export function Campaigns() {
                     )}
                 </div>
             ))}
+            {page > 1 && data?.failed.length === 0 && <p role="status">No more failed deliveries on this page.</p>}
+            <DeliveryPages label="Failed deliveries" page={page} more={data?.pagination?.hasMore} change={setPage} />
         </details>
     );
 }

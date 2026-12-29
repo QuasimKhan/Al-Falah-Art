@@ -8,34 +8,38 @@ interface ProductImageProps {
     alt: string;
     className?: string;
     illustration?: string;
+    priority?: boolean;
 }
 
-export function ProductImage({ src, alt, illustration, className = "" }: ProductImageProps) {
+export function ProductImage({ src, alt, illustration, priority = false, className = "" }: ProductImageProps) {
     const tr = useLabels();
     const [failed, setFailed] = useState<string>();
 
     return (
         <div
-            className={`flex shrink-0 items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}
+            className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted ${className}`}
         >
             {src && src !== failed ? (
                 <img
                     src={src}
                     alt={alt}
                     className="h-full w-full object-contain"
-                    loading="lazy"
+                    loading={priority ? "eager" : "lazy"}
+                    fetchPriority={priority ? "high" : "auto"}
                     onError={() => setFailed(src)}
                 />
             ) : illustration ? (
-                <PrintIllustration name={illustration} />
+                <div role="img" className="size-full" aria-label={`${alt} ${tr("Image unavailable")}`}>
+                    <PrintIllustration name={illustration} />
+                </div>
             ) : (
                 <div
                     role="img"
                     aria-label={`${alt} ${tr("Image unavailable")}`}
-                    className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-[#65574d]"
+                    className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-muted-foreground"
                 >
                     <ImageOff aria-hidden="true" className="h-5 w-5" />
-                    <span className="text-[10px] leading-tight">{tr("Image unavailable")}</span>
+                    <span className="text-caption leading-tight">{tr("Image unavailable")}</span>
                 </div>
             )}
         </div>
@@ -61,7 +65,7 @@ export function ProductImageFilePreview({
 
     return (
         <div
-            className={`inline-flex max-h-80 max-w-full items-center justify-center overflow-hidden bg-[#eee5d9] ${className}`}
+            className={`inline-flex max-h-80 max-w-full items-center justify-center overflow-hidden bg-muted ${className}`}
         >
             <img ref={image} alt={alt} className="block h-auto max-h-80 w-auto max-w-full object-contain" />
         </div>

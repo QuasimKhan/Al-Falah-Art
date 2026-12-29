@@ -5,7 +5,7 @@ function localizedLabel(value, locale) {
     return value?.[locale]?.trim() || value?.en?.trim() || value?.hi?.trim() || value?.ur?.trim() || "Custom field";
 }
 
-const inputClass = "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+const inputClass = "mt-1 w-full rounded-lg border border-input bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
 
 export function FormSchemaRenderer({ fields = [], values = {}, onChange = () => {}, errors = {}, locale = "en", version = 1, directionOverrides = {}, onDirectionChange = () => {} }) {
     return React.createElement("div", { className: "space-y-4", "data-form-schema-version": version }, fields.map((field) => {
@@ -43,7 +43,7 @@ export function FormSchemaRenderer({ fields = [], values = {}, onChange = () => 
                 },
             }, ["", "true", "false"].map((value, i) => React.createElement("option", { key: value, value }, labels[i])));
         } else if (field.type === "checkbox") {
-            control = React.createElement("input", { ...common, type: "checkbox", checked: Boolean(values[field.key]), className: "h-4 w-4 accent-[#7c2638]", onChange: (event) => onChange(field.key, event.currentTarget.checked) });
+            control = React.createElement("input", { ...common, type: "checkbox", checked: Boolean(values[field.key]), className: "size-6 accent-primary", onChange: (event) => onChange(field.key, event.currentTarget.checked) });
         } else {
             const type = field.type === "number" || field.type === "date" || field.type === "time" ? field.type : "text";
             control = React.createElement("input", {
@@ -64,19 +64,19 @@ export function FormSchemaRenderer({ fields = [], values = {}, onChange = () => 
                 "aria-label": `${title} ${word("text direction", "पाठ की दिशा", "تحریر کی سمت")}`,
                 value: direction,
                 onChange: (event) => onDirectionChange(field.key, event.currentTarget.value),
-                className: "rounded border border-[#d8cbbd] bg-white px-1.5 py-1 text-xs font-normal",
+                className: "rounded border border-input bg-white px-1.5 py-1 text-xs font-normal",
             }, [React.createElement("option", { key: "auto", value: "auto" }, word("Auto", "अपने आप", "خودکار")), React.createElement("option", { key: "ltr", value: "ltr" }, word("Left to right", "बाएँ से दाएँ", "بائیں سے دائیں")), React.createElement("option", { key: "rtl", value: "rtl" }, word("Right to left", "दाएँ से बाएँ", "دائیں سے بائیں"))])
             : null;
         const fieldLabel = field.type === "checkbox" && !field.required
             ? React.createElement("label", { htmlFor: id, className: "flex items-center gap-3 text-sm" }, control, React.createElement("span", null, title, field.required ? " *" : ""))
             : React.createElement("div", null,
                 React.createElement("div", { className: "mb-1 flex flex-wrap items-center justify-between gap-2" },
-                    React.createElement("label", { htmlFor: id, className: "text-sm font-medium text-[#493d33]" }, title, field.required ? " *" : ""),
+                    React.createElement("label", { htmlFor: id, className: "text-sm font-medium text-foreground" }, title, field.required ? " *" : ""),
                     directionControl,
                 ),
                 control,
             );
-        const error = errors[field.key] ? React.createElement("p", { id: `${id}-error`, role: "alert", className: "mt-1 text-xs text-[#9b293b]" }, errors[field.key]) : null;
+        const error = errors[field.key] ? React.createElement("p", { id: `${id}-error`, role: "alert", className: "mt-1 text-xs text-destructive" }, errors[field.key]) : null;
         return React.createElement("div", { key: field.key, dir: direction }, fieldLabel, error);
     }));
 }

@@ -26,27 +26,44 @@ export function loadCheckout(host = window, page = document, timeout = 12000) {
     return loading;
 }
 
-async function open({ prepare, verify, name, description, loader = loadCheckout }) {
+async function open({ prepare, verify, name, description, loader = loadCheckout, onInterrupted, timeout = 15 * 60_000 }) {
     const Checkout = await loader();
     const { orderId, keyId, currency, amount } = await prepare();
     if (!orderId || !keyId || currency !== "INR" || !Number.isSafeInteger(amount) || amount <= 0)
         throw Error("Check the payment details with the studio.");
     return new Promise((resolve, reject) => {
-        let verifying = false, failed = false;
+        let settled = false, failed = false, timer;
+        function claim() {
+            if (settled) return false;
+            settled = true;
+            clearTimeout(timer);
+            return true;
+        }
         const checkout = new Checkout({
             key: keyId, order_id: orderId, currency, amount, name, description,
             theme: { color: "#7c2638" },
             modal: { ondismiss() {
-                if (!verifying) resolve(failed ? "Payment failed. Check the status before retrying." : "Checkout closed.");
+                if (claim()) resolve(failed ? "Payment failed. Check the status before retrying." : "Checkout closed.");
             } },
             handler(response) {
-                if (verifying) return;
-                verifying = true;
+                if (!claim()) return;
+                // Verification has its own bounded request. Never let a dismissal
+                // or an expired UI timer release the lock while it's running.
                 Promise.resolve().then(() => verify(response)).then(resolve, reject);
             },
         });
+        // A failed attempt can still be retried inside the same provider window.
         checkout.on("payment.failed", () => { failed = true; });
-        checkout.open();
+        timer = setTimeout(() => {
+            if (!claim()) return;
+            try { checkout.close?.(); } catch { /* The provider frame may already be gone. */ }
+            // A missing callback says nothing about whether money moved. Refresh
+            // server state, retain the attempt key and never start a replacement.
+            Promise.resolve().then(onInterrupted).catch(() => {});
+            resolve("Checkout timed out. Check the order and bank status before paying again.");
+        }, timeout);
+        try { checkout.open(); }
+        catch (error) { if (claim()) reject(error); }
     });
 }
 

@@ -1,12 +1,12 @@
 .home-page.studio {
-    --wine: #79253a;
-    --ink: #33231e;
-    --gold: #936230;
-    --paper: #fffcf7;
-    --cream: #f9eddf;
-    --line: #e7d9cb;
-    --edge: clamp(18px, 4.8vw, 32px);
-    --content: 1280px;
+    --wine: var(--primary);
+    --ink: var(--foreground);
+    --gold: var(--warning);
+    --paper: var(--card);
+    --cream: var(--secondary);
+    --line: var(--border);
+    --edge: var(--gutter);
+    --content: var(--shop-width);
     color: var(--ink);
     max-width: none;
     background: var(--paper);
@@ -22,9 +22,6 @@
 .home-page :is(a, button) {
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
-}
-.home-page :is(a, button):active {
-    transform: scale(0.985);
 }
 #collections,
 #our-studio {
@@ -73,7 +70,7 @@
     background: linear-gradient(0deg, var(--cream), transparent 18%);
 }
 .hero-copy {
-    padding: 16px 0 30px;
+    padding: 16px 0 32px;
     text-align: center;
     position: relative;
 }
@@ -94,7 +91,7 @@
     content: "";
     width: 30px;
     height: 5px;
-    background: linear-gradient(#bc8d56, #bc8d56) center/100% 1px no-repeat;
+    background: linear-gradient(var(--warning), var(--warning)) center/100% 1px no-repeat;
 }
 .home-page :is(h1, h2, h3:where(:not(.card-title)), .category-showcase strong, .studio-person bdi) {
     font-family: var(--font-serif);
@@ -104,7 +101,7 @@
 }
 .home-page h1 {
     font-size: clamp(44px, 12vw, 64px);
-    margin-block: 13px;
+    margin-block: 12px;
     line-height: 0.98;
 }
 .hero-copy em {
@@ -120,28 +117,28 @@
     max-width: 390px;
     font-size: 14px;
     line-height: 1.65;
-    color: #624e43;
+    color: var(--muted-foreground);
     text-wrap: pretty;
 }
 .hero-actions {
-    margin-top: 21px;
+    margin-top: 20px;
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 12px;
     justify-content: center;
 }
 .hero-actions :is(.primary, .secondary) {
     padding: 12px clamp(13px, 3.8vw, 24px);
-    gap: 7px;
+    gap: 8px;
     font-size: 14px;
     font-weight: 600;
-    border-radius: 10px;
+    border-radius: var(--round-field);
     min-height: 48px;
 }
 .hero-actions .secondary {
-    background-color: #fffcf784;
-    border-color: #b99684;
-    color: #662536;
+    background-color: var(--card);
+    border-color: var(--input);
+    color: var(--primary);
 }
 .hero-actions .secondary:hover {
     background-color: white;
@@ -153,7 +150,7 @@
 .service-list {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    padding-block: 18px;
+    padding-block: 16px;
 }
 .service-list li {
     display: flex;
@@ -164,9 +161,9 @@
     line-height: 1.45;
     text-wrap: balance;
     font-weight: 550;
-    color: #4d392e;
+    color: var(--foreground);
     gap: 6px;
-    padding-inline: 5px;
+    padding-inline: 4px;
 }
 .service-list li + li {
     border-inline-start: 1px solid var(--line);
@@ -178,16 +175,16 @@
     height: 23px;
 }
 .print-section {
-    margin-block: clamp(36px, 4.5vw, 62px);
+    margin-block: var(--section);
 }
 .home-page h2 {
-    font-size: clamp(32px, 6vw, 48px);
+    font-size: var(--text-h2);
 }
 .collection-heading {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     margin-bottom: 18px;
 }
 .print-text-link {
@@ -239,16 +236,18 @@
     overflow: hidden;
     aspect-ratio: 1.25;
     border-radius: 14px;
-    background: #f0e6d6;
+    background: var(--muted);
 }
 .collection-photo img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.6s ease;
+    transition: transform var(--normal) var(--ease-out-studio);
 }
-.category-showcase a:is(:hover, :focus-visible) img {
-    transform: scale(1.045);
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+    .category-showcase a:is(:hover, :focus-visible) img {
+        transform: scale(1.045);
+    }
 }
 .category-showcase strong {
     display: flex;
@@ -273,22 +272,22 @@
     }
 }
 .print-process {
-    background: #4a1e29;
-    color: #fff7ef;
-    padding: 32px 22px;
-    border-radius: 20px;
+    background: var(--inverse);
+    color: var(--primary-foreground);
+    padding: 32px 24px;
+    border-radius: var(--round-sheet);
     text-align: center;
     position: relative;
 }
 .process-mark {
     width: 44px;
-    color: #e6c18f;
+    color: var(--inverse-secondary);
     margin: 0 auto 12px;
 }
 .print-process ol {
     text-align: start;
     display: grid;
-    gap: 21px;
+    gap: 20px;
     margin-block: 28px;
 }
 .print-process li {
@@ -298,16 +297,16 @@
     row-gap: 6px;
 }
 .print-process li span {
-    color: #dcb780;
+    color: var(--inverse-secondary);
     font: italic 500 27px/1 var(--font-serif);
     grid-row: span 2;
 }
 .print-process h3 {
     font-size: 25px;
-    color: #fff8ef;
+    color: var(--primary-foreground);
 }
 .print-process li p {
-    color: #e5d5d1;
+    color: var(--inverse-secondary);
     font-size: 14px;
     line-height: 1.6;
 }
@@ -318,17 +317,18 @@
     max-width: 100%;
     min-height: 48px;
     padding: 12px 20px;
-    gap: 10px;
+    gap: 12px;
     border-radius: 999px;
     font: 600 15px/1.5 var(--font-sans);
-    color: #4a1e29;
-    background: #fff3dc;
+    color: var(--inverse);
+    background: var(--secondary);
     overflow-wrap: anywhere;
 }
 .print-process a svg { flex: none; }
-.print-process a:hover { background: #ffe3b8; }
-.print-process a:active { background: #f4ce98; }
-.print-process a:focus-visible { outline: 3px solid #fff3dc; outline-offset: 4px; }
+.print-process a:hover { background: var(--secondary); }
+.print-process a:active { background: var(--secondary); }
+.print-process a { outline-color: var(--secondary); }
+.print-process a:focus-visible { outline: 3px solid var(--secondary); outline-offset: 4px; }
 .studio-team h2 {
     font-family: var(--font-serif);
     font-size: clamp(1.65rem, 4vw, 2.3rem);
@@ -361,7 +361,7 @@
 }
 .studio-person span {
     font-size: 14px;
-    color: #6f5142;
+    color: var(--muted-foreground);
 }
 .studio-experience,
 .team-address {
@@ -389,7 +389,7 @@
     height: auto;
     max-height: 420px;
     object-fit: contain;
-    background: #f6eee4;
+    background: var(--secondary);
     border-radius: 16px;
 }
 .studio-team figcaption {
@@ -441,14 +441,17 @@
 }
 
 @media (max-width: 639px) {
+    .hero-actions :is(.primary, .secondary) { width: 100%; padding-inline: 8px; }
     .hero-actions {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .print-section .card-track { scroll-margin-block-end: 12rem; }
     .print-section .product-grid {
         display: flex;
         overflow-x: auto;
         scroll-snap-type: x mandatory;
+        scroll-padding-inline: var(--edge);
         gap: 12px;
         margin-inline: calc(var(--edge) * -1);
         padding-inline: var(--edge);
@@ -490,7 +493,7 @@
         font-size: 15px;
         min-height: 52px;
         padding-inline: 22px;
-        gap: 10px;
+        gap: 12px;
     }
     .service-list li {
         font-size: 13px;
@@ -522,7 +525,7 @@
     .hero-photo::after {
         background: linear-gradient(90deg, var(--cream), transparent 25%);
     }
-    [dir="rtl"] .hero-photo::after {
+    [dir="rtl"] .hero-photo::after, html[data-studio-rtl] .hero-photo::after {
         background: linear-gradient(-90deg, var(--cream), transparent 25%);
     }
     .hero-copy {
@@ -545,7 +548,7 @@
         width: 44px;
     }
     .home-page h1 {
-        font-size: clamp(57px, 6.25vw, 89px);
+        font-size: var(--text-display);
         margin-block: 19px 22px;
     }
     .hero-intro {
@@ -674,3 +677,14 @@
         object-position: 50% 40%;
     }
 }
+
+/* Reserve the same script metrics during the English SSR → Urdu handoff. */
+html[data-studio-rtl] .home-page .hero-copy :is(h1,em,p,a),
+html[data-studio-rtl] .service-list li {
+    line-height: 2.25;
+    letter-spacing: normal;
+    font-style: normal;
+}
+html[data-studio-rtl] .home-page .hero-copy h1 { font-size: clamp(2rem, 8vw, 3.5rem); }
+html[data-studio-rtl] .hero-copy .print-kicker { font-size: .9375rem; }
+html[data-studio-rtl] .service-list li { font-size: .8125rem; }

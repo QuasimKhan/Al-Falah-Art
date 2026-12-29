@@ -12,12 +12,23 @@ const scopes = {
 scopes.reconnect = [...new Set([...Object.values(scopes).flat(), "mail-status", "counter-receipt", "catalog-sample"])];
 const personal = new Set(["customer-profile", "my-orders", "order", "order-proofs", "notifications"]);
 
+const orderDetails = new Set(["order", "order-proofs", "track-order", "admin-enquiry"]);
+
+export function permanentFailure(error) {
+    const status = error?.response?.status;
+    return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
 export function refreshViews(cache, area, owner) {
     const keys = scopes[area];
+    // After a save, an in-flight snapshot can predate the write. Replace
+    // the stale read even when the mutation has just populated this key.
     return cache.invalidateQueries({
-        predicate: ({ queryKey: [key, id] }) => keys.includes(key) &&
+        predicate: ({ queryKey: [key, id], state }) => keys.includes(key) &&
+            // The stream fallback and reconnect handler must also respect stopped polling.
+            !(orderDetails.has(key) && permanentFailure(state.error)) &&
             (!owner || !personal.has(key) || owner === id),
-    }, { cancelRefetch: false });
+    }, { cancelRefetch: true });
 }
 
 // EventSource retries on its own. Use one bounded timer while disconnected,

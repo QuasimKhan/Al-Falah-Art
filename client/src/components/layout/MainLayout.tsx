@@ -1,9 +1,10 @@
+import { useShellInsets } from "./useShellInsets";
 import { useLanguage } from "../../lib/studio";
 import { useLabels } from "../../lib/labels";
 import { callLink } from "../../lib/whatsapp";
 import { shopPages } from "../../lib/shopPages";
 import { StudioNavigation } from "./StudioNavigation";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Link, useLocation, Outlet, useSearchParams } from "react-router-dom";
 import { Navbar } from "./Navbar";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -13,11 +14,12 @@ import { getStorefrontContent } from "../../lib/catalog";
 import { SITE_VERSION } from "../../lib/catalogPresentation";
 
 export const MainLayout = () => {
+    useShellInsets();
     const tr = useLabels();
     const { locale } = useLanguage();
     const direction = locale === "ur" ? "rtl" : "ltr";
     const location = useLocation();
-    useEffect(() => {
+    useLayoutEffect(() => {
         const html = document.documentElement;
         const previous = [html.lang, html.dir];
         html.lang = locale;
@@ -39,7 +41,10 @@ export const MainLayout = () => {
     }, [checkAuth]);
 
     return (
-        <div lang={locale} dir={direction} data-shop-name={content?.shop?.name} className="min-h-screen flex flex-col pb-20 lg:pb-0">
+        <div lang={locale} dir={direction} data-shop-name={content?.shop?.name} className="shop-shell min-h-screen flex flex-col">
+            <a className="skip-link" href="#content">
+                {locale === "hi" ? "मुख्य सामग्री पर जाएँ" : locale === "ur" ? "مرکزی مواد پر جائیں" : "Skip to content"}
+            </a>
             <Navbar key={location.key} name={content?.shop?.name} logo={content?.shop?.logoUrl} />
             {searchParams.get("auth") === "expired" && (
                 <p role="alert" className="bg-amber-100 p-4 text-center text-stone-900">
@@ -48,22 +53,22 @@ export const MainLayout = () => {
             {signInFailed && (
                 <p
                     role="alert"
-                    className="border-b border-[#e8c8c3] bg-[#fff3f1] px-4 py-3 text-center text-sm text-[#8c2939]"
+                    className="border-b border-border bg-danger-surface px-4 py-3 text-center text-sm text-destructive"
                 >
                     {tr("Google sign-in could not be completed. Please try again with a verified Google account.")} </p>
             )}
-            <main className="flex-grow">
+            <main id="content" tabIndex={-1} className="flex-grow">
                 <Outlet />
             </main>
             <StudioNavigation phone={content?.shop?.phone} />
-            <footer className="mt-10 border-t border-stone-300 bg-[#302326] text-[#f9f3eb] wrap-anywhere">
-                <div className="mx-auto max-w-7xl px-5 py-8 sm:px-8">
+            <footer className="mt-10 border-t border-stone-300 bg-inverse text-primary-foreground wrap-anywhere">
+                <div className="mx-auto max-w-7xl px-(--gutter) py-8">
                     <div className="grid gap-x-10 gap-y-5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
                         <div>
                             <p dir="auto" className="font-serif font-semibold text-3xl">
                                 {content?.shop?.name || "Al-Falah Art"}
                             </p>
-                            <p dir="auto" className="text-sm mt-2 text-[#ddccc3]">
+                            <p dir="auto" className="text-sm mt-2 text-inverse-secondary">
                                 {content?.shop?.tagline || tr("Wedding cards, stationery and custom printing")}
                             </p>
                         </div>
@@ -71,12 +76,12 @@ export const MainLayout = () => {
                             <p dir="auto">{content?.shop?.address}</p>
                             <p dir="auto">{content?.shop?.shopHours}</p>
                             {call && (
-                                <a className="block underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4" href={call}>
+                                <a className="block min-h-6 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4" href={call}>
                                     <bdi dir="ltr">{content?.shop?.phone}</bdi>
                                 </a>
                             )}
                             {content?.shop?.email && (
-                                <a className="block underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4" href={"mailto:" + content.shop.email}>
+                                <a className="block min-h-6 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4" href={"mailto:" + content.shop.email}>
                                     <bdi>{content.shop.email}</bdi>
                                 </a>
                             )}
@@ -94,7 +99,7 @@ export const MainLayout = () => {
                             ))}
                         </nav>
                     </div>
-                    <div className="flex flex-wrap justify-between gap-2 mt-6 border-t border-white/15 pt-4 text-xs text-[#d0bcb6]">
+                    <div className="flex flex-wrap justify-between gap-2 mt-6 border-t border-white/15 pt-4 text-xs text-inverse-secondary">
                         <span>
                             © {new Date().getFullYear()} {content?.shop?.name || "Al-Falah Art"}
                         </span>

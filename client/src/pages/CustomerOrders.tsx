@@ -52,7 +52,7 @@ export function CustomerOrders() {
         return (
             <div
                 role="status"
-                className="flex min-h-[50vh] items-center justify-center text-[#7c2638]"
+                className="flex min-h-[50vh] items-center justify-center text-primary"
             >
                 <Loader2 className="h-7 w-7 animate-spin" />
             </div>
@@ -61,11 +61,11 @@ export function CustomerOrders() {
         return (
             <section className="mx-auto max-w-xl p-10 text-center">
                 <h1 className="font-serif text-3xl">{tr("Your orders")}</h1>
-                <p className="my-4 text-stone-600">
+                <p className="my-4 text-muted-foreground">
                     {tr("Sign in with Google to view your print orders and proofs.")}</p>
                 <a
                     href={googleSignInUrl("/account/orders")}
-                    className="inline-flex rounded-md bg-[#7c2638] px-4 py-2 text-white"
+                    className="inline-flex rounded-md bg-primary px-4 py-2 text-white"
                 >
                     {tr("Continue with Google")}</a>
             </section>
@@ -74,7 +74,7 @@ export function CustomerOrders() {
         <section className="mx-auto max-w-5xl space-y-5 px-4 py-10">
             <header className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <p className="text-xs uppercase tracking-widest text-[#8b6a3e]">
+                    <p className="text-xs uppercase tracking-widest text-warning">
                         {tr("Customer dashboard")}</p>
                     <h1 className="font-serif text-3xl">{tr("Your orders")}</h1>
                 </div>
@@ -95,7 +95,7 @@ export function CustomerOrders() {
                     <p>{tr("You have not placed an order yet.")}</p>
                     <Link
                         to="/catalog"
-                        className="mt-4 inline-flex rounded-md bg-[#7c2638] px-4 py-2 text-white"
+                        className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 text-white"
                     >
                         {tr("Explore the catalog")}</Link>
                 </div>
@@ -104,7 +104,7 @@ export function CustomerOrders() {
                 {data.map((order: CustomerOrder) => (
                     <article
                         key={order._id}
-                        className="flex min-w-0 gap-4 rounded-xl border border-[#e5dace] bg-white p-4 shadow-sm sm:p-5"
+                        className="flex min-w-0 gap-4 rounded-xl border border-border bg-white p-4 sm:p-5"
                     >
                         <ProductImage
                             src={order.productSnapshot.imageUrl}
@@ -116,11 +116,11 @@ export function CustomerOrders() {
                                 <h2 className="min-w-0 wrap-break-word font-serif text-lg sm:text-xl">
                                     <bdi>{order.productSnapshot.productName}</bdi>
                                 </h2>
-                                <span className="h-fit shrink-0 rounded-full bg-[#f7f2e9] px-2 py-1 text-xs">
+                                <span className="h-fit shrink-0 rounded-full bg-secondary px-2 py-1 text-xs">
                                     {stateLabel(order.state, locale)}
                                 </span>
                             </div>
-                            <p className="mt-2 text-sm text-stone-600">
+                            <p className="mt-2 text-sm text-muted-foreground">
                                 <bdi dir="ltr">{order.orderNumber}</bdi> · {order.quantity} {tr("copies")}</p>
                             <p className="mt-2 font-semibold">
                                 <bdi dir="ltr">₹{(order.priceSnapshot.totalPaise / 100).toFixed(2)}</bdi>
@@ -132,7 +132,7 @@ export function CustomerOrders() {
                             </p>
                             <Link
                                 to={`/account/orders/${order._id}`}
-                                className="mt-3 inline-flex text-sm font-semibold text-[#7c2638] underline"
+                                className="mt-3 inline-flex text-sm font-semibold text-primary underline"
                             >
                                 {tr("View order and proofs")}</Link>
                         </div>

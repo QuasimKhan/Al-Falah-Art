@@ -1,3 +1,4 @@
+import { pollEvery } from "../../lib/requestPolicy";
 import { refreshViews } from "../../lib/refresh";
 import { useLiveOrders } from "../../lib/liveOrders";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +89,7 @@ export function Dashboard() {
     const query = useQuery({
         queryKey: ["operations"],
         queryFn: async () => (await apiClient.get("/v1/admin/orders/operations")).data.data as Operations,
-        refetchInterval: 30000,
+        refetchInterval: pollEvery(30000),
     });
     useLiveOrders();
     const recent = useQuery({
@@ -154,13 +155,13 @@ export function Dashboard() {
             <header className="flex justify-between flex-wrap gap-3 items-center">
                 <div>
                     <h1>Work queues</h1>
-                    <p className="mt-1 text-sm text-stone-600">
+                    <p className="mt-1 text-sm text-muted-foreground">
                         {openJobs} open {openJobs === 1 ? "order" : "orders"}
                     </p>
                 </div>
-                <div className="text-sm text-stone-600">
+                <div className="text-sm text-muted-foreground">
                     Settled · all time
-                    <strong className="block text-xl text-stone-900">{formatRupees(data.revenue)}</strong>
+                    <strong className="block text-xl text-stone-900">{Number.isFinite(data.revenue) ? <bdi className="amount">{formatRupees(data.revenue)}</bdi> : "—"}</strong>
                 </div>
             </header>
             {Boolean(data.paymentReviewCount) && (
@@ -245,10 +246,10 @@ export function Dashboard() {
                         to={"/admin/orders?q=" + o._id}
                     >
                         <span>
-                            <small className="block text-stone-500">{o.orderNumber}</small>
+                            <small className="block text-muted-foreground">{o.orderNumber}</small>
                             {o.productSnapshot.productName} × {o.quantity}
                         </span>
-                        <strong className="text-right text-xs text-[#79253a]">{stateLabel(o.state)}</strong>
+                        <strong className="text-right text-xs text-primary">{stateLabel(o.state)}</strong>
                     </Link>
                 ))}
                 <Link to="/admin/orders" className="primary">

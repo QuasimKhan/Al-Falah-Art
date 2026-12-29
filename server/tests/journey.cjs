@@ -145,7 +145,15 @@ async function run() {
     };
     const customer = await auth('customer'),
         admin = await auth('admin');
-    const server = app.listen(0, '127.0.0.1');
+    // Dispatch web requests before Express's terminal API 404, as the proxy does.
+    let webPort;
+    const server = createServer((req, res) => {
+        if (!webPort || req.url.startsWith('/api/')) return app(req, res);
+        get('http://127.0.0.1:' + webPort + req.url, upstream => {
+            res.writeHead(upstream.statusCode, upstream.headers);
+            upstream.pipe(res);
+        }).on('error', () => res.writeHead(502).end());
+    }).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const url = 'http://127.0.0.1:' + server.address().port;
     for (const cookie of ['', '; al-falah.csrf=expired']) {
@@ -403,6 +411,13 @@ async function run() {
     const [proof] = await request('orders/' + id + '/proofs');
     assert.ok(proof._id);
     assert.equal(proof.storageKey, undefined);
+    for (const invalid of [
+        { decision: 'approved', comment: 'Please change the date' },
+        { decision: 'approved', comment: ['change the date'] },
+        { decision: 'changes_requested', comment: 'x'.repeat(4001) },
+        { decision: 'changes_requested', comment: '   ' },
+    ]) await request('orders/' + id + '/proofs/' + proof._id + '/decision', invalid, customer, 400, 'PATCH');
+    assert.equal((await Order.findById(id)).state, 'PROOF_SHARED');
     await request(
         'orders/' + id + '/proofs/' + proof._id + '/decision',
         { decision: 'approved' },
@@ -428,6 +443,8 @@ async function run() {
     await request('admin/orders/' + id + '/complete', { collectionConfirmed: true }, admin);
     const second = await submit(randomUUID());
     const late = await checkout(second.id);
+    // Modern orders use the order deadline. Both timestamps expire together in production.
+    await Order.collection.updateOne({ _id: new mongoose.Types.ObjectId(second.id) }, { $set: { advanceExpiresAt: new Date(0) } });
     await StockReservation.updateOne({ orderId: second.id }, { $set: { expiresAt: new Date(0) } });
     await Promise.all([releaseExpiredStockReservations(), webhook(late.orderId, 'pay_late')]);
     assert.equal((await Order.findById(second.id)).state, 'CANCELLED');
@@ -588,11 +605,39 @@ async function run() {
         publishMilestones,
     });
     await require('./purple.cjs')({ mongoose, request, customer, artwork });
+    // Simulate two inconsistent pre-migration rows ahead of newer work.
+    // A single-row batch must advance without touching stock or the completed sale.
+    const stuck = await StockReservation.create([1, 2].map(time => ({
+        orderId: id, inventoryItemId: new mongoose.Types.ObjectId(), quantity: 1, state: 'held', expiresAt: new Date(time),
+    })));
+    for (const row of stuck) {
+        await releaseExpiredStockReservations(new Date(), 1);
+        const saved = await StockReservation.findById(row._id);
+        assert.equal(saved.state, 'held');
+        assert.equal(saved.failures, 6);
+    }
+    assert.equal((await Order.findById(id)).state, 'COMPLETED');
+    await StockReservation.deleteMany({ _id: { $in: stuck.map(row => row._id) } });
+
+    const mail = mongoose.models.EmailJob;
+    const jobs = await mail.insertMany(Array.from({ length: 51 }, (_, i) => ({
+        attempts: 1, uncertain: true, subject: 'Test ' + i, recipient: 'test@example.org', text: 'Test only',
+    })));
+    const firstPage = await request('mail/status', undefined, admin);
+    const secondPage = await request('mail/status?page=2', undefined, admin);
+    assert.equal(firstPage.failed.length, 50);
+    assert.equal(firstPage.pagination.hasMore, true);
+    assert.ok(secondPage.failed.length >= 1);
+    const listedFailures = new Set([...firstPage.failed, ...secondPage.failed].map(row => row._id));
+    assert.ok(jobs.every(row => listedFailures.has(row.id)));
+    await mail.deleteMany({ _id: { $in: jobs.map(row => row._id) } });
+
+    console.log("Legacy hold review and multi-page mail recovery passed");
     if (process.env.BROWSER_TEST === '1') {
-        const web = await port();
+        webPort = await port();
         const renderer = spawn(process.execPath, ['server.mjs'], {
             cwd: process.env.WEB_RUNTIME_DIR || join(__dirname, '../../client'),
-            env: { ...process.env, PORT: String(web), INTERNAL_API_URL: url },
+            env: { ...process.env, PORT: String(webPort), INTERNAL_API_URL: url, PUBLIC_URL: url },
             stdio: ['ignore', 'pipe', 'inherit'],
         });
         children.push(renderer);
@@ -602,16 +647,9 @@ async function run() {
                 throw Error('Renderer stopped');
             }),
         ]);
-        app.use((req, res) => {
-            res.removeHeader('content-security-policy');
-            get('http://127.0.0.1:' + web + req.url, (upstream) => {
-                res.writeHead(upstream.statusCode, upstream.headers);
-                upstream.pipe(res);
-            });
-        });
         await require('node:util').promisify(require('node:child_process').execFile)(
             join(__dirname, '../../scripts/check-web.sh'),
-            ['http://127.0.0.1:' + web],
+            ['http://127.0.0.1:' + webPort],
         );
         await request('admin/site-settings', { expectedVersion: (await request('admin/site-settings', undefined, admin)).__v, shopName: 'Al-Falah Art' }, admin, 200, 'PUT');
         await require('./mobile.cjs')({

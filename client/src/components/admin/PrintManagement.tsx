@@ -1,3 +1,4 @@
+import { mayDiscard } from "./useDraftGuard";
 import { DesignPreview } from "../catalog/DesignPreview";
 import { refreshViews } from "../../lib/refresh";
 import { useAdminList } from "./useAdminList";
@@ -58,7 +59,7 @@ interface InventoryRecord {
 }
 
 const fieldClass =
-    "mt-1 min-h-11 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+    "mt-1 min-h-11 w-full rounded-lg border border-border bg-white px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
 const policyOptions: Array<{ value: Policy; label: string }> = [
     { value: "studio_or_customer_artwork", label: "Studio design or upload" },
     { value: "admin_template_only", label: "Templates only" },
@@ -80,7 +81,7 @@ function getErrorMessage(error: unknown, fallback: string) {
     return fallback;
 }
 
-export function PrintManagement({ section }: { section: "print" | "stock" | "templates" }) {
+export function PrintManagement({ section, onDraftChange, dirty }: { onDraftChange: (dirty: boolean) => void; dirty: boolean; section: "print" | "stock" | "templates" }) {
     const [params, setParams] = useSearchParams();
     const [saving, setSaving] = useState(false);
     const [categoryId, setCategoryId] = useState("");
@@ -200,8 +201,28 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
         .sort((a, b) => b.version - a.version)[0];
     const nextVersion = (prior?.version ?? 0) + 1;
     const fields = questions ?? prior?.personalizationFields ?? [];
+    function changeQuestions(next: Question[]) {
+        setQuestions(next);
+        onDraftChange(true);
+    }
+
+    function selectTemplateProduct(next: string) {
+        if (publishing.current || !mayDiscard(Boolean(templateCode || templateTitle || templateFile || previewFile || questions)))
+            return;
+        // Clear native file pickers as well as the React file references.
+        templateForm.current?.reset();
+        setProductId(next);
+        setQuestions(null);
+        setTemplateCode("");
+        setTemplateTitle("");
+        setTemplateFile(null);
+        setPreviewFile(null);
+        setNotice("");
+        onDraftChange(false);
+    }
+
     const patchQuestion = (index: number, change: Partial<Question>) =>
-        setQuestions(fields.map((field, i) => i === index ? { ...field, ...change } : field));
+        changeQuestions(fields.map((field, i) => i === index ? { ...field, ...change } : field));
 
     const createTemplate = async (event: FormEvent) => {
         event.preventDefault();
@@ -244,6 +265,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
             await apiClient.post("/v1/admin/catalog/templates/upload", templateForm, {
                 onUploadProgress: (e) => setUpload(Math.round((e.progress || 0) * 100)),
             });
+            onDraftChange(false);
             form.reset();
             setQuestions(null);
             setTemplateCode("");
@@ -271,10 +293,24 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
     const levels = stockLevels.data ?? [];
     const configured = stockKeys(stockProduct?.variants);
     const options = configured.length ? configured : [...new Set(["default", ...levels.map(i => i.variantKey)])];
+    function selectStockTarget(product: string, variant: string) {
+        if (adjusting || !mayDiscard(Boolean(stockDelta || stockReason || newKey))) return;
+        setInventoryProductId(product);
+        setVariantKey(variant);
+        setNewKey("");
+        setStockDelta("");
+        setStockReason("");
+        setNotice("");
+        onDraftChange(false);
+    }
     const adjustStock = async (event: FormEvent) => {
         event.preventDefault();
         if (adjusting || !stockLevels.isSuccess || !stockProduct) return;
         const name = variantKey ? variantKey : stockName(newKey);
+        if ((variantKey && !options.includes(variantKey)) || (!variantKey && (!name || options.includes(name) || configured.length))) {
+            setNotice("Stock options changed. Choose a current stock name.");
+            return;
+        }
         const openStock = !levels.some(item => item.variantKey === name);
         const delta = Number(stockDelta);
         if (!inventoryProductId || !Number.isSafeInteger(delta) || delta === 0 || !stockReason.trim()) {
@@ -297,6 +333,11 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                 idempotencyKey: stockKey.current.key,
             });
             stockKey.current.payload = "";
+            if (!variantKey) {
+                setVariantKey(name);
+                setNewKey("");
+            }
+            onDraftChange(false);
             setStockDelta("");
             setStockReason("");
             await refresh();
@@ -334,7 +375,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                 ...(width && height ? { minimumImageResolutionPx: { width, height } } : {}),
             };
             if (specBase && await savePolicy(`/v1/admin/catalog/products/${specProductId}`, specBase, { printSpecificationOptions }))
-                setSpecBase(undefined);
+                { setSpecBase(undefined); onDraftChange(false); }
         } catch (error) {
             setNotice(getErrorMessage(error, "Could not save print options."));
         }
@@ -360,8 +401,8 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
             <fieldset className="space-y-4 min-w-0" disabled={saving}>
                 {section === "print" && (
                     <>
-                        <section className="rounded-2xl border border-[#e5dace] bg-white p-5 sm:p-6">
-                            <h2 className="font-serif text-xl text-[#29231f]">Print setup</h2>
+                        <section className="rounded-2xl border border-border bg-white p-5 sm:p-6">
+                            <h2 className="font-serif text-xl text-foreground">Print setup</h2>
                             {loading && <p role="status">Loading products…</p>}
                             {!loading && !products.data?.length && !loadError && (
                                 <Link className="underline" to="/admin/catalog?add=1">
@@ -375,6 +416,8 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         className={fieldClass}
                                         value={chosen}
                                         onChange={(e) => {
+                                            if (!mayDiscard(dirty)) return;
+                                            onDraftChange(false);
                                             setSpecBase(undefined);
                                             setNotice("");
                                             setParams(
@@ -392,7 +435,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     </select>
                                 </label>
                             )}
-                            <div className="mt-2 divide-y divide-[#eee6dc]">
+                            <div className="mt-2 divide-y divide-muted">
                                 {products.data
                                     ?.filter((p) => p._id === chosen)
                                     .map((product) => (
@@ -442,7 +485,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                     return null;
                                                 })()}
                                             </div>
-                                            <label className="text-xs text-[#766a5e]">
+                                            <label className="text-xs text-muted-foreground">
                                                 Artwork choices
                                                 <select
                                                     className={fieldClass}
@@ -468,7 +511,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                     ))}
                                                 </select>
                                             </label>
-                                            <label className="text-xs text-[#766a5e]">
+                                            <label className="text-xs text-muted-foreground">
                                                 Order form
                                                 <select
                                                     className={fieldClass}
@@ -492,8 +535,9 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                 </select>
                                             </label>
                                             <button
-                                                className="min-h-11 rounded-lg border border-[#d8cbbd] px-3 text-xs font-semibold"
+                                                className="min-h-11 rounded-lg border border-border px-3 text-xs font-semibold"
                                                 onClick={() => {
+                                                    if (dirty) { setNotice("Save your product changes before editing print options."); return; }
                                                     setSpecBase(product);
                                                     setSpec(
                                                         product.printSpecificationOptions || {
@@ -511,13 +555,13 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                 The artwork and order form selectors above save automatically. The editors below have separate Save buttons.
                                             </p>
                                             <div className="col-span-full min-w-0" hidden={!!specProductId}>
-                                                <VariantEditor product={product} refresh={refresh} />
+                                                <VariantEditor onDraftChange={onDraftChange} product={product} refresh={refresh} />
                                             </div>
                                         </div>
                                     ))}
                             </div>
                             {specProductId && (
-                                <form key={specProductId} onSubmit={savePrintOptions} className="mt-4 panel">
+                                <form key={specProductId} onChangeCapture={() => onDraftChange(true)} onSubmit={savePrintOptions} className="mt-4 panel">
                                     <h3>
                                         Print options ·{" "}
                                         {products.data?.find((p) => p._id === specProductId)?.name}
@@ -634,13 +678,13 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         />
                                     </label>
                                     <div className="mt-3 flex gap-2">
-                                        <button className="min-h-10 rounded-lg bg-[#7c2638] px-4 text-sm font-semibold text-white">
+                                        <button className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-white">
                                             Save options
                                         </button>
                                         <button
                                             type="button"
-                                            className="min-h-10 rounded-lg border border-[#d8cbbd] px-4 text-sm"
-                                            onClick={() => setSpecBase(undefined)}
+                                            className="min-h-10 rounded-lg border border-border px-4 text-sm"
+                                            onClick={() => { if (mayDiscard(dirty)) { setSpecBase(undefined); onDraftChange(false); } }}
                                         >
                                             Cancel
                                         </button>
@@ -651,9 +695,9 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
 
                         <details className="settings-group">
                             <summary>Set defaults for a category</summary>
-                            <section className="rounded-2xl border border-[#e5dace] bg-white p-5 sm:p-6">
-                                <h2 className="font-serif text-xl text-[#29231f]">Category defaults</h2>
-                                <p className="mt-1 text-sm text-[#766a5e]">
+                            <section className="rounded-2xl border border-border bg-white p-5 sm:p-6">
+                                <h2 className="font-serif text-xl text-foreground">Category defaults</h2>
+                                <p className="mt-1 text-sm text-muted-foreground">
                                     These choices apply to products that use the category default. Changes
                                     save automatically.
                                 </p>
@@ -664,7 +708,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         Could not load catalog settings.
                                     </p>
                                 ) : (
-                                    <div className="mt-4 divide-y divide-[#eee6dc]">
+                                    <div className="mt-4 divide-y divide-muted">
                                         <label className="text-sm">
                                             Choose a category
                                             <select
@@ -688,7 +732,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                     className="grid gap-3 py-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end"
                                                 >
                                                     <strong className="text-sm">{category.name}</strong>
-                                                    <label className="text-xs text-[#766a5e]">
+                                                    <label className="text-xs text-muted-foreground">
                                                         Product family
                                                         <select
                                                             className={fieldClass}
@@ -728,7 +772,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                             </option>
                                                         </select>
                                                     </label>
-                                                    <label className="text-xs text-[#766a5e]">
+                                                    <label className="text-xs text-muted-foreground">
                                                         Artwork choices
                                                         <select
                                                             className={fieldClass}
@@ -790,19 +834,19 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                     </>
                 )}
                 {section === "templates" && (
-                    <section className="rounded-2xl border border-[#e5dace] bg-white p-5 sm:p-6">
-                        <h2 className="font-serif text-xl text-[#29231f]">Design templates</h2>
+                    <section className="rounded-2xl border border-border bg-white p-5 sm:p-6">
+                        <h2 className="font-serif text-xl text-foreground">Design templates</h2>
                         {templateProduct && templates.isError && <button onClick={() => templates.refetch()}>Retry loading templates</button>}
                         {templateProduct && templates.isLoading && <p role="status">Loading templates…</p>}
                         <p className="text-sm">Publish a version to save the template. Activation changes take effect on confirmation.</p>
-                        <form ref={templateForm} onSubmit={createTemplate}>
+                        <form ref={templateForm} onChangeCapture={() => onDraftChange(true)} onSubmit={createTemplate}>
                           <fieldset disabled={upload !== null} className="mt-4 grid gap-3 sm:grid-cols-2">
                             <label className="text-sm">
                                 Product
                                 <select
                                     className={fieldClass}
                                     value={productId}
-                                    onChange={(event) => { setProductId(event.target.value); setQuestions(null); }}
+                                    onChange={(event) => selectTemplateProduct(event.target.value)}
                                     required
                                 >
                                     <option value="">Choose product</option>
@@ -819,7 +863,11 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     className={fieldClass}
                                     id="template-code" value={templateCode}
                                     maxLength={64} pattern={"[a-zA-Z0-9_\\-]+"}
-                                    onChange={(event) => { setTemplateCode(event.target.value); setQuestions(null); }}
+                                    onChange={(event) => {
+                                        if (questions !== null && !confirm("Discard edited questions and load the questions for the new code?")) return;
+                                        setTemplateCode(event.target.value);
+                                        setQuestions(null);
+                                    }}
                                     required
                                 />
                             </label>
@@ -872,18 +920,18 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     </label>
                                     <label><input type="checkbox" checked={field.required}
                                         onChange={e => patchQuestion(i, { required: e.target.checked })} /> Required</label>
-                                    <button type="button" onClick={() => setQuestions(fields.filter((_, j) => i !== j))}>
+                                    <button type="button" onClick={() => changeQuestions(fields.filter((_, j) => i !== j))}>
                                         Remove question {i + 1}
                                     </button>
                                 </div>)}
                                 <button type="button" disabled={fields.length >= 100}
-                                    onClick={() => setQuestions([...fields, { key: "", label: "", required: false }])}>
+                                    onClick={() => changeQuestions([...fields, { key: "", label: "", required: false }])}>
                                     Add question
                                 </button>
                             </section>
                             <button
                                 disabled={upload !== null || !templates.isSuccess}
-                                className="min-h-11 self-end rounded-lg bg-[#7c2638] px-4 text-sm font-semibold text-white"
+                                className="min-h-11 self-end rounded-lg bg-primary px-4 text-sm font-semibold text-white"
                             >
                                 <span role="status">
                                     {upload === null ? "Publish version " + nextVersion : "Uploading " + upload + "%"}
@@ -892,7 +940,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                           </fieldset>
                         </form>
                         {shownTemplates.data?.length ? (
-                            <div className="mt-5 divide-y divide-[#eee6dc]">
+                            <div className="mt-5 divide-y divide-muted">
                                 {shownTemplates.data
                                     .filter((t) => !productId || t.productId === productId)
                                     .map((template) => (
@@ -904,7 +952,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                 <DesignPreview name={template.title + " · " + template.code + " v" + template.version}
                                                     src={template.previewUrl} className="size-24" />
                                                 {template.title}{" "}
-                                                <span className="text-xs text-[#766a5e]">
+                                                <span className="text-xs text-muted-foreground">
                                                     · {template.code} v{template.version}
                                                 </span>
                                                 <button type="button" className="block min-h-11 underline"
@@ -919,11 +967,12 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                                         setProductId(template.productId);
                                                         setTemplateCode(template.code);
                                                         setTemplateTitle(template.title);
+                                                        onDraftChange(true);
                                                         document.getElementById("template-code")?.focus();
                                                     }}>Replace with a new version</button>
                                             </div>
                                             <button
-                                                className="min-h-9 rounded-lg border border-[#d8cbbd] px-3 text-xs"
+                                                className="min-h-9 rounded-lg border border-border px-3 text-xs"
                                                 type="button" disabled={saving || upload !== null || (!template.isActive && shownTemplates.data?.some(row =>
                                                     row.productId === template.productId && row.code === template.code &&
                                                     row.version > template.version))}
@@ -935,29 +984,28 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                     ))}
                             </div>
                         ) : (
-                            shownTemplates.isSuccess && <p className="mt-4 text-sm text-[#766a5e]">No matching templates.</p>
+                            shownTemplates.isSuccess && <p className="mt-4 text-sm text-muted-foreground">No matching templates.</p>
                         )}
                         {!templateProduct && allTemplates.more}
                     </section>
                 )}
                 {section === "stock" && (
                     <>
-                        <section className="rounded-2xl border border-[#e5dace] bg-white p-5 sm:p-6">
-                            <h2 className="font-serif text-xl text-[#29231f]">Stock levels</h2>
+                        <section className="rounded-2xl border border-border bg-white p-5 sm:p-6">
+                            <h2 className="font-serif text-xl text-foreground">Stock levels</h2>
                             <form
-                                onSubmit={adjustStock}
-                                className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+                                onChangeCapture={() => onDraftChange(true)} onSubmit={adjustStock}
                             >
+                                <fieldset disabled={adjusting} className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                                 <label className="text-sm">
                                     Product
                                     <select
                                         className={fieldClass}
                                         value={inventoryProductId}
                                         onChange={(event) => {
-                                            setInventoryProductId(event.target.value);
-                                            setVariantKey(stockKeys(products.data?.find(p =>
-                                                p._id === event.target.value)?.variants)[0] ?? "default");
-                                            setNewKey("");
+                                            const id = event.target.value;
+                                            const product = products.data.find(p => p._id === id);
+                                            selectStockTarget(id, stockKeys(product?.variants)[0] ?? "default");
                                         }}
                                         required
                                     >
@@ -972,7 +1020,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                 <label className="text-sm">
                                     Stock name
                                     <select className={fieldClass} disabled={!stockLevels.isSuccess}
-                                        value={variantKey} onChange={event => setVariantKey(event.target.value)}>
+                                        value={variantKey} onChange={event => selectStockTarget(inventoryProductId, event.target.value)}>
                                         {options.map(key => {
                                             const item = levels.find(row => row.variantKey === key);
                                             return <option key={key} value={key}>{key} · {item ?
@@ -984,7 +1032,12 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                         Retry loading stock
                                     </button>}
                                     {!variantKey && inventoryProductId && <input required maxLength={64} aria-label="New stock name"
-                                        className={fieldClass} value={newKey} onChange={event => setNewKey(event.target.value)} />}
+                                        className={fieldClass} value={newKey} onChange={event => {
+                                            if (!mayDiscard(Boolean(stockDelta || stockReason))) return;
+                                            setStockDelta("");
+                                            setStockReason("");
+                                            setNewKey(event.target.value);
+                                        }} />}
                                 </label>
                                 <label className="text-sm">
                                     Stock change (+/-)
@@ -1008,12 +1061,13 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
                                 </label>
                                 <button
                                     disabled={adjusting || !stockLevels.isSuccess || (!variantKey && (!newKey.trim() || options.includes(stockName(newKey))))}
-                                    className="min-h-11 self-end rounded-lg bg-[#7c2638] px-4 text-sm font-semibold text-white"
+                                    className="min-h-11 self-end rounded-lg bg-primary px-4 text-sm font-semibold text-white"
                                 >
                                     Record adjustment
                                 </button>
+                                </fieldset>
                             </form>
-                            <div className="mt-5 divide-y divide-[#eee6dc]">
+                            <div className="mt-5 divide-y divide-muted">
                                 <label>Filter by stock name<input type="search" className={fieldClass} maxLength={100}
                                     value={stockSearch} onChange={event => setStockSearch(event.target.value)} /></label>
                                 {inventory.isSuccess && inventory.data.length === 0 && (
@@ -1070,7 +1124,7 @@ export function PrintManagement({ section }: { section: "print" | "stock" | "tem
             {notice && (
                 <p
                     role="status"
-                    className="sticky bottom-24 rounded-xl bg-[#f3eadc] px-4 py-3 text-sm text-[#5e4534]"
+                    className="sticky bottom-24 rounded-xl bg-secondary px-4 py-3 text-sm text-muted-foreground"
                 >
                     {notice}
                 </p>

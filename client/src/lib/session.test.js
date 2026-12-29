@@ -102,3 +102,51 @@ test("offline checks retain identity, CSRF rotation refreshes once, and expiry c
             delete globalThis.window;
         }
     }));
+
+test("offline Admin submits settle without replay, and permanent errors stop polling", () =>
+    withStore(async (_, __, vite) => {
+        const { MutationObserver, onlineManager } = await import("@tanstack/react-query");
+        const { createAppQueryClient } = await vite.ssrLoadModule("/src/lib/queryClient.ts");
+        const { apiClient } = await vite.ssrLoadModule("/src/lib/axios.ts");
+        const { pollEvery, retryRead } = await vite.ssrLoadModule("/src/lib/requestPolicy.ts");
+        const client = createAppQueryClient();
+        client.mount();
+        const previous = Object.getOwnPropertyDescriptor(navigator, "onLine");
+        let sends = 0;
+        const observer = new MutationObserver(client, {
+            mutationFn: () => apiClient.post("/fixture", {}, {
+                adapter: async config => { sends++; return { status: 200, data: {}, headers: {}, config }; },
+            }),
+        });
+        try {
+            Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+            onlineManager.setOnline(false);
+            const pending = assert.rejects(observer.mutate(), /offline/);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(observer.getCurrentResult().isPaused, false);
+            await pending;
+            assert.equal(observer.getCurrentResult().isPending, false);
+            Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+            onlineManager.setOnline(true);
+            await client.resumePausedMutations();
+            assert.equal(sends, 0);
+            await observer.mutate();
+            assert.equal(sends, 1);
+            const interval = pollEvery(4500);
+            for (const status of [400, 401, 403, 404, 410, 422]) {
+                const error = { isAxiosError: true, response: { status } };
+                assert.equal(interval({ state: { error } }), false);
+                assert.equal(retryRead(0, error), false);
+            }
+            const limited = { isAxiosError: true, response: { status: 429 } };
+            assert.equal(interval({state:{error:limited}}), 60000);
+            assert.equal(retryRead(0, {isAxiosError:true,code:"ECONNABORTED"}), false);
+            assert.equal(interval({state:{error:null}}), 4500);
+        } finally {
+            if (previous) Object.defineProperty(navigator, "onLine", previous);
+            else delete navigator.onLine;
+            onlineManager.setOnline(true);
+            client.unmount();
+            client.clear();
+        }
+    }));

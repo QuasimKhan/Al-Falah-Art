@@ -84,7 +84,7 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
             )}
             <details>
                 <summary className="cursor-pointer py-2">
-                    {tr("Transaction History (")} {order.transactionHistory?.length ?? 0})
+                    {tr("Transaction History (")}{order.transactionHistory?.length ?? 0})
                 </summary>
                 {order.transactionHistory?.map((p, i) => (
                     <div className="border-t py-2 break-all" key={i}>

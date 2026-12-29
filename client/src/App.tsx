@@ -23,7 +23,9 @@ import { Enquiry } from "./pages/Enquiry";
 import { AdminLayout } from "./components/layout/AdminLayout";
 import { Catalog } from "./pages/Catalog";
 import { ProductDetail } from "./pages/ProductDetail";
-import { routeKind, updateIndexing } from "./lib/routePolicy";
+import { privateHead } from "./lib/pageHead";
+import { setPageMetadata } from "./lib/metadata";
+import { routeKind } from "./lib/routePolicy";
 import { shopPages } from "./lib/shopPages";
 import { ShopInformation } from "./pages/ShopInformation";
 import { RouteErrorBoundary } from "./components/layout/RouteErrorBoundary";
@@ -108,33 +110,22 @@ function ScrollManager() {
 
 function NotFound() {
     useEffect(() => {
-        document.title = "Page not found | Al-Falah Art";
-        updateIndexing(document.head, true);
+        setPageMetadata(privateHead("", "Page not found"));
     }, []);
     return (
-    <main className="flex min-h-[80vh] items-center justify-center bg-[#fbf8f2] px-5 py-16 text-[#29231f]">
-        <section className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-[#e5dace] bg-white p-8 text-center shadow-[0_24px_60px_-15px_rgba(41,35,31,0.1)] sm:p-11">
-            <div
-                aria-hidden="true"
-                className="absolute inset-x-0 top-0 flex h-1.5"
-            >
-                <span className="flex-1 bg-[#7c2638]" />
-                <span className="flex-1 bg-[#b88b58]" />
-                <span className="flex-1 bg-[#382b24]" />
-                <span className="flex-1 bg-[#e6cfa6]" />
-            </div>
-
-            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#e6dcd0] bg-[#fbf8f2] text-[#7c2638]">
+    <main className="flex min-h-[80vh] items-center justify-center bg-background px-5 py-16 text-foreground">
+        <section className="relative w-full max-w-lg overflow-hidden rounded-lg border border-border bg-white p-8 text-center shadow-none sm:p-11">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-lg border border-border bg-background text-primary">
                 <Compass className="h-6 w-6" />
             </span>
 
-            <p className="mt-5 font-mono text-xs font-semibold uppercase tracking-[0.24em] text-[#8c624a]">
-                Error 404 · Unlisted Sheet
+            <p className="mt-5 font-mono text-xs font-semibold uppercase tracking-[0.24em] text-warning">
+                Error 404
             </p>
-            <h1 className="mt-2 font-serif text-3xl text-[#241e1a] sm:text-4xl">
+            <h1 className="mt-2 font-serif text-3xl text-foreground sm:text-4xl">
                 Page not found
             </h1>
-            <p className="mt-3 text-sm leading-6 text-[#6c6156]">
+            <p className="mt-3 text-sm leading-6 text-muted-foreground">
                 The page you’re looking for may have moved, been archived, or
                 the link may be out of date.
             </p>
@@ -142,14 +133,14 @@ function NotFound() {
             <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
                 <Link
                     to="/"
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#64202f]"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-primary px-6 text-sm font-semibold text-white hover:bg-primary-hover"
                 >
                     <ArrowLeft className="h-4 w-4" />
                     <span>Return to home</span>
                 </Link>
                 <Link
                     to="/catalog"
-                    className="inline-flex min-h-11 items-center justify-center rounded-full border border-[#dfd2c3] bg-[#fbf8f2] px-6 text-sm font-semibold text-[#3d342d] transition hover:border-[#b99f84] hover:bg-white"
+                    className="inline-flex min-h-11 items-center justify-center rounded-full border border-border bg-background px-6 text-sm font-semibold text-foreground hover:border-input hover:bg-white"
                 >
                     Browse catalog
                 </Link>
@@ -178,11 +169,11 @@ export function AppRoutes() {
     const { pathname } = useLocation();
     const kind = routeKind(pathname, shopPages);
     useEffect(() => {
-        if (kind === "private") updateIndexing(document.head, true);
+        if (kind === "private") setPageMetadata(privateHead(pathname));
     }, [kind, pathname]);
     if (kind === "missing") return <NotFound />;
     return (
-        <RouteErrorBoundary>
+        <RouteErrorBoundary resetKey={pathname}>
             <Suspense
                 fallback={
                     <p className="p-8 text-center" role="status">
@@ -197,7 +188,7 @@ export function AppRoutes() {
                         <Route path="/catalog" element={<Catalog />} />
                         <Route
                             path="/products/:slug"
-                            element={<ProductDetail />}
+                            element={<ProductDetail key={pathname} />}
                         />
                         <Route path="/offers" element={<HistoricalCatalog />} />
                         {shopPages.map(page => <Route key={page.path} path={page.path} element={<ShopInformation page={page} />} />)}
@@ -218,11 +209,11 @@ export function AppRoutes() {
                         />
                         <Route
                             path="/account/orders/:id"
-                            element={<CustomerOrderDetail />}
+                            element={<CustomerOrderDetail key={pathname} />}
                         />
                         <Route
                             path="/track/:trackingToken"
-                            element={<TrackOrder />}
+                            element={<TrackOrder key={pathname} />}
                         />
                     </Route>
 
@@ -245,11 +236,11 @@ export function AppRoutes() {
                         />
                         <Route
                             path="/admin/customers/:id"
-                            element={<AdminCustomerProfile />}
+                            element={<AdminCustomerProfile key={pathname} />}
                         />
                         <Route
                             path="/admin/enquiry/:id"
-                            element={<EnquiryDetail />}
+                            element={<EnquiryDetail key={pathname} />}
                         />
                     </Route>
 

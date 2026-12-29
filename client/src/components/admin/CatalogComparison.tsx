@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef } from "react";
+import { useDialog } from "../ui/useDialog";
+import { useId } from "react";
 import type { Comparison, Decision } from "../../lib/catalogEdit";
 
 export type Review = Comparison & { decide: (answer: Decision) => void };
@@ -11,15 +12,10 @@ function display(value: unknown) {
 }
 
 export function CatalogComparison({ review }: { review: Review }) {
-    const ref = useRef<HTMLDialogElement>(null);
+    const ref = useDialog();
     const title = useId();
-    useEffect(() => {
-        const node = ref.current!;
-        node.showModal();
-        return () => node.close();
-    }, []);
     return (
-        <dialog ref={ref} aria-labelledby={title} onCancel={() => review.decide("keep")}
+        <dialog data-confirmation ref={ref} aria-labelledby={title} onCancel={() => review.decide("keep")}
             className="m-auto max-h-[85dvh] w-[min(42rem,94vw)] overflow-auto rounded-xl p-5 backdrop:bg-black/50">
             <h2 id={title}>This record changed while you were editing</h2>
             <p>Compare the latest values with your changes. Saving replaces only the fields below.</p>

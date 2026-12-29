@@ -45,6 +45,23 @@ try {
     page.on("pageerror", e => errors.push(page.url()+" "+e.message.slice(0,180)));
     page.on("console", msg => { if (msg.type()==="error" && /hydrat/i.test(msg.text())) errors.push(msg.text().slice(0,150)); });
     await page.route("**/*", route => new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
+    const robots = await fetch(origin+"/robots.txt");
+    assert.match(robots.headers.get("content-type"),/text\/plain/);
+    assert.ok((await robots.text()).includes(origin+"/sitemap.xml"));
+    const sitemap = await fetch(origin+"/sitemap.xml");
+    assert.equal(sitemap.status,200);
+    const entries = await page.evaluate(xml=>{
+        const doc=new DOMParser().parseFromString(xml,"application/xml");
+        if(doc.querySelector("parsererror")) throw Error("Invalid sitemap");
+        return [...doc.querySelectorAll("loc")].map(node=>node.textContent);
+    },await sitemap.text());
+    assert.ok(entries.includes(origin+"/products/"+encoded));
+    assert.equal(new Set(entries).size,entries.length);
+    for (const entry of entries) {
+        const response=await fetch(entry,{redirect:"manual"});
+        assert.equal(response.status,200,entry);
+        assert.ok((await response.text()).includes('rel="canonical" href="'+entry+'"'),entry);
+    }
     const aliases = ["/offers","/gallery","/gallery/sample","/categories/"+encodeURIComponent(category.slug)];
     const shop = ["/","/catalog","/products/"+encoded,...shopPages.map(item=>item.path)];
     const privateRoutes = ["/enquiry","/account/profile","/account/orders","/account/orders/"+id,"/track/fixture",
@@ -58,7 +75,25 @@ try {
         assert.match(response.headers()["content-type"],/text\/html/,path);
         if (privateRoutes.includes(path)) assert.equal(response.headers()["x-robots-tag"],"noindex",path);
         if (missing) assert.match(await response.text(),/noindex/,path);
+        const markup = await response.text();
+        if (missing || privateRoutes.includes(path)) {
+            assert.doesNotMatch(markup,/data-public-preview|rel="canonical"|application\/ld\+json/);
+            assert.equal(await page.locator("head [data-public-preview],link[rel=canonical]").count(),0,path);
+        }
         if (shop.includes(path)) {
+            const initial = await page.evaluate(markup=>{
+                const doc=new DOMParser().parseFromString(markup,"text/html");
+                return {title:doc.title,desc:doc.querySelector('meta[name=description]').content,
+                    canonical:doc.querySelector('link[rel=canonical]').href,
+                    graph:JSON.parse(doc.querySelector("script[data-public-preview]").textContent)};
+            },markup);
+            assert.equal(await page.title(),initial.title,path);
+            assert.equal(await page.locator("main").count(),1,path);
+            assert.equal(await page.locator("h1").count(),1,path);
+            assert.equal(await page.locator("meta[name=description]").getAttribute("content"),initial.desc,path);
+            assert.equal(await page.locator('meta[property="og:url"]').getAttribute("content"),initial.canonical);
+            assert.equal(await page.locator('meta[name="twitter:title"]').getAttribute("content"),initial.title);
+            assert.deepEqual(JSON.parse(await page.locator("script[data-public-preview]").textContent()),initial.graph,path);
             assert.equal(await page.locator('link[rel="canonical"]').count(),1,path);
             assert.equal(await page.locator('meta[name="robots"][content*="noindex"]').count(),0,path);
         }
@@ -82,7 +117,18 @@ try {
     await page.locator(".print-card").first().waitFor();
     assert.equal(new URL(page.url()).searchParams.get("sort"),"newest");
     assert.deepEqual(errors,[]);
-    console.log("History and encoded filter round trip passed");
+    await page.locator("header select").first().selectOption("ur");
+    await page.locator('meta[property="og:locale"][content=ur_IN]').waitFor({state:"attached"});
+    assert.equal(await page.locator("html").getAttribute("dir"),"rtl");
+    assert.equal(await page.locator("link[hreflang]").count(),0);
+    await page.locator(".dock a[href='/account/profile']").click();
+    await page.locator('meta[name=robots][content=noindex]').waitFor({state:"attached"});
+    assert.equal(await page.locator("head [data-public-preview],link[rel=canonical]").count(),0);
+    await page.goBack();
+    await page.locator(".print-card").first().waitFor();
+    assert.equal(await page.locator('meta[property="og:url"]').getAttribute("content"),
+        origin+"/catalog?category="+encodeURIComponent(category.slug));
+    console.log("History, structured data, private navigation, locale and encoded filter round trip passed");
 } finally {
     await browser.close();
     server.close();

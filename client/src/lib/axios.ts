@@ -1,4 +1,5 @@
 import axios from "axios";
+import { offline, readTimeout, uploadTimeout, writeTimeout } from "./requestPolicy";
 
 import { checkApiResponse } from "./origins.js";
 
@@ -8,7 +9,7 @@ export const apiBase = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "
 export const apiClient = axios.create({
     baseURL: apiBase,
     withCredentials: true,
-    timeout: 120_000,
+    timeout: readTimeout,
 });
 
 apiClient.interceptors.response.use(checkApiResponse, error => {
@@ -23,12 +24,13 @@ export function setCsrfToken(token: string | null) {
 }
 
 apiClient.interceptors.request.use((config) => {
-    if (
-        typeof document === "undefined" ||
-        ["get", "head", "options"].includes(config.method?.toLowerCase() ?? "get")
-    ) {
-        return config;
+    if (offline()) throw Error("You’re offline. Reconnect and try again.");
+    const read = ["get", "head", "options"].includes(config.method?.toLowerCase() ?? "get");
+    if (config.timeout === readTimeout) {
+        if (config.data instanceof FormData || config.responseType === "blob") config.timeout = uploadTimeout;
+        else if (!read) config.timeout = writeTimeout;
     }
+    if (read || typeof document === "undefined") return config;
 
     if (config.data instanceof FormData) {
         const photo = config.url?.endsWith("/catalog/uploads");

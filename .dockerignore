@@ -1,11 +1,16 @@
 **
 !shared/
 !shared/print.d.ts
+!shared/*.mjs
+!shared/*.d.mts
 !client/
 !client/package*.json
 !client/tsconfig*.json
 !client/vite.config.ts
 !client/server.mjs
+!client/renderer.mjs
+!client/api/
+!client/api/render.mjs
 !client/index.html
 !client/src/
 !client/src/**

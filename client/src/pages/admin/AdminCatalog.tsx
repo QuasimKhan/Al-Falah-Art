@@ -1,3 +1,5 @@
+import { Notice } from "../../components/ui/Feedback";
+import { mayDiscard, useDraftGuard } from "../../components/admin/useDraftGuard";
 import { DesignPreview } from "../../components/catalog/DesignPreview";
 import { refreshViews } from "../../lib/refresh";
 import { useAdminList } from "../../components/admin/useAdminList";
@@ -6,7 +8,7 @@ import { rupeesToPaise } from "../../lib/paise.js";
 import { useSearchParams, Link } from "react-router-dom";
 import { formatRupees } from "../../lib/catalog";
 import { messageFor } from "../../lib/studio";
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type Ref } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Check, Layers3, Plus, Search } from "lucide-react";
 import { apiClient } from "../../lib/axios";
@@ -61,14 +63,71 @@ interface RecordItem {
 }
 
 const panelClass =
-    "rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-6";
+    "rounded-lg border border-border bg-white p-5 sm:p-6";
 const fieldClass =
-    "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+    "mt-1 w-full rounded-lg border border-border bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
+
+function CatalogPhotoInput({ inputRef, onSelect, required, kind }: {
+    inputRef?: Ref<HTMLInputElement>;
+    onSelect: (file: File | null) => void;
+    required?: boolean;
+    kind: "category" | "product";
+}) {
+    const id = useId();
+    const [error, setError] = useState("");
+    const category = kind === "category";
+    return (
+        <span className="block text-sm">
+            <label htmlFor={id}>
+                {category ? "Cover photo (optional)" : required ? "Product image" : "Replace product image (optional)"}
+            </label>
+            <input
+                id={id}
+                ref={inputRef}
+                className={fieldClass}
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                required={required}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? id + "-error " + id + "-hint" : id + "-hint"}
+                onChange={({ currentTarget }) => {
+                    const file = currentTarget.files?.[0] ?? null;
+                    const problem = !file ? "" :
+                        !file.size || !["image/png", "image/jpeg", "image/webp"].includes(file.type)
+                            ? "Choose a non-empty PNG, WebP or JPG."
+                            : file.size > 10 * 1024 * 1024 ? "Choose an image up to 10 MiB." : "";
+                    currentTarget.setCustomValidity(problem);
+                    setError(problem);
+                    // Keep a good preview until the replacement is valid.
+                    if (!problem) onSelect(file);
+                }}
+            />
+            {error && <span role="alert" id={id + "-error"} className="mt-1 block text-danger">{error}</span>}
+            <span id={id + "-hint"} className="mt-1 block text-xs text-muted-foreground">
+                {category
+                    ? "Use a 1200×800 px landscape image (3:2). Without a cover, the first product photo is shown."
+                    : "Use 1200×900 px (4:3) or 1000×1000 px (square)."}
+                {" "}PNG, WebP or JPG up to 10 MiB.
+            </span>
+        </span>
+    );
+}
 
 export function AdminCatalog() {
     const [params, setParams] = useSearchParams();
     const selected = params.get("tab") as Tab;
     const tab: Tab = Object.hasOwn(tabs, selected) ? selected : "products";
+    return <CatalogEditor key={tab} tab={tab} params={params} setParams={setParams} />;
+}
+
+function CatalogEditor({ tab, params, setParams }: {
+    tab: Tab; params: URLSearchParams; setParams: ReturnType<typeof useSearchParams>[1];
+}) {
+    const [creating, setCreating] = useState(false);
+    const [edited, setEdited] = useState(false);
+    const [setupChanged, setSetupChanged] = useState(false);
+    const dirty = creating || edited || setupChanged;
+    useDraftGuard(dirty);
     const [search, setSearch] = useState("");
     const [visibility, setVisibility] = useState("");
     const [categoryType, setCategoryType] = useState("General");
@@ -110,6 +169,7 @@ export function AdminCatalog() {
     const [newFieldLabel, setNewFieldLabel] = useState("");
     const [newFieldType, setNewFieldType] = useState<FormField["type"]>("text");
     const [newFieldRequired, setNewFieldRequired] = useState(false);
+    const fieldLabel = useRef<HTMLInputElement>(null);
     const [notice, setNotice] = useState("");
     const queryClient = useQueryClient();
     const categories = useQuery({
@@ -156,6 +216,7 @@ export function AdminCatalog() {
 
     const createCategory = async (event: FormEvent) => {
         event.preventDefault();
+        if (isUploadingCategoryImage || saveMutation.isPending) return;
         setNotice("");
         setIsUploadingCategoryImage(Boolean(categoryImageFile));
         try {
@@ -178,6 +239,7 @@ export function AdminCatalog() {
                     ...(imageUrl ? { imageUrl } : {}),
                 },
             });
+            setCreating(false);
             setCategoryName("");
             setCategoryImageFile(null);
             if (categoryImageInputRef.current)
@@ -197,6 +259,7 @@ export function AdminCatalog() {
     };
     const createProduct = async (event: FormEvent) => {
         event.preventDefault();
+        if (isUploadingProductImage || saveMutation.isPending) return;
         const pricingSlabs = parsePricingSlabs(createPricingSlabs);
         const weight = shippingWeight.trim()
             ? Number(shippingWeight)
@@ -252,6 +315,7 @@ export function AdminCatalog() {
                 { minQty: "100", maxQty: "", unitPriceRupees: "" },
             ]);
             if (addPanel.current) addPanel.current.open = false;
+            setCreating(false);
             setProductName("");
             setProductImageFile(null);
             setSizeLabel("");
@@ -349,6 +413,7 @@ export function AdminCatalog() {
                 { method: "put", path, body, base: baseline },
                 {
                     onSuccess: () => {
+                        setEdited(false);
                         setEditingId("");
                         setEditImageFile(null);
                         setRemoveEditCategoryImage(false);
@@ -382,31 +447,36 @@ export function AdminCatalog() {
             setNotice("That field already exists. Choose a different label.");
             return;
         }
+        setEdited(true);
         setEditFields((fields) => [
             ...fields,
             { key, label, type: newFieldType, required: newFieldRequired },
         ]);
         setNewFieldLabel("");
         setNewFieldRequired(false);
+        fieldLabel.current?.focus();
     };
 
     const recordList = list.data;
     const loading = list.isLoading;
     const listError = list.isError;
 
+    const pending = saveMutation.isPending || isUploadingEditImage || isUploadingCategoryImage || isUploadingProductImage;
     const managePrint =
         tab === "print" || tab === "stock" || tab === "templates";
     return (
-        <div className="admin-catalog mx-auto max-w-6xl space-y-5 text-[#29231f]">
+        <div className="admin-catalog mx-auto max-w-6xl space-y-5 text-foreground">
             {catalogSave.dialog}
             <h1>Catalog</h1>
+            {dirty && <p className="text-small text-warning" role="status">Unsaved changes · Save in the section you edited.</p>}
             <nav aria-label="Catalog sections" className="catalog-tabs">
                 {Object.entries(tabs).map(([key, label]) => (
                     <button
                         key={key}
+                        disabled={pending}
                         aria-current={tab === key ? "page" : undefined}
                         onClick={() => {
-                            if (key !== tab) {
+                            if (key !== tab && mayDiscard(dirty)) {
                                 setParams({ tab: key });
                                 setSearch("");
                                 setVisibility("");
@@ -420,16 +490,11 @@ export function AdminCatalog() {
                 ))}
             </nav>
             {managePrint ? (
-                <PrintManagement key={tab} section={tab} />
+                <PrintManagement key={tab} section={tab} onDraftChange={setSetupChanged} dirty={setupChanged} />
             ) : (
                 <>
                     {notice && (
-                        <p
-                            role="status"
-                            className="rounded-xl bg-[#f3eadc] px-4 py-3 text-sm text-[#5e4534]"
-                        >
-                            {notice}
-                        </p>
+                        <Notice error={saveMutation.isError || !/^(Saved|Changes saved|No changes)/.test(notice)}>{notice}</Notice>
                     )}
 
                     <details
@@ -452,6 +517,7 @@ export function AdminCatalog() {
                                     Print setup.
                                 </p>
                                 <form
+                                    onChangeCapture={() => setCreating(true)}
                                     onSubmit={createCategory}
                                     className="mt-4 grid gap-4 sm:grid-cols-2"
                                 >
@@ -485,26 +551,8 @@ export function AdminCatalog() {
                                             <option>Poster/Banner</option>
                                         </select>
                                     </label>
-                                    <label className="text-sm sm:col-span-2">
-                                        Cover photo (optional)
-                                        <input
-                                            ref={categoryImageInputRef}
-                                            className={fieldClass}
-                                            type="file"
-                                            accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp"
-                                            onChange={(event) =>
-                                                setCategoryImageFile(
-                                                    event.target.files?.[0] ??
-                                                        null,
-                                                )
-                                            }
-                                        />
-                                        <span className="mt-1 block text-xs text-[#766a5e]">
-                                            Recommended: 1200×800 px (3:2
-                                            landscape, PNG/WebP/JPG up to 10 MiB). If left
-                                            empty, the first product photo in
-                                            this category is shown.
-                                        </span>
+                                    <div className="text-sm sm:col-span-2">
+                                        <CatalogPhotoInput kind="category" inputRef={categoryImageInputRef} onSelect={setCategoryImageFile} />
                                         {categoryImageFile && (
                                             <ProductImageFilePreview
                                                 file={categoryImageFile}
@@ -512,13 +560,14 @@ export function AdminCatalog() {
                                                 className="mt-2 rounded-lg"
                                             />
                                         )}
-                                    </label>
+                                    </div>
                                     <button
                                         disabled={
                                             saveMutation.isPending ||
                                             isUploadingCategoryImage
                                         }
-                                        className="shrink-0 justify-self-start rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2"
+                                        data-dirty={creating}
+                                        className="save-bar shrink-0 justify-self-start rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2"
                                     >
                                         {isUploadingCategoryImage
                                             ? "Uploading photo…"
@@ -539,6 +588,7 @@ export function AdminCatalog() {
                                     </Link>
                                 )}
                                 <form
+                                    onChangeCapture={() => setCreating(true)}
                                     onSubmit={createProduct}
                                     className="mt-4 grid gap-4 sm:grid-cols-2"
                                 >
@@ -621,25 +671,8 @@ export function AdminCatalog() {
                                             }
                                         />
                                     </label>
-                                    <label className="text-sm">
-                                        Product image (PNG, WebP or JPG)
-                                        <input
-                                            ref={productImageInputRef}
-                                            className={fieldClass}
-                                            type="file"
-                                            accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp"
-                                            onChange={(event) =>
-                                                setProductImageFile(
-                                                    event.target.files?.[0] ??
-                                                        null,
-                                                )
-                                            }
-                                            required
-                                        />
-                                        <span className="mt-1 block text-xs text-[#766a5e]">
-                                            Recommended: 1200×900 px (4:3) or
-                                            1000×1000 px (square).
-                                        </span>
+                                    <div className="text-sm">
+                                        <CatalogPhotoInput kind="product" required inputRef={productImageInputRef} onSelect={setProductImageFile} />
                                         {productImageFile && (
                                             <ProductImageFilePreview
                                                 file={productImageFile}
@@ -647,7 +680,7 @@ export function AdminCatalog() {
                                                 className="mt-2 rounded-lg"
                                             />
                                         )}
-                                    </label>
+                                    </div>
                                     <label className="text-sm">
                                         Package weight per copy (grams)
                                         <input
@@ -666,18 +699,19 @@ export function AdminCatalog() {
                                     </label>
                                     <PricingSlabEditor
                                         rows={createPricingSlabs}
-                                        onChange={setCreatePricingSlabs}
+                                        onChange={next => { setCreating(true); setCreatePricingSlabs(next); }}
                                     />
                                     <button
                                         disabled={
                                             saveMutation.isPending ||
                                             isUploadingProductImage
                                         }
-                                        className="self-end rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+                                        data-dirty={creating}
+                                        className="save-bar self-end rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
                                     >
                                         {isUploadingProductImage
                                             ? "Uploading image…"
-                                            : "Save product"}
+                                            : saveMutation.isPending && creating ? "Saving…" : "Save product"}
                                     </button>
                                 </form>
                             </section>
@@ -692,12 +726,14 @@ export function AdminCatalog() {
                                 aria-label={"Search " + tab}
                                 placeholder={"Search " + tab}
                                 maxLength={100}
+                                disabled={edited}
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
                             />
                         </label>
                         <select
                             aria-label="Visibility"
+                            disabled={edited}
                             value={visibility}
                             onChange={(e) => setVisibility(e.target.value)}
                             className="px-3 border border-stone-300 bg-white rounded-lg"
@@ -709,7 +745,7 @@ export function AdminCatalog() {
                     </div>
                     <section className={panelClass}>
                         <div className="mb-4 flex items-center gap-2">
-                            <Layers3 className="h-5 w-5 text-[#7c2638]" />
+                            <Layers3 className="h-5 w-5 text-primary" />
                             <h2 className="font-serif text-xl">
                                 {recordList.length}{" "}
                                 {recordList.length === 1
@@ -722,7 +758,7 @@ export function AdminCatalog() {
                         {loading ? (
                             <p
                                 role="status"
-                                className="py-6 text-sm text-[#766a5e]"
+                                className="py-6 text-sm text-muted-foreground"
                             >
                                 Loading content…
                             </p>
@@ -734,7 +770,7 @@ export function AdminCatalog() {
                                 Saved content could not be loaded.
                             </p>
                         ) : recordList.length ? (
-                            <div className="divide-y divide-[#eee6dc]">
+                            <div className="divide-y divide-muted">
                                 {recordList.map((item) => {
                                     const name = item.name || "Untitled";
                                     const id = item._id;
@@ -770,14 +806,14 @@ export function AdminCatalog() {
                                                                 {name}
                                                             </h3>
                                                             <span
-                                                                className={`rounded-full px-2 py-0.5 text-[11px] ${item.isActive ? "bg-[#e4f0e5] text-[#366340]" : "bg-[#eee9e2] text-[#766a5e]"}`}
+                                                                className={`rounded-full px-2 py-0.5 text-[11px] ${item.isActive ? "bg-success-surface text-success" : "bg-muted text-muted-foreground"}`}
                                                             >
                                                                 {item.isActive
                                                                     ? "Visible"
                                                                     : "Hidden"}
                                                             </span>
                                                         </div>
-                                                        <p className="mt-1 text-xs text-stone-600">
+                                                        <p className="mt-1 text-xs text-muted-foreground">
                                                             {[
                                                                 category?.name,
                                                                 item.sizeLabel,
@@ -817,7 +853,7 @@ export function AdminCatalog() {
                                                 <div className="flex flex-wrap gap-2 self-start sm:self-auto">
                                                     {tab === "products" && (
                                                         <Link
-                                                            className="inline-flex items-center min-h-11 rounded-lg bg-[#f7efe9] px-3 text-xs font-semibold text-[#712437]"
+                                                            className="inline-flex items-center min-h-11 rounded-lg bg-secondary px-3 text-xs font-semibold text-primary"
                                                             to={
                                                                 "/admin/catalog?tab=print&product=" +
                                                                 id
@@ -827,16 +863,13 @@ export function AdminCatalog() {
                                                         </Link>
                                                     )}
                                                     <button
-                                                        onClick={() =>
-                                                            editingId === id
-                                                                ? setEditingId(
-                                                                      "",
-                                                                  )
-                                                                : beginEdit(
-                                                                      item,
-                                                                  )
-                                                        }
-                                                        className="rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42] hover:bg-[#f7f1e8]"
+                                                        onClick={() => {
+                                                            if (pending || !mayDiscard(edited)) return;
+                                                            setEdited(false);
+                                                            if (editingId === id) setEditingId("");
+                                                            else beginEdit(item);
+                                                        }}
+                                                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-secondary"
                                                     >
                                                         {editingId === id
                                                             ? "Close"
@@ -872,7 +905,7 @@ export function AdminCatalog() {
                                                                 },
                                                             );
                                                         }}
-                                                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42] hover:bg-[#f7f1e8]"
+                                                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-secondary"
                                                     >
                                                         {item.isActive ? (
                                                             <Archive className="h-3.5 w-3.5" />
@@ -885,10 +918,12 @@ export function AdminCatalog() {
                                             </div>
                                             {editingId === id && (
                                                 <form
+                                                    onChangeCapture={() => setEdited(true)}
                                                     onSubmit={(event) =>
                                                         saveExisting(event, id)
                                                     }
-                                                    className="mt-4 grid gap-3 rounded-xl bg-[#f7f2e9] p-4 sm:grid-cols-2"
+                                                    aria-busy={saveMutation.isPending || isUploadingEditImage}
+                                                    className="mt-4 grid gap-3 rounded-lg bg-secondary p-4 sm:grid-cols-2"
                                                 >
                                                     <label className="text-sm">
                                                         {tab === "products"
@@ -949,40 +984,10 @@ export function AdminCatalog() {
                                                     )}
                                                     {tab === "categories" && (
                                                         <div className="text-sm sm:col-span-2">
-                                                            <label>
-                                                                Choose or replace cover photo (optional)
-                                                            <input
-                                                                key={`${editingId}-category-image`}
-                                                                    className={
-                                                                        fieldClass
-                                                                    }
-                                                                    type="file"
-                                                                    accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp"
-                                                                    onChange={(
-                                                                        event,
-                                                                    ) => {
-                                                                        setEditImageFile(
-                                                                            event
-                                                                                .target
-                                                                                .files?.[0] ??
-                                                                                null,
-                                                                        );
-                                                                        setRemoveEditCategoryImage(
-                                                                            false,
-                                                                        );
-                                                                    }}
-                                                                />
-                                                            </label>
-                                                            <span className="mt-1 block text-xs text-[#766a5e]">
-                                                                Recommended:
-                                                                1200×800 px (3:2
-                                                                landscape, PNG/WebP/JPG up to 10 MiB).
-                                                                If empty, the
-                                                                first product
-                                                                photo in this
-                                                                category is
-                                                                shown.
-                                                            </span>
+                                                            <CatalogPhotoInput kind="category" key={editingId} onSelect={file => {
+                                                                setEditImageFile(file);
+                                                                setRemoveEditCategoryImage(false);
+                                                            }} />
                                                             {editImageFile ? (
                                                                 <ProductImageFilePreview
                                                                     file={
@@ -997,12 +1002,11 @@ export function AdminCatalog() {
                                                                     <DesignPreview src={item.imageUrl} name={name + " cover"} className="w-48 max-w-full aspect-[3/2]" />
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() =>
-                                                                            setRemoveEditCategoryImage(
-                                                                                true,
-                                                                            )
-                                                                        }
-                                                                        className="text-xs font-medium text-[#7c2638] underline"
+                                                                        onClick={() => {
+                                                                            setEdited(true);
+                                                                            setRemoveEditCategoryImage(true);
+                                                                        }}
+                                                                        className="text-xs font-medium text-primary underline"
                                                                     >
                                                                         Remove
                                                                         cover
@@ -1020,36 +1024,10 @@ export function AdminCatalog() {
                                                         </div>
                                                     )}
                                                     {tab === "products" && (
-                                                        <label className="text-sm">
-                                                            Product image (PNG,
-                                                            WebP or JPG)
-                                                            <input
-                                                                key={`${editingId}-product-image`}
-                                                                className={
-                                                                    fieldClass
-                                                                }
-                                                                type="file"
-                                                                accept=".jpg,.jpeg,.png,image/jpeg,image/png,image/webp"
-                                                                onChange={(
-                                                                    event,
-                                                                ) =>
-                                                                    setEditImageFile(
-                                                                        event
-                                                                            .target
-                                                                            .files?.[0] ??
-                                                                            null,
-                                                                    )
-                                                                }
-                                                            />
-                                                            <span className="mt-1 block text-xs text-[#766a5e]">
-                                                                Recommended:
-                                                                1200×900 px
-                                                                (4:3) or
-                                                                1000×1000 px
-                                                                (square).
-                                                            </span>
+                                                        <div className="text-sm">
+                                                            <CatalogPhotoInput kind="product" key={editingId} onSelect={setEditImageFile} />
                                                             {editImageFile && (
-                                                                <span className="mt-1 block text-xs text-[#766a5e]">
+                                                                <span className="mt-1 block text-xs text-muted-foreground">
                                                                     Selected:{" "}
                                                                     {
                                                                         editImageFile.name
@@ -1073,20 +1051,18 @@ export function AdminCatalog() {
                                                                         alt={
                                                                             name
                                                                         }
-                                                                        className="mt-2 block h-auto max-h-80 w-auto max-w-full rounded-lg border border-[#e5dace] bg-[#eee5d9] object-contain"
+                                                                        className="mt-2 block h-auto max-h-80 w-auto max-w-full rounded-lg border border-border bg-muted object-contain"
                                                                     />
                                                                 )
                                                             )}
-                                                        </label>
+                                                        </div>
                                                     )}
                                                     {tab === "products" && (
                                                         <PricingSlabEditor
                                                             rows={
                                                                 editPricingSlabs
                                                             }
-                                                            onChange={
-                                                                setEditPricingSlabs
-                                                            }
+                                                            onChange={next => { setEdited(true); setEditPricingSlabs(next); }}
                                                         />
                                                     )}
                                                     {tab === "products" && (
@@ -1127,11 +1103,14 @@ export function AdminCatalog() {
                                                                 Custom order
                                                                 fields
                                                             </p>
-                                                            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                                                            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                                                <label>Field label
                                                                 <input
                                                                     className={
                                                                         fieldClass
                                                                     }
+                                                                    ref={fieldLabel}
+                                                                    aria-label={`Field label · ${editName}`}
                                                                     value={
                                                                         newFieldLabel
                                                                     }
@@ -1146,10 +1125,13 @@ export function AdminCatalog() {
                                                                     }
                                                                     placeholder="Field label, e.g. Event date"
                                                                 />
+                                                                </label>
+                                                                <label>Field type
                                                                 <select
                                                                     className={
                                                                         fieldClass
                                                                     }
+                                                                    aria-label={`Field type · ${editName}`}
                                                                     value={
                                                                         newFieldType
                                                                     }
@@ -1183,7 +1165,7 @@ export function AdminCatalog() {
                                                                     <option value="checkbox">
                                                                         Yes / no
                                                                     </option>
-                                                                </select>
+                                                                </select></label>
                                                                 <label className="flex shrink-0 items-center gap-2 text-sm">
                                                                     <input
                                                                         type="checkbox"
@@ -1207,7 +1189,7 @@ export function AdminCatalog() {
                                                                     onClick={
                                                                         addFormField
                                                                     }
-                                                                    className="shrink-0 rounded-lg border border-[#cbbbaa] px-3 py-2 text-sm font-medium"
+                                                                    className="shrink-0 rounded-lg border border-border px-3 py-2 text-sm font-medium"
                                                                 >
                                                                     Add field
                                                                 </button>
@@ -1238,7 +1220,7 @@ export function AdminCatalog() {
                                                                                               .label
                                                                                               .ur ||
                                                                                           field.key}{" "}
-                                                                                    <span className="text-xs text-[#8a7d70]">
+                                                                                    <span className="text-xs text-muted-foreground">
                                                                                         ·{" "}
                                                                                         {
                                                                                             field.type
@@ -1250,22 +1232,12 @@ export function AdminCatalog() {
                                                                                 </span>
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() =>
-                                                                                        setEditFields(
-                                                                                            (
-                                                                                                fields,
-                                                                                            ) =>
-                                                                                                fields.filter(
-                                                                                                    (
-                                                                                                        _,
-                                                                                                        fieldIndex,
-                                                                                                    ) =>
-                                                                                                        fieldIndex !==
-                                                                                                        index,
-                                                                                                ),
-                                                                                        )
-                                                                                    }
-                                                                                    className="text-xs text-[#7c2638]"
+                                                                                    onClick={() => {
+                                                                                        fieldLabel.current?.focus();
+                                                                                        setEdited(true);
+                                                                                        setEditFields(fields => fields.filter((_, row) => row !== index));
+                                                                                    }}
+                                                                                    className="text-xs text-primary"
                                                                                 >
                                                                                     Remove
                                                                                 </button>
@@ -1274,7 +1246,7 @@ export function AdminCatalog() {
                                                                     )}
                                                                 </ul>
                                                             )}
-                                                            <p className="mt-2 text-xs text-[#8a7d70]">
+                                                            <p className="mt-2 text-xs text-muted-foreground">
                                                                 These fields
                                                                 appear on the
                                                                 category’s
@@ -1288,11 +1260,13 @@ export function AdminCatalog() {
                                                             saveMutation.isPending ||
                                                             isUploadingEditImage
                                                         }
-                                                        className="rounded-lg bg-[#7c2638] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 sm:justify-self-start"
+                                                        aria-busy={pending}
+                                                        data-dirty={edited}
+                                                        className="save-bar rounded-md bg-primary px-4 py-3 text-sm font-semibold text-white sm:col-span-2 sm:justify-self-start"
                                                     >
                                                         {isUploadingEditImage
                                                             ? "Uploading image…"
-                                                            : "Save changes"}
+                                                            : saveMutation.isPending ? "Saving…" : "Save changes"}
                                                     </button>
                                                 </form>
                                             )}
@@ -1301,11 +1275,11 @@ export function AdminCatalog() {
                                 })}
                             </div>
                         ) : (
-                            <div className="rounded-xl border border-dashed border-[#d5c7b8] px-5 py-10 text-center">
+                            <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
                                 <p className="font-serif text-lg">
                                     No matching {tab}
                                 </p>
-                                <p className="mt-1 text-sm text-[#766a5e]">
+                                <p className="mt-1 text-sm text-muted-foreground">
                                     {search || visibility
                                         ? "Clear your filters or try another name."
                                         : "Use the add button above to get started."}

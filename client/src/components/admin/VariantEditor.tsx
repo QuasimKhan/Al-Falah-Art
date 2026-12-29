@@ -5,7 +5,7 @@ import { rupeesToPaise } from "../../lib/paise.js";
 import { changeInheritance, editLabel, hasLabel, labelText } from "./questionLabels";
 import { useCatalogSave } from "./useCatalogSave";
 import { ProductImage } from "../catalog/ProductImage";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { PrintVariant, CustomSizing } from "../../../../shared/print";
 import type { CatalogFormField } from "../../lib/catalog";
 import { apiClient } from "../../lib/axios";
@@ -45,7 +45,7 @@ function productPhotos(product: Setup) {
     return product.gallery?.length ? product.gallery : product.imageUrl ? [product.imageUrl] : [];
 }
 
-export function VariantEditor({ product, refresh }: { product: Setup; refresh: () => Promise<unknown> }) {
+export function VariantEditor({ product, refresh, onDraftChange }: { onDraftChange: (value: boolean) => void; product: Setup; refresh: () => Promise<unknown> }) {
     const catalogSave = useCatalogSave();
     const [baseline, setBaseline] = useState(product);
     const [rows, set] = useState(product.variants ?? []);
@@ -53,6 +53,15 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
     const [photos, setPhotos] = useState(() => productPhotos(product));
     const [rules, configure] = useState(product.customSizing);
     const [fields, setFields] = useState(product.formSchema);
+    const questions = useRef<HTMLDetailsElement>(null);
+    function focusQuestion(index: number) {
+        requestAnimationFrame(() => {
+            const group = questions.current;
+            const target = group?.querySelectorAll<HTMLInputElement>("fieldset input[lang=en]")[index]
+                ?? group?.querySelector<HTMLButtonElement>("[data-add-question]");
+            target?.focus();
+        });
+    }
     const [busy, wait] = useState(false);
     const [note, notice] = useState("");
     const patch = (id: string, p: Partial<PrintVariant>) =>
@@ -94,6 +103,10 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
             <summary className="cursor-pointer py-2 font-medium">Photos, sizes, prices and questions</summary>
             {catalogSave.dialog}
             <form
+                onChangeCapture={() => onDraftChange(true)}
+                onClickCapture={event => {
+                    if ((event.target as Element).closest('button[type="button"]')) onDraftChange(true);
+                }}
                 className="setup-form space-y-4"
                 onInvalidCapture={(event) => {
                     const group = (event.target as HTMLElement).closest("details");
@@ -139,6 +152,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                             estimatedDays: days === "" ? null : Number(days),
                             formSchema: fields ?? null,
                         });
+                        onDraftChange(false);
                         setBaseline(record);
                         set(record.variants ?? []);
                         setPhotos(productPhotos(record));
@@ -221,7 +235,7 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                         ))}
                     </div>
                 </details>
-                <details className="option-group">
+                <details className="option-group" ref={questions}>
                     <summary>Questions for customers</summary>
                     <label>
                         Customer questions
@@ -273,9 +287,12 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                             </label>
                             <button
                                 type="button"
-                                onClick={() =>
-                                    confirm("Remove question?") && setFields(fields.filter((_, j) => i !== j))
-                                }
+                                aria-label={`Remove question ${i + 1}`}
+                                onClick={() => {
+                                    if (!confirm("Remove question?")) return;
+                                    setFields(fields.filter((_, j) => i !== j));
+                                    focusQuestion(Math.min(i, fields.length - 2));
+                                }}
                             >
                                 Remove
                             </button>
@@ -284,7 +301,9 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                     {fields && (
                         <button
                             type="button"
-                            onClick={() =>
+                            data-add-question
+                            onClick={() => {
+                                focusQuestion(fields.length);
                                 setFields([
                                     ...fields,
                                     {
@@ -293,8 +312,8 @@ export function VariantEditor({ product, refresh }: { product: Setup; refresh: (
                                         type: "text",
                                         direction: "auto",
                                     },
-                                ])
-                            }
+                                ]);
+                            }}
                         >
                             + Add question
                         </button>

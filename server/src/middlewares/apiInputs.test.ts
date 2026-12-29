@@ -48,7 +48,7 @@ test('reject malformed route inputs before business handlers and keep private re
         for (const [family, , path] of fixtures) await check(family + path, 404);
         for (const path of [
             'auth/google?returnTo=a&returnTo=b', 'auth/google/callback?state=a&state=b', 'payments/verify?id=x',
-            'customers/me?fields=*', 'notifications?limit=99', 'mail/status?id=1', 'enquiries/admin?sort=x',
+            'customers/me?fields=*', 'notifications?limit=99', 'mail/status?id=1', 'mail/status?page=0', 'mail/status?campaignPage=1&campaignPage=2', 'enquiries/admin?sort=x',
             'orders/me?page=2', 'admin/metrics?month=2026-13', 'admin/inventory?history=maybe',
             'records/export?from=2026-02-29', 'records/export?from=2026-03-02&to=2026-03-01',
             'records/export?scope=all&state=PRINTING', 'records/export?scope=enquiries&state=PRINTING',
@@ -58,7 +58,7 @@ test('reject malformed route inputs before business handlers and keep private re
             'catalog/recent?ids=abc', 'catalog/products?cursor=invalid', 'catalog/products?cursor=' + cursor,
             'catalog/products?limit=51', 'catalog/products?sort=newest&cursor=' + encodeProductCursor({ key: 'no date', id }),
         ]) await check(path, 400);
-        for (const path of ['orders/' + id, 'orders/' + id + '/attachments/5/url', 'auth/google/callback?state=a&scope=profile&code=test',
+        for (const path of ['mail/status?page=2&campaignPage=1', 'orders/' + id, 'orders/' + id + '/attachments/5/url', 'auth/google/callback?state=a&scope=profile&code=test',
             'catalog/products?search=&category=&limit=24', 'catalog/products?sort=name_desc&cursor=' + cursor,
             'records/export?scope=enquiries&state=Under+Review&preview=1',
             'records/export?scope=orders&q=A%2BB&state=PRINTING,QUALITY_CHECK',

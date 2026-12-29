@@ -21,6 +21,7 @@ COPY --from=build /app/renderer.mjs ./renderer.mjs
 COPY --from=build /app/api/render.mjs ./api/render.mjs
 COPY --from=build /app/src/lib/routePolicy.js ./src/lib/routePolicy.js
 COPY --from=build /app/src/lib/ssrDocument.js ./src/lib/ssrDocument.js
+COPY --from=build /app/src/lib/pageHead.js /app/src/lib/sitemap.js /app/src/lib/catalogPresentation.js ./src/lib/
 COPY --from=build /app/src/lib/origins.js ./src/lib/origins.js
 COPY --from=build /app/dist ./dist
 EXPOSE 4173

@@ -1,3 +1,5 @@
+import { permanentFailure } from "./refresh";
+import { retryRead } from "./requestPolicy";
 import type { CatalogCategory, CatalogProduct, CatalogPage } from "../../../shared/print";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -12,17 +14,16 @@ export interface AppInitialData {
 export function createAppQueryClient(initial?: AppInitialData) {
     const client = new QueryClient({
         defaultOptions: {
+            // Let the request guard reject disconnected writes right away. A paused
+            // mutation would otherwise retain the dialog and replay on reconnect.
+            mutations: { networkMode: "always", retry: false },
             queries: {
+                networkMode: "always",
+                refetchOnReconnect: query => !permanentFailure(query.state.error),
                 staleTime: 60_000,
                 gcTime: typeof window === "undefined" ? Infinity : 5 * 60_000,
                 refetchOnWindowFocus: false,
-                retry: (failureCount, error) => {
-                    const status = (error as { response?: { status?: number } })?.response?.status;
-                    if (status && [400, 401, 403, 404, 409, 429].includes(status)) {
-                        return false;
-                    }
-                    return failureCount < 2;
-                },
+                retry: retryRead,
             },
         },
     });

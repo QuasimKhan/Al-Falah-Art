@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { scrollBehavior } from "../../lib/motion";
 import { useLanguage, useWords } from "../../lib/studio";
@@ -19,15 +19,16 @@ export function CardPhotoSlider({ photos, alt, illustration }: { photos: string[
     const track = useRef<HTMLDivElement>(null);
     const dots = useRef<HTMLDivElement>(null);
     const active = useRef(index);
+    const alignedWidth = useRef(0);
     const count = photos.length;
-    useEffect(() => {
-        active.current = index;
+    useLayoutEffect(() => {
         center(dots.current, index);
     }, [index]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         const rail = track.current;
         if (!rail) return;
         const realign = () => {
+            alignedWidth.current = rail.clientWidth;
             center(rail, active.current);
             center(dots.current, active.current);
         };
@@ -39,15 +40,19 @@ export function CardPhotoSlider({ photos, alt, illustration }: { photos: string[
 
     function select(next: number) {
         const target = (next + count) % count;
+        active.current = target;
         setIndex(target);
         center(track.current, target, scrollBehavior());
     }
     function sync() {
         const rail = track.current;
-        if (!rail?.clientWidth) return;
+        // The old scroll offset can fire at the new width before ResizeObserver
+        // realigns the rail. It doesn't represent a new choice.
+        if (!rail?.clientWidth || rail.clientWidth !== alignedWidth.current) return;
         const left = rail.getBoundingClientRect().left;
         const distances = Array.from(rail.children, item => Math.abs(item.getBoundingClientRect().left - left));
-        setIndex(distances.indexOf(Math.min(...distances)));
+        active.current = distances.indexOf(Math.min(...distances));
+        setIndex(active.current);
     }
     const position = (n: number) => t(`Photo ${n} of ${count}`, `${count} में से फ़ोटो ${n}`, `${count} میں سے تصویر ${n}`);
     return (
@@ -80,7 +85,17 @@ export function CardPhotoSlider({ photos, alt, illustration }: { photos: string[
                 aria-label={t("Next photo", "अगली फ़ोटो", "اگلی تصویر")}>
                 <ChevronRight size={16} className="rtl:rotate-180" />
             </button>
-            <div className="card-dots" ref={dots}>
+            <div className="card-dots" ref={dots} onKeyDown={event => {
+                if (event.altKey || event.metaKey || event.ctrlKey) return;
+                const current = Array.from(event.currentTarget.children).indexOf(event.target as Element);
+                const next = event.key === "Home" ? 0 : event.key === "End" ? count - 1 :
+                    event.key === "ArrowLeft" ? current + (rtl ? 1 : -1) :
+                    event.key === "ArrowRight" ? current + (rtl ? -1 : 1) : null;
+                if (next === null) return;
+                event.preventDefault();
+                select(next);
+                dots.current?.querySelectorAll("button")[(next + count) % count]?.focus({ preventScroll: true });
+            }}>
                 {photos.map((src, i) => (
                     <button type="button" key={src} aria-label={position(i + 1)} aria-current={i === index || undefined}
                         onClick={() => select(i)}>

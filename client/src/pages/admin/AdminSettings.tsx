@@ -1,3 +1,4 @@
+import { mayDiscard, useDraftGuard } from "../../components/admin/useDraftGuard";
 import { refreshViews } from "../../lib/refresh";
 import { useAdminList } from "../../components/admin/useAdminList";
 import { rupeesToPaise } from "../../lib/paise.js";
@@ -80,7 +81,7 @@ function couponStatus(coupon: CouponData) {
 }
 
 const inputClass =
-    "mt-1 w-full rounded-lg border border-[#d8cbbd] bg-white px-3 py-2.5 text-sm outline-none focus:border-[#8d3a4c] focus:ring-2 focus:ring-[#8d3a4c]/10";
+    "mt-1 w-full rounded-lg border border-border bg-white px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10";
 // Keep shop schedules in IST even when staff use a device in another time zone.
 const indiaTime = (date: Date) => new Date(date.getTime() + 330 * 60_000).toISOString().slice(0, 16);
 const today = () => indiaTime(new Date()).slice(0, 10);
@@ -97,6 +98,8 @@ export function AdminSettings() {
     const couponsQuery = useAdminList<CouponData>("admin-coupons", "/v1/admin/coupons");
     const [original, setOriginal] = useState<SiteSettingsData | null>(null);
     const [draft, setSettings] = useState<SiteSettingsData | null>(null);
+    const [couponDirty, setCouponDirty] = useState(false);
+    useDraftGuard(Boolean(draft) || couponDirty);
     const [editing, setEditing] = useState<CouponData>();
     const [couponCode, setCouponCode] = useState("");
     const [couponType, setCouponType] = useState<"percentage" | "fixed">("percentage");
@@ -108,6 +111,7 @@ export function AdminSettings() {
     const [couponUntil, setCouponUntil] = useState(`${today().slice(0, 4)}-12-31`);
     const changingCoupon = useRef(false);
     const [notice, setNotice] = useState("");
+    const deliveryLimit = useRef<HTMLInputElement>(null);
 
     const [uploading, setUploading] = useState<"logo" | "portrait" | "hero" | null>(null);
     const [uploadMessage, setUploadMessage] = useState("");
@@ -207,7 +211,9 @@ export function AdminSettings() {
         });
     };
 
-    const editCoupon = (coupon?: CouponData) => {
+    const editCoupon = (coupon?: CouponData, saved = false) => {
+        if (!saved && !mayDiscard(couponDirty)) return;
+        setCouponDirty(false);
         if (coupon) setNotice("");
         setEditing(coupon);
         setCouponType(coupon?.discountType ?? "percentage");
@@ -263,7 +269,7 @@ export function AdminSettings() {
         mutation.mutate(editing
             ? { method: "put", path: "/v1/admin/coupons/" + editing._id, coupon: editing, body }
             : { method: "post", path: "/v1/admin/coupons", body },
-            { onSuccess: () => editCoupon() });
+            { onSuccess: () => editCoupon(undefined, true) });
     };
 
     const updateSettings = (patch: Partial<SiteSettingsData>) => {
@@ -306,31 +312,31 @@ export function AdminSettings() {
         settings && updateSettings({ offerBanner: { ...settings.offerBanner, ...patch } });
 
     if (settingsQuery.isLoading)
-        return <p className="py-16 text-center text-[#766a5e]">Loading shop settings…</p>;
+        return <p className="py-16 text-center text-muted-foreground">Loading shop settings…</p>;
     if (!settings)
         return (
-            <div className="rounded-2xl border border-[#e5dace] bg-white p-8 text-center">
+            <div className="rounded-lg border border-border bg-white p-8 text-center">
                 <p className="font-serif text-2xl">Settings unavailable</p>
-                <p className="mt-2 text-sm text-[#766a5e]">Reload this page to try again.</p>
+                <p className="mt-2 text-sm text-muted-foreground">Reload this page to try again.</p>
             </div>
         );
 
     return (
-        <div className="mx-auto max-w-5xl space-y-6 text-[#29231f]">
+        <div className="mx-auto max-w-5xl space-y-6 text-foreground">
             {catalogSave.dialog}
             <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c624a]">
+                <p className="text-xs font-semibold uppercase tracking-[0.22em] text-warning">
                     Shop website
                 </p>
                 <h1 className="mt-1 font-serif text-3xl sm:text-4xl">Shop settings</h1>
-                <p className="mt-2 text-sm text-[#766a5e]">
+                <p className="mt-2 text-sm text-muted-foreground">
                     Edit your storefront and checkout. All schedules use Indian Standard Time.
                 </p>
             </div>
             {(notice || uploadMessage) && (
                 <p
                     role="status"
-                    className="sticky top-16 z-20 flex items-center justify-between gap-2 rounded-xl bg-[#f3eadc] ps-4 text-sm text-[#5e4534] shadow-sm"
+                    className="sticky top-16 z-(--layer-sticky) flex items-center justify-between gap-2 rounded-xl bg-secondary ps-4 text-sm text-muted-foreground shadow-sm"
                 >
                     <span className="py-2">{notice || uploadMessage}</span>
                     <button
@@ -356,7 +362,7 @@ export function AdminSettings() {
                 <fieldset disabled={mutation.isPending} className="min-w-0 space-y-5">
                     <details className="settings-group">
                         <summary>Shop details & About us</summary>
-                        <section className="rounded-2xl border bg-white p-5 grid gap-4 sm:grid-cols-2">
+                        <section className="rounded-lg border bg-white p-5 grid gap-4 sm:grid-cols-2">
                             {(
                                 [
                                     ["shopName", "Shop name"],
@@ -414,7 +420,7 @@ export function AdminSettings() {
                             )}
                             <fieldset className="sm:col-span-2 border-y py-5 min-w-0">
                                 <legend className="font-serif text-xl font-semibold">About us & team</legend>
-                                <p className="mb-4 text-sm text-stone-600">
+                                <p className="mb-4 text-sm text-muted-foreground">
                                     These details are public. Leave any field blank to hide it. The owner’s
                                     name also appears on receipts and emails.
                                 </p>
@@ -499,7 +505,7 @@ export function AdminSettings() {
                                                 if (file) void uploadShopImage(file, "portrait");
                                             }}
                                         />
-                                        <span className="text-xs text-stone-600">
+                                        <span className="text-xs text-muted-foreground">
                                             Choose a clear portrait up to 10 MiB. Enter a manager name for a manager’s photo.
                                             Leave it blank for the sole owner’s portrait.
                                         </span>
@@ -532,9 +538,9 @@ export function AdminSettings() {
                     </details>
                     <details className="settings-group">
                         <summary>Homepage & announcement</summary>
-                        <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7">
+                        <section className="rounded-lg border border-border bg-white p-5 sm:p-7">
                             <div className="mb-5 flex items-center gap-2">
-                                <Settings2 className="h-5 w-5 text-[#7c2638]" />
+                                <Settings2 className="h-5 w-5 text-primary" />
                                 <h2 className="font-serif text-xl">Homepage</h2>
                             </div>
                             <div className="grid gap-4 sm:grid-cols-2">
@@ -593,11 +599,11 @@ export function AdminSettings() {
                                 )}
                             </div>
                         </section>
-                        <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7">
+                        <section className="rounded-lg border border-border bg-white p-5 sm:p-7">
                             <div className="mb-4 flex items-center justify-between gap-3">
                                 <div>
                                     <h2 className="font-serif text-xl">Announcement banner</h2>
-                                    <p className="mt-1 text-xs text-[#766a5e]">
+                                    <p className="mt-1 text-xs text-muted-foreground">
                                         Turn the announcement strip on or off.
                                     </p>
                                 </div>
@@ -608,7 +614,7 @@ export function AdminSettings() {
                                         onChange={(event) =>
                                             updateBanner({ isEnabled: event.target.checked })
                                         }
-                                        className="h-4 w-4 accent-[#7c2638]"
+                                        className="h-4 w-4 accent-primary"
                                     />
                                     Enabled
                                 </label>
@@ -661,8 +667,10 @@ export function AdminSettings() {
                         </section>
                     </details>
                     <details className="settings-group">
-                        <summary>Payments, delivery & processing time</summary>
-                        <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7">
+                        <summary>Payments, delivery & processing time
+                            {invalidLimits && <span className="ms-2 text-destructive">Check delivery limits</span>}
+                        </summary>
+                        <section className="rounded-lg border border-border bg-white p-5 sm:p-7">
                             <h2 className="font-serif text-xl">Payment & delivery defaults</h2>
                             <div className="mt-4 grid gap-4 sm:grid-cols-2">
                                 {(["processingDays", "deliveryDays"] as const).map((key) => (
@@ -763,10 +771,11 @@ export function AdminSettings() {
                                 </label>
                                 <label className="text-sm">
                                     Maximum delivery charge (₹, optional)
-                                    {invalidLimits && <span role="alert" className="block text-red-800">
+                                    {invalidLimits && <span id="limit-error" role="alert" className="block text-destructive">
                                         The maximum must be at least the minimum delivery charge.
                                     </span>}
-                                    <input aria-invalid={invalidLimits}
+                                    <input ref={deliveryLimit} aria-invalid={invalidLimits}
+                                        aria-describedby={invalidLimits ? "limit-error" : undefined}
                                         className={inputClass}
                                         type="number"
                                         min="0"
@@ -826,31 +835,43 @@ export function AdminSettings() {
                             ))}
                         </div>
                     </details>
+                    {invalidLimits && (
+                        <button type="button" className="text-destructive underline" onClick={() => {
+                            const input = deliveryLimit.current;
+                            const group = input?.closest("details");
+                            if (group) group.open = true;
+                            input?.focus();
+                        }}>
+                            Fix the maximum delivery charge to save
+                        </button>
+                    )}
                     <button
                         disabled={mutation.isPending || !!uploading || invalidLimits}
-                        className="inline-flex h-11 items-center gap-2 rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white hover:bg-[#64202f] disabled:opacity-60"
+                        data-dirty={Boolean(draft)}
+                        className="save-bar inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-6 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-60"
                     >
                         <Save className="h-4 w-4" />
-                        Save website settings
+                        {mutation.isPending && draft ? "Saving…" : "Save website settings"}
                     </button>
                 </fieldset>
             </form>
             <details className="settings-group">
                 <summary>Checkout coupons</summary>
-                <section className="rounded-2xl border border-[#e5dace] bg-white p-5 shadow-sm sm:p-7">
+                <section className="rounded-lg border border-border bg-white p-5 sm:p-7">
                     <div className="mb-5 flex items-center gap-2">
-                        <BadgePercent className="h-5 w-5 text-[#7c2638]" />
+                        <BadgePercent className="h-5 w-5 text-primary" />
                         <div>
                             <h2 className="font-serif text-xl">Coupon codes</h2>
-                            <p className="mt-1 text-xs text-[#766a5e]">
+                            <p className="mt-1 text-xs text-muted-foreground">
                                 Save the form to publish coupon edits. Activation changes take effect immediately.
                                 Expired and inactive codes are omitted from the storefront.
                             </p>
                         </div>
                     </div>
                     <form
+                        onChangeCapture={() => setCouponDirty(true)}
                         onSubmit={createCoupon}
-                        className="grid gap-4 rounded-xl bg-[#f7f2e9] p-4 sm:grid-cols-2 lg:grid-cols-3"
+                        className="grid gap-4 rounded-xl bg-secondary p-4 sm:grid-cols-2 lg:grid-cols-3"
                     >
                         <label className="text-sm">
                             Code
@@ -966,7 +987,7 @@ export function AdminSettings() {
                         </div>}
                         <button
                             disabled={mutation.isPending}
-                            className="rounded-lg bg-[#7c2638] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 lg:col-span-3 lg:justify-self-start"
+                            className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60 sm:col-span-2 lg:col-span-3 lg:justify-self-start"
                         >
                             {editing ? "Save coupon" : "Create coupon"}
                         </button>
@@ -982,7 +1003,7 @@ export function AdminSettings() {
                     ) : couponsQuery.isLoading ? (
                         <p>Loading coupons…</p>
                     ) : couponsQuery.data?.length ? (
-                        <div className="mt-5 divide-y divide-[#eee6dc]">
+                        <div className="mt-5 divide-y divide-muted">
                             {couponsQuery.data.map((coupon) => (
                                 <div
                                     key={coupon._id}
@@ -991,11 +1012,11 @@ export function AdminSettings() {
                                     <div>
                                         <p className="font-semibold wrap-anywhere">
                                             {coupon.code}{" "}
-                                            <span className="ml-2 rounded-full bg-[#eee9e2] px-2 py-0.5 text-[11px] font-normal text-[#766a5e]">
+                                            <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal text-muted-foreground">
                                                 {couponStatus(coupon)}
                                             </span>
                                         </p>
-                                        <p className="mt-1 text-xs text-[#766a5e]">
+                                        <p className="mt-1 text-xs text-muted-foreground">
                                             {coupon.discountType === "percentage"
                                                 ? `${coupon.discountPercent}% off`
                                                 : `₹${((coupon.discountPaise || 0) / 100).toFixed(2)} off`}{" "}
@@ -1030,7 +1051,7 @@ export function AdminSettings() {
                                                 coupon, body: { isActive: !coupon.isActive },
                                             }, { onSettled: () => { changingCoupon.current = false; } });
                                         }}
-                                        className="rounded-lg border border-[#d8cbbd] px-3 py-2 text-xs font-semibold text-[#5c4e42]"
+                                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground"
                                     >
                                         {coupon.isActive ? "Deactivate" : "Activate"}
                                     </button>
@@ -1038,7 +1059,7 @@ export function AdminSettings() {
                             ))}
                         </div>
                     ) : (
-                        <p className="mt-5 rounded-xl border border-dashed border-[#d5c7b8] px-4 py-6 text-center text-sm text-[#766a5e]">
+                        <p className="mt-5 rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
                             No coupon codes created yet.
                         </p>
                     )}

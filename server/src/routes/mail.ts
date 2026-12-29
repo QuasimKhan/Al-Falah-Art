@@ -85,16 +85,28 @@ export async function audience() {
     );
 }
 router.use(protectAdmin);
-router.get('/status', async (_req, res) => {
-    const failed = await EmailJob.find({ attempts: { $gt: 0 }, deliveredAt: { $exists: false } })
-        .select('subject attempts uncertain lastError updatedAt deliveryKey').sort({ uncertain: -1, updatedAt: 1 })
-        .limit(50);
+const pageSize = 50;
+export async function deliveryStatus(page = 1, campaignPage = 1) {
     const summary = 'subject state count excluded providerId updatedAt';
-    const campaigns = [
-        ...await Campaign.find({ state: 'uncertain' }).sort({ updatedAt: 1 }).limit(50).select(summary),
-        ...await Campaign.find({ state: { $ne: 'uncertain' } }).sort({ createdAt: -1 }).limit(25).select(summary),
-    ];
-    res.json({ data: { failed, campaigns, eligible: (await audience()).length } });
+    const [failed, uncertain, recent, recipients] = await Promise.all([
+        EmailJob.find({ attempts: { $gt: 0 }, deliveredAt: { $exists: false } })
+            .select('subject attempts uncertain lastError updatedAt deliveryKey')
+            .sort({ uncertain: -1, updatedAt: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize + 1),
+        Campaign.find({ state: 'uncertain' }).sort({ updatedAt: 1, _id: 1 })
+            .skip((campaignPage - 1) * pageSize).limit(pageSize + 1).select(summary),
+        Campaign.find({ state: { $ne: 'uncertain' } }).sort({ createdAt: -1, _id: -1 }).limit(25).select(summary),
+        audience(),
+    ]);
+    return {
+        failed: failed.slice(0, pageSize),
+        campaigns: [...uncertain.slice(0, pageSize), ...recent],
+        eligible: recipients.length,
+        pagination: { page, hasMore: failed.length > pageSize, campaignPage, hasMoreCampaigns: uncertain.length > pageSize },
+    };
+}
+router.get('/status', async (req, res) => {
+    const data = await deliveryStatus(Number(req.query.page ?? 1), Number(req.query.campaignPage ?? 1));
+    res.json({ data });
 });
 router.post('/retry/:id', requireCsrf, async (req, res) => {
     await retryEmail(String(req.params.id));

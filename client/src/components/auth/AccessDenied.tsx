@@ -15,13 +15,13 @@ export function AccessDenied({
     backLabel = "Back to storefront",
 }: AccessDeniedProps) {
     return (
-        <main className="flex min-h-[60vh] items-center justify-center bg-[#fbf8f2] px-4 py-12 text-[#29231f]">
-            <section className="w-full max-w-lg rounded-3xl border border-[#e5dace] bg-white p-7 text-center shadow-xl shadow-[#392c22]/5 sm:p-10">
-                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f5e9e7] text-[#8d3042]"><ShieldAlert className="h-7 w-7" /></span>
-                <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#8c624a]">Al-Falah Art</p>
-                <h1 className="mt-2 font-serif text-3xl text-[#332921]">{title}</h1>
-                <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#766a5e]">{message}</p>
-                <Link to={backTo} className="mt-7 inline-flex min-h-11 items-center justify-center rounded-full bg-[#7c2638] px-6 text-sm font-semibold text-white transition hover:bg-[#64202f]">{backLabel}</Link>
+        <main className="flex min-h-[60vh] items-center justify-center bg-background px-4 py-12 text-foreground">
+            <section className="w-full max-w-lg rounded-lg border border-border bg-white p-7 text-center shadow-none sm:p-10">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-lg bg-danger-surface text-primary"><ShieldAlert className="h-7 w-7" /></span>
+                <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.22em] text-warning">Al-Falah Art</p>
+                <h1 className="mt-2 font-serif text-3xl text-foreground">{title}</h1>
+                <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-muted-foreground">{message}</p>
+                <Link to={backTo} className="mt-7 inline-flex min-h-11 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white hover:bg-primary-hover">{backLabel}</Link>
             </section>
         </main>
     );

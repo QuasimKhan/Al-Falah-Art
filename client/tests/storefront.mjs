@@ -77,7 +77,7 @@ try {
             ["/api/v1/orders/" + order._id + "/payments"]: { orderId: "fixture", keyId: "fake", currency: "INR", amount: 50 },
             ["/api/v1/orders/" + order._id + "/proofs/proof/decision"]: {ok: true},
             "/api/v1/enquiries/track/fixture": { ...order, status: order.state, productId: { name: "Test" } },
-            "/api/v1/catalog/products": products.slice(0, count),
+            "/api/v1/catalog/products": url.searchParams.get("search")==="zzz" ? [] : products.slice(0, count),
             "/api/v1/catalog/categories": categories,
             "/api/v1/auth/me": user,
             "/api/v1/orders/me": history,
@@ -93,6 +93,53 @@ try {
         const data = values[url.pathname];
         return route.fulfill({ status: data ? 200 : 401, json: { data } });
     });
+    if (process.argv.includes("--edges")) {
+        count = products.length;
+        const {shopEdges,proofEdges,courierEdges} = await import("./uiMatrix.mjs");
+        order.state = "PROOF_SHARED";
+        proofs = [{_id:"proof",version:2,customerDecision:"pending"}, {_id:"previous",version:1,customerDecision:"changes_requested"}];
+        user = {id:"u",name:"Fixture",role:"customer",email:"test@example.test",csrfToken:"test"};
+        category.designSourcePolicy = "studio_or_customer_artwork";
+        await courierEdges(page,base,products,order);
+        const secondId = "d".repeat(24);
+        const nextPath = "/account/orders/" + secondId;
+        alerts = [{_id:"notice", readAt:"2026-11-08", title:"Review second proof", targetPath:nextPath}];
+        await page.route("**/api/v1/orders/"+secondId, route =>
+            route.fulfill({json:{data:{...order,_id:secondId,orderNumber:"ACT2"}}}));
+        await page.route("**/api/v1/orders/"+secondId+"/proofs", route =>
+            route.fulfill({json:{data:[{_id:"second-proof",version:1,customerDecision:"pending"}]}}));
+        await page.goto(base+"account/orders/"+order._id);
+        const revision = page.getByLabel(/Revision notes/);
+        await revision.fill("A note for ACT1 only");
+        await page.getByRole("button",{name:/Unread updates/}).click();
+        await page.getByRole("button",{name:/Review second proof/}).click();
+        await page.waitForURL("**"+nextPath);
+        await page.locator("main bdi").filter({hasText:"ACT2"}).first().waitFor();
+        assert.equal(await revision.inputValue(),"");
+        assert.ok(await page.getByRole("button",{name:"Request changes"}).isDisabled());
+        alerts = [];
+        console.log("Order drafts remain isolated across direct notification navigation");
+        const tracking = "**/api/v1/enquiries/track/fixture";
+        await page.route(tracking, route => route.fulfill({status:500,json:{}}), {times:1});
+        await page.goto(base+"track/fixture");
+        await page.getByRole("button",{name:"Retry",exact:true}).click();
+        await page.getByRole("heading",{name:"Order Tracking"}).waitFor();
+        await page.route(tracking, route => route.fulfill({status:404,json:{}}), {times:1});
+        await page.reload();
+        await page.getByRole("heading",{name:"Invalid Tracking Link"}).waitFor();
+        assert.equal(await page.getByRole("button",{name:"Retry",exact:true}).count(),0);
+        console.log("Tracking distinguishes a recoverable outage from a missing order");
+        await proofEdges(page,base,order,proofs,()=>{ user = undefined; });
+        await shopEdges(page,base,products);
+    } else if (process.argv.includes("--matrix")) {
+        const {shopMatrix} = await import("./uiMatrix.mjs");
+        await shopMatrix(page,base,{category,products,order,signIn(active) {
+            user = active ? {id:"u",name:"Fixture",role:"customer",email:"test@example.test",csrfToken:"test"} : undefined;
+            order.state="PROOF_SHARED";
+            history=[order];
+            proofs=[{_id:"proof",version:2,customerDecision:"pending"}];
+        }});
+    } else {
     async function accessibility(label) {
         if (!process.env.AXE_PATH) return;
         if (!await page.evaluate(() => Boolean(window.axe))) await page.addScriptTag({path:process.env.AXE_PATH});
@@ -649,6 +696,7 @@ try {
     await page.getByText("Checkout coupons",{exact:true}).click();
     await checkToggle(deactivate,/FESTIVAL/);
     console.log("Template and coupon cancel, duplicate clicks, versioned saves, last choice and failure passed");
+    }
     assert.deepEqual(errors, []);
 } catch (error) {
     console.error((await page.locator("body").innerText()).slice(0,1100));

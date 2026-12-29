@@ -1,6 +1,6 @@
 import { localized } from "../lib/labels";
 import { callLink } from "../lib/whatsapp";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -24,7 +24,7 @@ import {
     getStorefrontContent,
     type StorefrontContent,
 } from "../lib/catalog";
-import { setPageMetadata } from "../lib/metadata";
+import { usePublicHead } from "../lib/metadata";
 import { recentProducts, useWords, useLanguage } from "../lib/studio";
 import { PrintIllustration } from "../components/catalog/PrintIllustration";
 import { ProductCard } from "../components/catalog/ProductCard";
@@ -593,18 +593,7 @@ export function Home() {
         queryFn: getStorefrontContent,
     });
     const { locale } = useLanguage();
-    useEffect(
-        () =>
-            setPageMetadata({
-                canonicalUrl: location.origin + "/",
-                title:
-                    content?.hero?.title || "Wedding cards & custom printing",
-                description:
-                    content?.hero?.summary ||
-                    "Discover wedding invitations, business stationery and custom printing in English, Hindi and Urdu.",
-            }),
-        [content],
-    );
+    usePublicHead({ path: "/" });
     return (
         <div
             className="studio home-page"

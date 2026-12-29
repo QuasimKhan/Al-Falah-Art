@@ -1,5 +1,5 @@
 import { observeItem, retryEvent, serviceEvent } from './diagnostics';
-import { workerControl, retryAt } from './workerControl';
+import { workerControl, retryAt, retryLimit } from './workerControl';
 import { ledger } from './finance';
 import mongoose, { type ClientSession } from 'mongoose';
 import Order from '../models/Order';
@@ -141,13 +141,13 @@ export async function releaseExpiredStockReservations(now = new Date(), batchSiz
     // Older stock holds predate the independent deadline. Each job has exactly one scheduler.
     const modern = await Order.find({
         state: 'PENDING_ADVANCE', advanceExpiresAt: { $lte: now },
-        $or: [{ expiryRetryAt: { $exists: false } }, { expiryRetryAt: { $lte: now }, expiryFailures: { $lt: 6 } }],
+        $or: [{ expiryRetryAt: { $exists: false } }, { expiryRetryAt: { $lte: now }, expiryFailures: { $lt: retryLimit } }],
     }).select('_id expiryFailures advanceExpiresAt').sort({ advanceExpiresAt: 1, _id: 1 }).limit(batchSize).lean();
     const legacy = await StockReservation.find({
         orderManaged: { $ne: true },
         state: 'held',
         expiresAt: { $lte: now },
-        $or: [{ retryAt: { $exists: false } }, { retryAt: { $lte: now }, failures: { $lt: 6 } }],
+        $or: [{ retryAt: { $exists: false } }, { retryAt: { $lte: now }, failures: { $lt: retryLimit } }],
     })
         .select('_id orderId failures expiresAt')
         .sort({ expiresAt: 1, _id: 1 })
@@ -166,7 +166,18 @@ export async function releaseExpiredStockReservations(now = new Date(), batchSiz
             const released = await session.withTransaction(async () => {
                 const order = await lockOrder(item.orderId, session);
                 // A confirmation or an explicit cancellation can win after the scan.
-                if (order.state !== 'PENDING_ADVANCE') return 0;
+                if (order.state !== 'PENDING_ADVANCE') {
+                    // A concurrently confirmed/released hold no longer matches. A
+                    // still-held legacy row is inconsistent and needs the existing
+                    // staff recovery queue. Never release stock on an advanced order.
+                    if (item.legacy) {
+                        await StockReservation.updateOne({
+                            _id: item._id, orderId: order._id, orderManaged: { $ne: true },
+                            state: 'held', expiresAt: item.expiresAt,
+                        }, { $set: { failures: retryLimit, retryAt: now } }, { session });
+                    }
+                    return 0;
+                }
                 if (!item.legacy && (!order.advanceExpiresAt || order.advanceExpiresAt > now)) return 0;
                 const funds = await ledger({ orderId: order._id }, session);
                 if (order.priceSnapshot.advancePaise <= 0 || funds.paid > 0 || funds.review)

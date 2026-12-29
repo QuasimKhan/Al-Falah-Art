@@ -30,7 +30,8 @@ import {
     saveOrderDraft,
     type OrderDraft,
 } from "../lib/orderDraft";
-import { setPageMetadata } from "../lib/metadata";
+import { privateHead } from "../lib/pageHead";
+import { setPageMetadata, usePublicHead } from "../lib/metadata";
 import { googleSignInUrl } from "../lib/auth";
 import { messageFor, rememberProduct, useLanguage, useWords } from "../lib/studio";
 import { useAuthStore } from "../store/useAuthStore";
@@ -80,16 +81,18 @@ function OrderEntry({ slug }: { slug?: string }) {
         queryFn: () => getProduct(target),
         enabled: !!target,
     });
+    usePublicHead({ path: slug && query.data ? "/products" : "", product: query.data || undefined });
     useEffect(() => {
         if (target && (query.data === null || (isAxiosError(query.error) && query.error.response?.status === 404))) {
-            setPageMetadata({ title: "Print option unavailable", noindex: true });
+            setPageMetadata(privateHead("", "Print option unavailable"));
+        } else if (slug && !query.data) {
+            setPageMetadata(privateHead("", query.error ? "Unable to load this print" : "Loading your print"));
         } else if (query.data) {
             rememberProduct(query.data.id);
             if (slug && query.data.slug && slug !== query.data.slug) {
                 cache.setQueryData(["catalog-product", query.data.slug], query.data);
                 navigate(catalogLink(params, query.data.slug), { replace: true, state: { catalog: back } });
             }
-            if (query.data.metadata) setPageMetadata(query.data.metadata);
         }
     }, [query.data, query.error, target, slug, cache, navigate, params, back]);
     if (!target) return <Catalog />;
@@ -163,7 +166,9 @@ function Journey({
     const [code, setCode] = useState(coupon);
     const [options, setOptions] = useState(restored?.options || emptyOptions);
     const [params] = useSearchParams();
-    const [photo, setPhoto] = useState(p.imageUrl || p.gallery?.[0]);
+    const photos = [...new Set([p.imageUrl, ...(p.gallery ?? [])].filter((url): url is string => Boolean(url)))];
+    const [chosenPhoto, setPhoto] = useState(photos[0]);
+    const photo = photos.includes(chosenPhoto) ? chosenPhoto : photos[0];
     const [variant, setVariant] = useState(
         () =>
             p.variants?.find((v) => v.key === restored?.variant)?.key ??
@@ -272,7 +277,11 @@ function Journey({
     });
     const template = templates.data?.find((item) => item.id === templateId);
     const stockKey = price?.printChoice?.stockKey ?? selected?.stockKey ?? variant;
-    const stockError = Boolean(price && !hasStock(p, stockKey, Number(quantity)));
+    // A rejected estimate has no price. Keep the stock-specific recovery path
+    // available even when the catalog snapshot still showed enough units.
+    const stockError = Boolean(price && !hasStock(p, stockKey, Number(quantity))) ||
+        (isAxiosError(estimate.error) && estimate.error.response?.status === 409 &&
+            estimate.error.response.data?.message === "Not enough stock is available for this quantity");
     const missingTemplate = !hybrid && templates.isSuccess && !templates.data?.length;
     if (current === 0 && !estimate.isFetching && (!templates.isFetching || hybrid)) {
         setStep(price && price.revision === restored?.revision && !stockError && policy && !missingTemplate &&
@@ -505,7 +514,7 @@ function Journey({
                 <>
                     <div className="price-row">
                         <span>
-                            {quantity} × <bdi dir="ltr">{formatRupees(price.unitPricePaise)}</bdi>
+                            <bdi dir="ltr">{quantity}</bdi> × <bdi dir="ltr">{formatRupees(price.unitPricePaise)}</bdi>
                         </span>
                         <span><bdi dir="ltr">{formatRupees(price.subtotalPaise)}</bdi></span>
                     </div>
@@ -619,22 +628,31 @@ function Journey({
                 <div className="checkout-body">
                     {step === 1 && (
                         <>
-                            {photo && (
-                                <ProductImage
-                                    className="w-full aspect-[5/3] rounded-2xl"
+                            <ProductImage priority
+                                    className="w-full aspect-[5/3] rounded-lg"
                                     src={photo}
                                     alt={localized(p.localizedName, p.name, locale)}
-                                />
-                            )}
-                            {p.gallery && p.gallery.length > 1 && (
+                            />
+                            {photos.length > 1 && (
                                 <div className="flex gap-2 overflow-auto py-2">
-                                    {p.gallery.map((url, i) => (
+                                    {photos.map((url, i) => (
                                         <button
                                             key={url}
                                             type="button"
                                             aria-pressed={photo === url}
-                                            className="rounded-lg p-1 border-2 aria-pressed:border-[#7c2638]"
+                                            className="shrink-0 rounded-lg p-1 border-2 aria-pressed:border-primary"
                                             onClick={() => setPhoto(url)}
+                                            onKeyDown={event => {
+                                                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                                                const step = locale === "ur" ? -1 : 1;
+                                                const next = event.key === "Home" ? 0 : event.key === "End" ? photos.length - 1 :
+                                                    event.key === "ArrowLeft" ? i - step : event.key === "ArrowRight" ? i + step : null;
+                                                if (next === null) return;
+                                                event.preventDefault();
+                                                const index = (next + photos.length) % photos.length;
+                                                setPhoto(photos[index]);
+                                                event.currentTarget.parentElement?.querySelectorAll("button")[index]?.focus();
+                                            }}
                                         >
                                             <ProductImage
                                                 className="size-16 object-cover rounded"
@@ -935,7 +953,7 @@ function Journey({
                             <section className="panel">
                                 <h1>{t("Review your order", "ऑर्डर जाँचें", "آرڈر کا جائزہ")}</h1>
                                 <strong>
-                                    {p.name} · {quantity} {Number(quantity) === 1 ? tr("copy") : tr("copies")}
+                                    <bdi>{localized(p.localizedName, p.name, locale)}</bdi> · <bdi dir="ltr">{quantity}</bdi> {Number(quantity) === 1 ? tr("copy") : tr("copies")}
                                 </strong>
                                 <p>
                                     {[
@@ -962,7 +980,7 @@ function Journey({
                                           : files.map((f) => f.name).join(", ")}
                                 </p>
                                 <p>
-                                    {contact.name} · {contact.phone} {contact.email}
+                                    <bdi>{contact.name}</bdi> · <bdi dir="ltr">{contact.phone}</bdi> <bdi>{contact.email}</bdi>
                                 </p>
                                 <p>
                                     {courier
@@ -1016,11 +1034,11 @@ function Journey({
                     )}
                 </div>
                 <aside className="panel checkout-total" aria-live="polite">
-                    <h2>{p.name}</h2>
+                    <h2><bdi>{localized(p.localizedName, p.name, locale)}</bdi></h2>
                     {summary}
                     {!request.quantity && <p role="alert">{tr("Enter the number of copies.")}</p>}
                     {estimate.isFetching && <p role="status">{tr("Updating price…")}</p>}
-                    {estimate.isError && (
+                    {estimate.isError && !stockError && (
                         <p role="alert">
                             {tr(messageFor(estimate.error), "Could not load a price. Check your choices or retry.")}{" "}
                             <button type="button" onClick={() => estimate.refetch()}>
@@ -1039,9 +1057,11 @@ function Journey({
                             <button
                                 className="underline"
                                 type="button"
-                                onClick={() =>
-                                    void cache.invalidateQueries({ queryKey: ["catalog-product"] })
-                                }
+                                disabled={estimate.isFetching}
+                                onClick={() => {
+                                    void cache.invalidateQueries({ queryKey: ["catalog-product"] });
+                                    void estimate.refetch();
+                                }}
                             >
                                 {tr("Check stock again")}</button>
                         </p>
@@ -1070,11 +1090,11 @@ function Journey({
                         <span>
                             <span>
                                 {t("Order total", "कुल", "کُل")}{" "}
-                                {price ? formatRupees(price.totalPaise) : "—"}
+                                <bdi className="amount">{price ? formatRupees(price.totalPaise) : "—"}</bdi>
                             </span>
                             <strong>
                                 {t("Advance", "अग्रिम", "پیشگی")}{" "}
-                                {price ? formatRupees(price.advancePaise) : "—"}
+                                <bdi className="amount">{price ? formatRupees(price.advancePaise) : "—"}</bdi>
                             </strong>
                         </span>
                         {showSignIn &&

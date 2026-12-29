@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { refreshViews, watchOrders } from "./refresh.js";
 
 test("a price save, settings change and counter receipt refresh related views without a stream", async () => {
@@ -47,4 +47,42 @@ test("disabled streams fall back to visible polling and recovery clears the sing
     assert.equal(refreshes, 3);
     close();
     assert.equal(poll, undefined);
+});
+
+test("a slow pre-save snapshot cannot overwrite a successful settings save", async () => {
+    const cache = new QueryClient({defaultOptions:{queries:{staleTime:60000}}});
+    const key = ["admin-site-settings"];
+    const old = Promise.withResolvers();
+    let reads = 0;
+    cache.setQueryData(key, "old");
+    const observer = new QueryObserver(cache, { queryKey: key, queryFn: () => ++reads === 1 ? old.promise : "saved" });
+    const stop = observer.subscribe(() => {});
+    try {
+        const pending = observer.refetch();
+        cache.setQueryData(key, "saved");
+        const refresh = refreshViews(cache, "settings");
+        old.resolve("old");
+        await Promise.all([pending, refresh]);
+        assert.equal(reads, 2);
+        assert.equal(cache.getQueryData(key), "saved");
+    } finally { stop(); cache.clear(); }
+});
+
+test("live updates and reconnect do not restart terminal detail polls", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const key of ["order", "order-proofs", "track-order", "admin-enquiry"]) {
+        const queryKey = [key,"missing"];
+        let calls = 0;
+        const observer = new QueryObserver(cache, { queryKey, queryFn: async () => {
+            calls++;
+            throw Object.assign(Error("missing"), { response: { status: 404 } });
+        } });
+        const stop = observer.subscribe(() => {});
+        await observer.refetch();
+        await refreshViews(cache, "orders");
+        await refreshViews(cache, "reconnect");
+        assert.equal(calls, 1, key);
+        stop();
+    }
+    cache.clear();
 });

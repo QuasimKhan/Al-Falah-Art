@@ -1,3 +1,4 @@
+import { pollEvery, responseStatus } from "../lib/requestPolicy";
 import { useLabels } from "../lib/labels";
 import { runCheckout } from "../lib/checkout";
 import { rupeesToPaise } from "../lib/paise.js";
@@ -26,7 +27,7 @@ export const TrackOrder = () => {
         data: order,
         refetch,
         isLoading,
-        isError,
+        isError, error, isFetching,
     } = useQuery({
         queryKey: ["track-order", trackingToken],
         queryFn: async () => {
@@ -39,7 +40,7 @@ export const TrackOrder = () => {
                 query.state.data?.status,
             )
                 ? false
-                : 4500,
+                : pollEvery(4500)(query),
     });
 
     const proofKey = order?._id + ":" + order?.proofVersion;
@@ -62,6 +63,7 @@ export const TrackOrder = () => {
                 scope: "tracking:" + trackingToken,
                 name: order.shopName || tr("Print studio"),
                 description: tr("Order payment"),
+                onInterrupted: () => refetch(),
                 prepare: async () => {
                     const latest = await refetch({ throwOnError: true });
                     if (latest.data?.status !== "Awaiting Payment" || latest.data?.verificationPending ||
@@ -85,15 +87,22 @@ export const TrackOrder = () => {
                 <Loader2 className="animate-spin h-8 w-8 text-blue-600" />
             </div>
         );
-    if (isError || !order)
-        return <div className="py-20 text-center text-red-500 font-bold">{tr("Invalid Tracking Link")}</div>;
+    if (isError || !order) {
+        const invalid = [400, 404, 410].includes(responseStatus(error) ?? 0);
+        return (
+            <section className="py-20 text-center space-y-4" role="alert">
+                <h1>{invalid ? tr("Invalid Tracking Link") : tr("We couldn’t load this order. Please refresh and try again.")}</h1>
+                {!invalid && <Button pending={isFetching} onClick={() => void refetch()}>{tr("Retry")}</Button>}
+            </section>
+        );
+    }
 
     return (
         <div className="max-w-4xl mx-auto px-4 py-6 pb-24">
             {message && order.status === "Awaiting Payment" && <p role="status">{tr(message, "Check the order status before retrying.")}</p>}
-            <div className="bg-white border rounded-lg shadow-sm overflow-hidden">
+            <div className="bg-white border rounded-lg overflow-hidden">
                 {/* Header */}
-                <div className="bg-[#492130] text-white p-5">
+                <div className="bg-inverse text-white p-5">
                     <div className="flex flex-wrap gap-3 justify-between items-center">
                         <div>
                             <h1 className="text-3xl font-serif">{tr("Order Tracking")}</h1>
@@ -190,7 +199,7 @@ export const TrackOrder = () => {
                         )}
                         {order.verificationPending && <p role="status">{tr("Checking payment. Please wait before paying again.")}</p>}
                         {!order.paymentReview && order.status === "Awaiting Payment" && order.balanceDue > 0 && (
-                            <div className="bg-white border border-gray-200 shadow-sm p-6 rounded-lg space-y-4 text-center">
+                            <div className="bg-white border border-gray-200 p-6 rounded-lg space-y-4 text-center">
                                 <div className="h-12 w-12 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
                                     <CreditCard className="h-6 w-6" />
                                 </div>
@@ -208,14 +217,14 @@ export const TrackOrder = () => {
                                 <Button
                                     disabled={busy || order.verificationPending || order.paymentRetryAllowed === false}
                                     onClick={handlePayment}
-                                    className="w-full bg-[#7c2638] hover:bg-[#492130] text-white font-semibold shadow-md"
+                                    className="w-full bg-primary hover:bg-inverse text-white font-semibold shadow-md"
                                 >
                                     {order.verificationPending
                                         ? tr("Checking your payment…")
                                         : tr("Pay Securely via Razorpay")}
                                 </Button>
                                 <div className="flex items-center justify-center mt-4 space-x-2 text-xs text-gray-400">
-                                    <span>{tr("💳 Secure Encrypted Checkout")}</span>
+                                    <span>{tr("💳 Secure Encrypted Checkout").replace("💳", "").trim()}</span>
                                 </div>
                             </div>
                         )}

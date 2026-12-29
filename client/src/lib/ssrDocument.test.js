@@ -71,10 +71,10 @@ test("Unicode category and sample aliases resolve to routable canonicals with bo
 import { createRenderer } from "../../renderer.mjs";
 import { updateIndexing } from "./routePolicy.js";
 
-async function page(url, requestApi = async () => new Response(null, { status: 404 })) {
+async function page(url, requestApi = async () => new Response(null, { status: 404 }), timeoutMs) {
     const result = {};
     const respond = createRenderer({
-        requestApi, shopPages: [], internalApi: "https://api.invalid", webOrigin: "https://web.invalid",
+        dist: "dist/", requestApi, timeoutMs, shopPages: [], internalApi: "https://api.invalid", webOrigin: "https://web.invalid",
         index: '<head><title>Shop</title></head><div id="root"></div>',
         render: path => ({ html: "<main>" + path + "</main>" }),
     });
@@ -125,4 +125,81 @@ test("client navigation clears a missing product robots tag and replaces its can
     updateIndexing(head, false, "/catalog?category=cards");
     assert.equal(tags.size, 1);
     assert.equal([...tags][0].href, "/catalog?category=cards");
+});
+
+import { pageHead } from "./pageHead.js";
+import { buildSitemap } from "./sitemap.js";
+
+test("private shell never publishes a route token, canonical or social graph", async () => {
+    const result = await page("/track/do-not-share?secret=never");
+    assert.match(result.body,/Order tracking/);
+    assert.match(result.body,/noindex/);
+    assert.doesNotMatch(result.body,/do-not-share|never|canonical|twitter:|og:|ld\+json/);
+});
+
+test("structured print data is script-safe and describes only an eligible unit price", () => {
+    const product = {
+        name: "A & B </script><script>alert(1)</script>", slug: "cards", description: "Invitation",
+        imageUrl:"https://shop.test/photos/wedding.jpg", pricingSlabs:[{minQty:10,maxQty:25,unitPricePaise:125}],
+    };
+    const info = {origin:"https://shop.test",path:"/products/cards",storefront:{shop:{name:"Studio",address:"Bilariaganj"}}};
+    const head = pageHead({...info,product});
+    const html = renderDocument("<head><title></title></head>",head);
+    assert.doesNotMatch(html,/alert\(1\)<\/script>|aggregateRating|reviewCount/);
+    const graph = JSON.parse(html.match(/application\/ld\+json">(.+?)<\/script>/)[1])["@graph"];
+    const [studio, item, trail] = graph;
+    assert.equal(studio["@type"],"LocalBusiness");
+    assert.equal(item.name,product.name);
+    assert.equal(item.offers.priceSpecification.priceCurrency,"INR");
+    assert.equal(item.offers.priceSpecification.price,"1.25");
+    assert.equal(item.offers.eligibleQuantity.minValue,10);
+    assert.equal(item.offers.eligibleQuantity.maxValue,25);
+    assert.deepEqual(trail.itemListElement.map(entry=>entry.position),[1,2,3]);
+    for (const extra of [{pricingSlabs:[]},{pricingSlabs:[{minQty:1}]},{customSizing:{method:"area"}},
+        {variants:[{key:"default",available:3}]},{printVariants:[{}]},{pricingSlabs:[{minQty:1,unitPricePaise:0}]}]) {
+        const meta = pageHead({...info,product:{...product,...extra,imageUrl:"/track/secret"}});
+        assert.equal(meta.schema["@graph"][1].offers,undefined);
+        assert.equal(meta.social["og:image"],undefined);
+    }
+});
+
+test("discovery uses complete cursor pages and cannot publish a partial list", async () => {
+    const requests=[];
+    const api = async input => {
+        const url=new URL(input);
+        requests.push(url);
+        if (url.pathname.endsWith("categories")) return Response.json({data:[{slug:"wedding"},{slug:"retired",isActive:false}]});
+        const next=url.searchParams.get("cursor");
+        return Response.json({data:next?[{slug:"cards"},{slug:"शादी"}]:[{slug:"cards"}],
+            pagination:{hasMore:!next,nextCursor:next?null:"a&b"}});
+    };
+    const robots=await page("/robots.txt");
+    assert.match(robots.headers["content-type"],/^text\/plain/);
+    assert.match(robots.body,/Allow: \/\nSitemap: https:\/\/web.invalid\/sitemap.xml/);
+    const result=await page("/sitemap.xml",api);
+    assert.equal(result.status,200);
+    assert.match(result.headers["content-type"],/application\/xml/);
+    assert.equal(requests.at(-1).searchParams.get("cursor"),"a&b");
+    assert.equal(result.body.match(/products\/cards/g).length,1);
+    assert.ok(result.body.includes(productPath("शादी")));
+    assert.doesNotMatch(result.body,/retired|admin|enquiry|track|account|gallery|categories\//);
+    const malformed = async () => ({data:[],pagination:{hasMore:true,nextCursor:"repeat"}});
+    await assert.rejects(buildSitemap("https://web.invalid",[],malformed),/cursor/);
+    const failure=await page("/sitemap.xml",async () => Response.json({data:[]}));
+    assert.equal(failure.status,503);
+    assert.doesNotMatch(failure.body,/urlset/);
+});
+
+
+test("a slow Render response times out without caching an empty public shell", async () => {
+    const slow = (_, {signal}) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({data:[]})), 500);
+        signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); }, {once:true});
+    });
+    const response = await page("/catalog", slow, 10);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(response.headers["retry-after"], "60");
+    assert.equal((await page("/admin/login", slow, 10)).status, 200);
+    assert.equal((await page("/robots.txt", slow, 10)).status, 200);
 });

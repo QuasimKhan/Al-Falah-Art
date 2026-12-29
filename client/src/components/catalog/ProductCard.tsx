@@ -38,10 +38,10 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
                 state={{ catalog: catalogLink(params) }}
             >
                 {photos.length <= 1 && <div className="print-card-photo">
-                    <ProductImage src={photos[0]} alt="" illustration={illustration} className="h-full w-full" />
+                    <ProductImage src={photos[0]} alt={name} illustration={illustration} className="h-full w-full" />
                 </div>}
                 <div className="print-card-copy">
-                    <small>{category}</small>
+                    <small dir="auto">{category}</small>
                     <h3 dir="auto" className="card-title line-clamp-2">{name}</h3>
                     <p dir="auto" className="line-clamp-2">
                         {product.sizeLabel ||
@@ -55,17 +55,15 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
                     <div className="print-card-price">
                         {first ? (
                             <div>
-                                <strong>
-                                    {formatRupees(first.unitPricePaise)}
-                                </strong>{" "}
+                                <strong className="amount">{formatRupees(first.unitPricePaise)}</strong>{" "}
                                 {area
-                                    ? "/ sq ft"
+                                    ? t("/ sq ft", "/ वर्ग फ़ुट", "/ مربع فٹ")
                                     : t("each", "प्रति नग", "فی عدد")}
                                 <small>
-                                    {first.minQty}
+                                    <bdi dir="ltr">{first.minQty}
                                     {first.maxQty
                                         ? "–" + first.maxQty
-                                        : "+"}{" "}
+                                        : "+"}</bdi>{" "}
                                     {t("pcs", "प्रतियाँ", "عدد")}
                                 </small>
                             </div>

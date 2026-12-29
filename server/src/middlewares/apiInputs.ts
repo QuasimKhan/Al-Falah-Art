@@ -18,6 +18,7 @@ const state = z.string().max(512).refine(value => {
     return new Set(parts).size === parts.length && parts.every(item => ORDER_STATES.some(s => s === item));
 });
 const payment = optional(z.enum(statuses));
+const pageNumber = z.string().regex(/^(?:[1-9]\d{0,4}|100000)$/).optional();
 const empty = z.strictObject({});
 const adminList = {
     q: text(100).optional(), limit: z.string().regex(/^(?:[1-9]\d?|100)$/).optional(),
@@ -39,13 +40,14 @@ const byPath: Record<string, z.ZodType> = {
         const ids = value.split(',');
         return ids.length <= 4 && ids.every(item => id.safeParse(item).success);
     }) }),
+    '/mail/status': z.strictObject({ page: pageNumber, campaignPage: pageNumber }),
     '/notifications': z.strictObject({ cursor: adminList.cursor }),
     '/enquiries/admin': z.strictObject({
         status: optional(z.enum(ENQUIRY_STATES)), payment, q: text(100).optional(),
-        page: z.string().regex(/^(?:[1-9]\d{0,4}|100000)$/).optional(),
+        page: pageNumber,
     }),
     '/admin/orders': z.strictObject({
-        state: optional(state), payment, page: z.string().regex(/^(?:[1-9]\d{0,4}|100000)$/).optional(),
+        state: optional(state), payment, page: pageNumber,
         q: text(100).optional(),
     }),
     '/admin/metrics': z.strictObject({ month: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/).optional() }),

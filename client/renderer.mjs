@@ -1,6 +1,8 @@
-import { catalogLink, catalogPath, catalogParams, historicalLink } from '../shared/returnPath.mjs';
+import { pageHead, privateHead } from './src/lib/pageHead.js';
+import { buildSitemap } from './src/lib/sitemap.js';
+import { catalogLink, catalogParams, historicalLink } from '../shared/returnPath.mjs';
 import { routeKind } from './src/lib/routePolicy.js';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { renderDocument } from './src/lib/ssrDocument.js';
 
@@ -15,7 +17,25 @@ const mime = {
     '.woff2': 'font/woff2',
     '.ico': 'image/x-icon',
 };
-export function createRenderer({ dist, render, shopPages, index, webOrigin, internalApi, requestApi = fetch }) {
+export function createRenderer({ dist, render, shopPages, index, webOrigin, internalApi, requestApi = fetch, timeoutMs = 20_000 }) {
+    const assetRoot = resolve(dist, 'assets') + sep;
+    const requestData = async (path, deadline) => {
+        const res = await requestApi(`${internalApi}/api/v1${path}`, { signal: deadline ?? AbortSignal.timeout(timeoutMs) });
+        if (res.status === 404 && path.startsWith('/catalog/products/')) return undefined;
+        if (!res.ok) throw new Error('Catalog request failed');
+        const payload = await res.json();
+        if (payload?.data == null) throw new Error('Missing catalog response');
+        return payload;
+    };
+    let snapshot, refreshing;
+    async function sitemap() {
+        if (snapshot && Date.now() - snapshot.created < 300_000) return snapshot.xml;
+        const deadline = AbortSignal.timeout(timeoutMs);
+        refreshing ??= buildSitemap(webOrigin, shopPages, path => requestData(path, deadline))
+            .then(xml => { snapshot = { xml, created: Date.now() }; return xml; })
+            .finally(() => { refreshing = undefined; });
+        return refreshing;
+    }
     return async function respond(request, response) {
         let url;
         try {
@@ -24,6 +44,29 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
         } catch {
             response.writeHead(400);
             response.end('Invalid request');
+            return;
+        }
+        if (url.pathname === '/robots.txt') {
+            response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+            response.end(`User-agent: *\nAllow: /\nSitemap: ${webOrigin}/sitemap.xml\n`);
+            return;
+        }
+        if (url.pathname === '/sitemap.xml') {
+            const headers = { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=300' };
+            try {
+                const xml = await sitemap();
+                response.writeHead(200, headers);
+                response.end(xml);
+            } catch {
+                console.error('Public sitemap refresh failed');
+                if (snapshot) {
+                    response.writeHead(200, { ...headers, 'x-sitemap-status': 'stale', 'cache-control': 'no-cache' });
+                    response.end(snapshot.xml);
+                } else {
+                    response.writeHead(503, { 'cache-control': 'no-store', 'retry-after': '60' });
+                    response.end('Sitemap temporarily unavailable');
+                }
+            }
             return;
         }
         function missing() {
@@ -45,13 +88,13 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
             try {
                 const requestedPath = normalize(decodeURIComponent(url.pathname));
                 const file = resolve(dist, `.${requestedPath}`);
-                if (file !== dist && !file.startsWith(`${dist}${sep}`)) throw new Error('invalid path');
-                await stat(file);
+                if (!file.startsWith(assetRoot) && file !== resolve(dist, 'favicon.svg')) throw new Error('invalid path');
+                const content = await readFile(file);
                 response.writeHead(200, {
                     'content-type': mime[extname(file)] || 'application/octet-stream',
                     'cache-control': 'public, max-age=31536000, immutable',
                 });
-                response.end(await readFile(file));
+                response.end(content);
             } catch {
                 response.writeHead(404);
                 response.end('Not found');
@@ -66,19 +109,6 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
         if (productMatch || legacy || shopPage || ['/', '/catalog', '/catalog/'].includes(url.pathname)) {
             try {
                 const initialData = {};
-                let metadata = {
-                    title: 'Custom Printing & Design',
-                    description: 'Custom printing, wedding invitations, posters and design from Al-Falah Art.',
-                    canonicalUrl: new URL(url.pathname, webOrigin).toString(),
-                };
-                const requestData = async (path) => {
-                    const res = await requestApi(`${internalApi}/api/v1${path}`, { signal: AbortSignal.timeout(4000) });
-                    if (res.status === 404 && path.startsWith('/catalog/products/')) return undefined;
-                    if (!res.ok) throw new Error('Catalog request failed');
-                    const payload = await res.json();
-                    if (payload?.data == null) throw new Error('Missing catalog response');
-                    return payload;
-                };
                 const getData = async (path) => (await requestData(path))?.data;
                 if (legacy) {
                     const sample = (await getData('/catalog/samples?' + new URLSearchParams({ sample: decodeURIComponent(legacy[2]) })))?.[0];
@@ -123,11 +153,6 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
                         return;
                     }
                     initialData.product = { slug: product.slug || product.id, value: product };
-                    metadata = {
-                        title: product.metadata?.title || product.name,
-                        description: product.metadata?.description || product.description || '',
-                        canonicalUrl: product.metadata?.canonicalUrl || metadata.canonicalUrl,
-                    };
                 } else if (url.pathname === '/catalog' || url.pathname === '/catalog/') {
                     const filters = catalogParams(url.searchParams);
                     const category = filters.get('category') || '';
@@ -148,13 +173,6 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
                         sort,
                         value: { items: products.data, ...products.pagination },
                     };
-                    metadata = {
-                        ...metadata,
-                        canonicalUrl: new URL(catalogPath(categories.find(item => item.slug === category)?.slug), webOrigin).toString(),
-                        title: category
-                            ? `${categories.find((item) => item.slug === category)?.name || 'Print'} catalog`
-                            : 'Print catalog',
-                    };
                 } else if (url.pathname === '/') {
                     const [categories, products, storefront] = await Promise.all([
                         getData('/catalog/categories'),
@@ -164,18 +182,18 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
                     if (categories) initialData.categories = categories;
                     if (products) initialData.featured = products;
                     if (storefront) initialData.storefront = storefront;
-                    if (storefront?.hero?.title) metadata.title = storefront.hero.title;
                 } else if (shopPage) {
-                    metadata.title = shopPage.title;
-                    metadata.description = shopPage.description;
                     initialData.storefront = await getData('/catalog/offers');
                     if (!initialData.storefront) throw new Error('Shop information unavailable');
                 }
+                const metadata = pageHead({
+                    origin: webOrigin, path: url.pathname.replace(/\/$/, '') || '/',
+                    storefront: initialData.storefront, page: shopPage, product: initialData.product?.value,
+                    category: initialData.categories?.find(item => item.slug && item.slug === initialData.products?.key),
+                });
                 const result = render(`${url.pathname}${url.search}`, initialData);
                 const html = renderDocument(index, {
-                    title: `${metadata.title} | ${initialData.storefront?.shop?.name || 'Al-Falah Art'}`,
-                    description: metadata.description,
-                    canonicalUrl: metadata.canonicalUrl,
+                    ...metadata, origin: webOrigin,
                     initialData,
                     contentHtml: result.html,
                 });
@@ -194,6 +212,6 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
             }
         }
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
-        response.end(index);
+        response.end(renderDocument(index, { ...privateHead(url.pathname), origin: webOrigin }));
     };
 }

@@ -18,6 +18,7 @@ export function renderDocument(
         title,
         description,
         canonicalUrl,
+        social, schema, origin,
         initialData,
         contentHtml,
         noindex = false,
@@ -37,7 +38,7 @@ export function renderDocument(
         html = html.replace("</head>", () => `${descriptionTag}</head>`);
     }
 
-    const canonicalTag = `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`;
+    const canonicalTag = !canonicalUrl || noindex ? "" : `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`;
     if (/<link\s+rel=["']canonical["']/i.test(html)) {
         html = html.replace(
             /<link\s+rel=["']canonical["'][^>]*>/i,
@@ -51,6 +52,17 @@ export function renderDocument(
             "</head>",
             '<meta name="robots" content="noindex"></head>',
         );
+
+    if (origin) html = html.replace("<html ", () => `<html data-public-origin="${escapeHtml(origin)}" `);
+    if (!noindex && social) {
+        const tags = Object.entries(social).map(([key, value]) => {
+            const attribute = key.startsWith("og:") ? "property" : "name";
+            return `<meta data-public-preview ${attribute}="${escapeHtml(key)}" content="${escapeHtml(value)}">`;
+        });
+        if (schema) tags.push(`<script data-public-preview type="application/ld+json">${JSON.stringify(schema).replace(/</g, "\\u003c")}</script>`);
+        html = html.replace("</head>", () => tags.join("") + "</head>");
+    }
+    if (contentHtml === undefined) return html;
 
     const serializedData = JSON.stringify(initialData ?? {}).replace(
         /</g,

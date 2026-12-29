@@ -1,3 +1,4 @@
+import { pollEvery } from "../../lib/requestPolicy";
 import { answerRows } from "../../lib/legacyAnswers";
 import { refreshViews } from "../../lib/refresh";
 import { orderContact } from "../../lib/orderContact";
@@ -27,7 +28,7 @@ function SubmittedContent({ children }: { children: ReactNode }) {
     }, []);
     return (
         <div ref={region} role="region" aria-labelledby="submitted-heading" tabIndex={overflow ? 0 : undefined}
-            className="text-sm bg-gray-50 p-4 rounded-md overflow-auto max-h-[400px] wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c2638]">
+            className="text-sm bg-gray-50 p-4 rounded-md overflow-auto max-h-[400px] wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
             <div className="space-y-4">{children}</div>
         </div>
     );
@@ -45,7 +46,7 @@ export const EnquiryDetail = () => {
 
     const { data: enq, isLoading, error, refetch } = useQuery({
         queryKey: ["admin-enquiry", id],
-        refetchInterval: 4500,
+        refetchInterval: pollEvery(4500),
         queryFn: async () => {
             const res = await apiClient.get(`/v1/enquiries/admin/${id}`);
             return res.data.data;
@@ -97,11 +98,11 @@ export const EnquiryDetail = () => {
 
     return (
         <div className="space-y-6 max-w-5xl">
-            <div className="flex items-center gap-4 mb-6">
+            <div className="flex flex-wrap items-center gap-4 mb-6">
                 <Button variant="outline" size="sm" onClick={() => navigate(back)}>
-                    <ArrowLeft className="w-4 h-4 mr-2" /> Back
+                    <ArrowLeft className="w-4 h-4 me-2 rtl:rotate-180" /> Back
                 </Button>
-                <h2 className="text-2xl font-bold">Enquiry Details</h2>
+                <h1>Enquiry Details</h1>
                 <Badge>{enq.status}</Badge>
             </div>
 
@@ -183,7 +184,7 @@ export const EnquiryDetail = () => {
                 </div>
 
                 {/* Right Column: Upload Proof */}
-                <div className="bg-white p-6 border rounded-lg shadow-sm h-fit">
+                <div className="bg-white p-6 border rounded-lg h-fit">
                     <h3 className="text-lg font-semibold mb-4 border-b pb-2">Design Proofing</h3>
 
                     <p id="proof-result" role="status">{uploadMutation.isPending ? "Uploading proof " + progress + "%" : notice}</p>

@@ -82,8 +82,12 @@ export async function decideOrderProof(req: Request, res: Response, next: NextFu
     let orderState: string | undefined;
     let savedProof: unknown;
     try {
-        const decision = req.body.decision;
-        const comment = typeof req.body.comment === 'string' ? req.body.comment.trim() : '';
+        const decision = req.body?.decision;
+        const raw = req.body?.comment;
+        if (raw !== undefined && typeof raw !== 'string') throw new AppError('Expected text for revision notes', 400);
+        const comment = raw?.trim() ?? '';
+        if (comment.length > 4000) throw new AppError('Revision notes cannot exceed 4000 characters', 400);
+        if (decision === 'approved' && comment) throw new AppError('Clear revision notes before approving a proof', 400);
         if (!['approved', 'changes_requested'].includes(decision))
             throw new AppError('Choose approve or request changes', 400);
         if (decision === 'changes_requested' && !comment)

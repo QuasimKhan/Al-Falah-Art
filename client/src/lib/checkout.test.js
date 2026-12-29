@@ -46,3 +46,30 @@ test("lazy checkout blocks attempts until ready, retries and serializes dismissa
     await assert.rejects(runCheckout({ ...options, prepare: async () => { throw Error("No longer due"); } }));
     assert.equal(opens, 2);
 });
+
+test("a silent checkout releases the lock, rechecks status and ignores late callbacks", async () => {
+    let hooks, failure, closes = 0, refreshes = 0, verifications = 0;
+    const options = {
+        scope: "missing", timeout: 20,
+        loader: async () => class {
+            constructor(config) { hooks = config; }
+            on(_, callback) { failure = callback; }
+            open() { failure(); }
+            close() { closes++; hooks.modal.ondismiss(); }
+        },
+        prepare: async () => ({ orderId: "one", keyId: "test", currency: "INR", amount: 100 }),
+        verify: async () => { verifications++; },
+        onInterrupted: async () => { refreshes++; },
+    };
+    assert.match(await runCheckout(options), /timed out/);
+    assert.equal(closes, 1);
+    assert.equal(refreshes, 1);
+    const expired = hooks;
+    const next = runCheckout({ ...options, scope: "next", timeout: 1000 });
+    await new Promise(resolve => setImmediate(resolve));
+    expired.handler({});
+    expired.modal.ondismiss();
+    hooks.modal.ondismiss();
+    assert.match(await next, /failed/);
+    assert.equal(verifications, 0);
+});

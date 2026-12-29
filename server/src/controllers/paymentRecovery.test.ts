@@ -72,6 +72,13 @@ function fixture(t: TestContext, expired = true, kind: 'legacy' | 'tracked' | 'u
     });
     t.mock.method(StockReservation, 'find', (filter: { orderManaged?: unknown }) =>
         query(kind !== 'untracked' && (!filter.orderManaged || kind === 'legacy') && stock.state === 'held' ? [stock] : []));
+    const holdReview = t.mock.method(StockReservation, 'updateOne', async (
+        filter: { state: string }, update: { $set: { failures: number } },
+    ) => {
+        if (stock.state !== filter.state) return { modifiedCount: 0 };
+        Object.assign(stock, update.$set);
+        return { modifiedCount: 1 };
+    });
     t.mock.method(StockReservation, 'exists', () => query(kind !== 'untracked'));
     t.mock.method(StockReservation, 'findOne', () => query(kind === 'untracked' ? null : stock));
     t.mock.method(StockReservation, 'findOneAndUpdate', async (_: unknown, update: { $set: { state: string } }) => {
@@ -89,9 +96,26 @@ function fixture(t: TestContext, expired = true, kind: 'legacy' | 'tracked' | 'u
     t.mock.method(provider.orders, 'create', async () => assert.fail('Recovery must never create a charge'));
     const cancel = () => changeAdminOrderState({ user: { _id: actor }, params: { id: order.id },
         body: { toState: 'CANCELLED' } } as never, { json() {} } as never, err => { throw err; });
-    return { order, payment, events, effects, actor, provider, cancel,
+    return { order, payment, events, effects, actor, provider, cancel, holdReview, stock,
         capture: (id = 'pay_A', amount = 50000) => { items = [{ ...capture, id, amount }]; } };
 }
+
+test('a stale legacy hold on an advanced order goes to review without releasing inventory', async t => {
+    const f = fixture(t);
+    f.order.state = 'PRINTING';
+    const now = new Date();
+    await releaseExpiredStockReservations(now);
+    assert.equal(f.holdReview.mock.callCount(), 1);
+    const [guard, update] = f.holdReview.mock.calls[0].arguments;
+    assert.deepEqual(guard, {
+        _id: f.stock._id, orderId: f.order._id, state: 'held',
+        expiresAt: f.stock.expiresAt, orderManaged: { $ne: true },
+    });
+    assert.deepEqual(update, { $set: { failures: 6, retryAt: now } });
+    assert.equal(f.order.state, 'PRINTING');
+    assert.equal(f.stock.state, 'held');
+    assert.deepEqual(f.effects, []);
+});
 
 test('expiry and admin cancellation serialize one durable claim, stock release and coupon release', async t => {
     const f = fixture(t);

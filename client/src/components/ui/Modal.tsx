@@ -1,10 +1,6 @@
-import {
-    useEffect,
-    useId,
-    useRef,
-    type ReactNode,
-    type MouseEvent,
-} from "react";
+import { useId, type ReactNode } from "react";
+import { useDialog } from "./useDialog";
+import { useWords } from "../../lib/studio";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
@@ -36,17 +32,6 @@ const sizeClasses: Record<ModalSize, string> = {
     full: "sm:max-w-6xl",
 };
 
-const FOCUSABLE_SELECTOR = [
-    'a[href]:not([tabindex="-1"])',
-    'button:not([disabled]):not([tabindex="-1"])',
-    'input:not([disabled]):not([tabindex="-1"])',
-    'select:not([disabled]):not([tabindex="-1"])',
-    'textarea:not([disabled]):not([tabindex="-1"])',
-    '[tabindex]:not([tabindex="-1"])',
-].join(",");
-
-let openModalCount = 0;
-
 export function Modal({
     open,
     onClose,
@@ -59,153 +44,67 @@ export function Modal({
     closeOnBackdrop = true,
     closeOnEscape = true,
     showCloseButton = true,
-    showAccentBar = true,
+    showAccentBar = false,
     tone = "white",
     className = "",
     bodyClassName = "",
 }: ModalProps) {
     const titleId = useId();
     const descriptionId = useId();
-    const dialogRef = useRef<HTMLDivElement>(null);
-    const previousFocusRef = useRef<HTMLElement | null>(null);
-    const onCloseRef = useRef(onClose);
-
-    useEffect(() => {
-        onCloseRef.current = onClose;
-    }, [onClose]);
-
-    // Lock body scroll & restore focus cleanly across stacked modals
-    useEffect(() => {
-        if (!open) return;
-
-        previousFocusRef.current =
-            document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
-
-        openModalCount += 1;
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-
-        // Move focus into dialog on mount
-        const frame = window.requestAnimationFrame(() => {
-            const container = dialogRef.current;
-            if (!container) return;
-            const firstFocusable =
-                container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-            if (firstFocusable) {
-                firstFocusable.focus();
-            } else {
-                container.focus();
-            }
-        });
-
-        return () => {
-            window.cancelAnimationFrame(frame);
-            openModalCount = Math.max(0, openModalCount - 1);
-            if (openModalCount === 0) {
-                document.body.style.overflow = previousOverflow;
-            }
-            previousFocusRef.current?.focus?.();
-        };
-    }, [open]);
-
-    // Escape key & focus-trap handler
-    useEffect(() => {
-        if (!open) return;
-
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && closeOnEscape) {
-                event.stopPropagation();
-                onCloseRef.current();
-                return;
-            }
-
-            if (event.key === "Tab" && dialogRef.current) {
-                const focusables = Array.from(
-                    dialogRef.current.querySelectorAll<HTMLElement>(
-                        FOCUSABLE_SELECTOR,
-                    ),
-                ).filter((el) => el.offsetParent !== null);
-
-                if (focusables.length === 0) {
-                    event.preventDefault();
-                    dialogRef.current.focus();
-                    return;
-                }
-
-                const first = focusables[0];
-                const last = focusables[focusables.length - 1];
-
-                if (event.shiftKey && document.activeElement === first) {
-                    event.preventDefault();
-                    last.focus();
-                } else if (!event.shiftKey && document.activeElement === last) {
-                    event.preventDefault();
-                    first.focus();
-                }
-            }
-        };
-
-        document.addEventListener("keydown", handleKeyDown);
-        return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [open, closeOnEscape]);
-
+    const dialogRef = useDialog(open);
+    const t = useWords();
     if (!open || typeof document === "undefined") return null;
-
-    const handleBackdropMouseDown = (event: MouseEvent<HTMLDivElement>) => {
-        if (closeOnBackdrop && event.target === event.currentTarget) {
-            onClose();
-        }
-    };
-
-    const surfaceBg = tone === "ivory" ? "bg-[#fbf8f2]" : "bg-white";
-
+    const surfaceBg = tone === "ivory" ? "bg-background" : "bg-card";
     return createPortal(
-        <div
-            onMouseDown={handleBackdropMouseDown}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-[#1f1713]/60 p-0 backdrop-blur-[2px] animate-in fade-in duration-200 sm:items-center sm:p-6"
+        <dialog
+            ref={dialogRef}
+            aria-labelledby={titleId}
+            aria-describedby={description ? descriptionId : undefined}
+            onCancel={event => {
+                event.preventDefault();
+                if (closeOnEscape) onClose();
+            }}
+            onClick={event => {
+                if (!closeOnBackdrop || event.target !== event.currentTarget) return;
+                const box = event.currentTarget.getBoundingClientRect();
+                if (event.clientX < box.left || event.clientX > box.right ||
+                    event.clientY < box.top || event.clientY > box.bottom) onClose();
+            }}
+            className={`mx-auto mt-auto mb-0 max-h-[92dvh] w-full rounded-t-xl text-foreground shadow-overlay sm:my-auto sm:rounded-xl ` +
+                `${surfaceBg} ${sizeClasses[size]} ${className}`}
         >
-            <div
-                ref={dialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={titleId}
-                aria-describedby={description ? descriptionId : undefined}
-                tabIndex={-1}
-                className={`relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-[#e5dace] ${surfaceBg} text-[#29231f] shadow-[0_28px_70px_-15px_rgba(31,23,19,0.42)] outline-none animate-in fade-in slide-in-from-bottom-4 duration-200 sm:max-h-[88dvh] sm:rounded-3xl sm:zoom-in-95 ${sizeClasses[size]} ${className}`}
-            >
+            <div className="flex max-h-[92dvh] flex-col">
                 {/* Studio Press Calibration Top Accent Bar */}
                 {showAccentBar && (
                     <div
                         aria-hidden="true"
                         className="flex h-1.5 w-full shrink-0"
                     >
-                        <span className="flex-1 bg-[#7c2638]" />
-                        <span className="flex-1 bg-[#b88b58]" />
-                        <span className="flex-1 bg-[#382b24]" />
-                        <span className="flex-1 bg-[#e6cfa6]" />
+                        <span className="flex-1 bg-primary" />
+                        <span className="flex-1 bg-warning" />
+                        <span className="flex-1 bg-foreground" />
+                        <span className="flex-1 bg-inverse-secondary" />
                     </div>
                 )}
 
                 {/* Modal Header */}
-                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#efe7dc] px-5 pb-4 pt-5 sm:px-7 sm:pb-5 sm:pt-6">
+                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 pb-4 pt-5 sm:px-7 sm:pb-5 sm:pt-6">
                     <div className="min-w-0 flex-1">
                         {kicker && (
-                            <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#8c624a]">
+                            <p className="mb-1 text-caption font-semibold uppercase tracking-wide text-warning">
                                 {kicker}
                             </p>
                         )}
                         <h2
                             id={titleId}
-                            className="font-serif text-2xl leading-snug tracking-tight text-[#241e1a] sm:text-[1.65rem]"
+                            className="font-serif text-2xl leading-snug tracking-tight text-foreground sm:text-[1.65rem]"
                         >
                             {title}
                         </h2>
                         {description && (
                             <p
                                 id={descriptionId}
-                                className="mt-1.5 text-xs leading-relaxed text-[#6c6156] sm:text-sm"
+                                className="mt-1.5 text-xs leading-relaxed text-muted-foreground sm:text-sm"
                             >
                                 {description}
                             </p>
@@ -216,8 +115,8 @@ export function Modal({
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label="Close modal"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dfd2c3] bg-[#fbf8f2] text-[#5c5248] transition hover:border-[#7c2638] hover:bg-[#7c2638] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7c2638]"
+                            aria-label={t("Close", "बंद करें", "بند کریں")}
+                            className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:border-primary hover:bg-primary hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                         >
                             <X className="h-4 w-4" />
                         </button>
@@ -233,12 +132,12 @@ export function Modal({
 
                 {/* Optional Sticky Footer */}
                 {footer && (
-                    <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-[#efe7dc] bg-[#fbf8f2] px-5 py-4 sm:flex-row sm:items-center sm:justify-end sm:px-7">
+                    <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-border bg-background px-5 py-4 sm:flex-row sm:items-center sm:justify-end sm:px-7">
                         {footer}
                     </div>
                 )}
             </div>
-        </div>,
+        </dialog>,
         document.body,
     );
 }

@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { getStorefrontContent } from "../lib/catalog";
-import { setPageMetadata } from "../lib/metadata";
+import { usePublicHead } from "../lib/metadata";
 import { shopPages, type ShopPage } from "../lib/shopPages";
 import { StudioTeam } from "./Home";
 
@@ -18,20 +18,14 @@ export function ShopInformation({ page }: { page: ShopPage }) {
     const shop = data?.shop;
     const call = callLink(shop?.phone);
     const about = page.field === "aboutText";
-    useEffect(() => {
-        setPageMetadata({
-            title: tr(page.title),
-            description: page.description,
-            canonicalUrl: location.origin + page.path,
-        });
-        window.scrollTo(0, 0);
-    }, [page, tr]);
+    usePublicHead({ path: page.path, page: { title: tr(page.title), description: page.description } });
+    useEffect(() => { window.scrollTo(0, 0); }, [page]);
     return (
-        <div className="mx-auto max-w-5xl px-5 py-10 sm:py-16 wrap-anywhere">
-            <p className="text-sm font-medium text-[#79253a]" dir="auto">
+        <div className="mx-auto max-w-5xl px-(--gutter) py-(--section) wrap-anywhere">
+            <p className="text-sm font-medium text-primary" dir="auto">
                 {shop?.name || "Al-Falah Art"}
             </p>
-            <h1 className="font-serif text-5xl font-semibold mt-2 mb-7">{tr(page.title)}</h1>
+            <h1 className="font-serif text-h1 font-semibold mt-2 mb-7">{tr(page.title)}</h1>
             {isPending ? (
                 <p role="status">{tr("Loading…")}</p>
             ) : isError ? (
@@ -39,7 +33,7 @@ export function ShopInformation({ page }: { page: ShopPage }) {
                     {tr("Could not load this page. Retry")} </button>
             ) : (
                 <div className="grid gap-10 md:grid-cols-[minmax(0,1fr)_16rem]">
-                    <article className="space-y-5 leading-7 text-[#514740]">
+                    <article className="space-y-5 leading-7 text-muted-foreground">
                         {(shop?.[page.field] || page.copy).split(/\n\s*\n/).map((paragraph, i) => (
                             <p dir="auto" lang={/\p{Script=Devanagari}/u.test(paragraph) ? "hi" :
                                 /\p{Script=Arabic}/u.test(paragraph) ? "ur" : "en"} className="whitespace-pre-line" key={i}>
