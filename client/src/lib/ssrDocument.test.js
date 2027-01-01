@@ -128,6 +128,21 @@ test("client navigation clears a missing product robots tag and replaces its can
 });
 
 import { pageHead } from "./pageHead.js";
+import { afterLogin } from "../../../shared/returnPath.mjs";
+
+test("ratings require published data and sign-in returns to the review section", () => {
+    const product = { id:"a".repeat(24), name:"Test", slug:"card" };
+    const graph = (extra) => pageHead({origin:"https://example.test", path:"/products/card", product:{...product,...extra}})
+        .schema["@graph"].find(node=>node["@type"]==="Product");
+    assert.equal(graph({ratingCount:0}).aggregateRating,undefined);
+    assert.equal(graph({ratingCount:0}).review,undefined);
+    const live = graph({ratingCount:1,ratingAvg:4,reviews:[{rating:4,body:"<test>"}]});
+    assert.equal(live.aggregateRating.ratingCount,1);
+    assert.equal(live.review[0].reviewRating.ratingValue,4);
+    const path="/products/card?reviews=1";
+    assert.equal(afterLogin(path,"customer"),path);
+    assert.equal(normalizeClientReturnTo(path+"&redirect=https://example.org"),undefined);
+});
 import { buildSitemap } from "./sitemap.js";
 
 test("private shell never publishes a route token, canonical or social graph", async () => {

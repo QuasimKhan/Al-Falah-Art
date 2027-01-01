@@ -46,6 +46,7 @@ async function sendSmtp(recipient: string, subject: string, body: string, delive
 }
 
 const milestones: Partial<Record<OrderState, [NotificationEvent, string]>> = {
+    CONFIRMED: ['order_updated','Order confirmed. Ready to pack'],
     ARTWORK_REVIEW: ['artwork_review', 'Artwork is ready for studio review'],
     ARTWORK_CHANGES_REQUIRED: ['artwork_review', 'Please update your artwork'],
     DESIGNING: ['artwork_review', 'Design in progress'],
@@ -85,7 +86,7 @@ async function publishNotice(order: IOrder, item: IOrder['pendingMilestones'][nu
             ? (['advance_received', 'Advance received. Artwork review is next'] as const)
             : (milestones[item.state] ?? ['order_updated', 'Order updated']);
     const message = (history?.note || title).slice(0, 1000);
-    const candidates = await User.find({ role: 'admin', isActive: true }).select('_id email role');
+    const candidates = await User.find({ role: 'admin', isActive: true }).select('_id email role').limit(100);
     const customer = await User.findById(order.userId).select('_id email');
     await allRecipients([customer, ...candidates], async recipient => {
         if (!recipient || ('role' in recipient && recipient.role === 'admin' &&

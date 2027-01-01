@@ -20,8 +20,8 @@ export function isAllowlistedEmail(email: string, allowlist: readonly string[]):
 
 export { normalizeClientReturnTo } from '../../../shared/returnPath.mjs';
 
-export function signAppToken(userId: string, role: UserRole, secret: string): string {
-    return jwt.sign({ role }, secret, {
+export function signAppToken(userId: string, role: UserRole, secret: string, sessionVersion=0): string {
+    return jwt.sign({ role,sessionVersion }, secret, {
         subject: userId,
         issuer: 'al-falah-art',
         expiresIn: '7d',

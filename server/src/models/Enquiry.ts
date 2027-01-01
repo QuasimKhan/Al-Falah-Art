@@ -46,6 +46,7 @@ export interface IEnquiry extends Document, FinancialFields {
     // Order specifics
     quantity: number;
     deliveryMode: 'Pickup' | 'Delivery';
+    feeBreakdownSnapshot?:import('../../../shared/print').FeeSnapshot;
     pricingSnapshot: IPricingSnapshot;
 
     // Content
@@ -102,6 +103,7 @@ const EnquirySchema = new Schema(
         deliveryMode: { type: String, enum: ['Pickup', 'Delivery'], required: true },
 
         // Snapshot ensures historical integrity
+        feeBreakdownSnapshot: { type: Schema.Types.Mixed, immutable: true },
         pricingSnapshot: {
             unitPrice: { type: Number, required: true },
             subtotal: { type: Number, required: true },

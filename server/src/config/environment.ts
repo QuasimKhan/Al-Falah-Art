@@ -13,6 +13,8 @@ const origin = z.string().url().refine(raw => {
 }, 'use a canonical HTTP or HTTPS origin without a path').transform(raw => new URL(raw).origin);
 
 export const requestLimits = z.object({
+    analytics: z.number().int().positive().default(30),
+    reviews: z.number().int().positive().default(20),
     catalog: z.number().int().positive().default(360),
     estimate: z.number().int().positive().default(90),
     signIn: z.number().int().positive().default(12),
@@ -29,6 +31,11 @@ export const requestLimits = z.object({
 }).strict();
 
 const environmentSchema = z.object({
+    MONGO_POOL_SIZE: z.coerce.number().int().min(5).max(10).default(6),
+    CACHE_STORE: z.enum(['memory','disabled']).default('memory'),
+    RATE_STORE: z.enum(['memory','mongo']).default('memory'),
+    JOB_RUNNER: z.enum(['inline','disabled']).default('inline'),
+    SERVER_PDF: z.enum(['on','off']).default(process.env.RENDER ? 'off' : 'on'),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     REQUESTS_PER_MINUTE: z.preprocess(raw => {
         if (typeof raw !== 'string') return raw;
@@ -36,7 +43,7 @@ const environmentSchema = z.object({
     }, requestLimits.prefault({})),
     BASE_QUOTE_COMPAT_UNTIL: z.iso.datetime().optional(),
     SHUTDOWN_GRACE_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
-    UPLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(2),
+    UPLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(1),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
     CLIENT_URL: origin.default('http://localhost:5173'),
     PUBLIC_API_ORIGIN: origin.optional(),

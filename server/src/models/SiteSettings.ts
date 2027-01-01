@@ -5,6 +5,9 @@ export type DeliveryChargeMode = 'flat' | 'weight';
 
 export interface ISiteSettings extends Document {
     key: 'global';
+    feeConfig?: import('../../../shared/print').FeeConfig;
+    hasPromotions?:boolean;
+    autoPublishVerified?: boolean;
     advancePaymentPercent: number;
     deliveryChargeMode: DeliveryChargeMode;
     flatDeliveryChargePaise: number;
@@ -53,6 +56,9 @@ export const SITE_SETTINGS_KEY = 'global' as const;
 export const SiteSettingsSchema = new Schema<ISiteSettings>(
     {
         key: { type: String, enum: [SITE_SETTINGS_KEY], default: SITE_SETTINGS_KEY, required: true },
+        feeConfig: {type:Schema.Types.Mixed},
+        hasPromotions:Boolean,
+        autoPublishVerified: {type:Boolean,default:false},
         advancePaymentPercent: { type: Number, default: 50, min: 1, max: 100 },
         deliveryChargeMode: { type: String, enum: ['flat', 'weight'], default: 'flat', required: true },
         flatDeliveryChargePaise: { type: Number, default: 0, min: 0, validate: Number.isSafeInteger },

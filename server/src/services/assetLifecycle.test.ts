@@ -1,3 +1,5 @@
+import {Review} from '../models/Review';
+import {Promotion} from './promotions';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
@@ -68,7 +70,7 @@ test('abandonment, lost upload results, duplicate templates, linked covers, expi
     await saveWithAssets({ gallery: [imageUrl] }, new mongoose.Types.ObjectId(), async () => {});
     const history = await stageAsset(owner, 'authenticated', 'image');
     const old = await stageAsset(owner, 'upload', 'image');
-    for (const model of [Proof, SiteSettings, Product, Category, Enquiry, DesignSample, DesignTemplate])
+    for (const model of [Review,Promotion,Proof, SiteSettings, Product, Category, Enquiry, DesignSample, DesignTemplate])
         t.mock.method(model, 'exists', async () => null);
     t.mock.method(Order, 'exists', async (filter: Record<string, unknown>) =>
         filter['attachments.storageKey'] === history.id || JSON.stringify(filter, (_, v) => v instanceof RegExp ? v.source : v)

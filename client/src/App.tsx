@@ -1,3 +1,4 @@
+import { useWords } from "./lib/studio";
 import { refreshViews } from "./lib/refresh";
 import { scrollBehavior } from "./lib/motion";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -19,10 +20,10 @@ import { apiClient } from "./lib/axios";
 import { bindSessionCache, useAuthStore } from "./store/useAuthStore";
 import { MainLayout } from "./components/layout/MainLayout";
 import { Home } from "./pages/Home";
-import { Enquiry } from "./pages/Enquiry";
-import { AdminLayout } from "./components/layout/AdminLayout";
+
+
 import { Catalog } from "./pages/Catalog";
-import { ProductDetail } from "./pages/ProductDetail";
+
 import { privateHead } from "./lib/pageHead";
 import { setPageMetadata } from "./lib/metadata";
 import { routeKind } from "./lib/routePolicy";
@@ -30,6 +31,14 @@ import { shopPages } from "./lib/shopPages";
 import { ShopInformation } from "./pages/ShopInformation";
 import { RouteErrorBoundary } from "./components/layout/RouteErrorBoundary";
 
+const EnquiryPage = import.meta.env.SSR ? () => null : lazy(() => import("./pages/Enquiry").then(({ Enquiry }) => ({ default: Enquiry })));
+const DetailPage = import.meta.env.SSR ? () => null : lazy(() => import("./pages/ProductDetail").then(({ ProductDetail }) => ({ default: ProductDetail })));
+const Developer = import.meta.env.SSR ? () => null : lazy(() => import("./pages/Developer"));
+const AdminLayout = lazy(() => import("./components/layout/AdminLayout").then(({ AdminLayout }) => ({default: AdminLayout})));
+const Insights=lazy(()=>import('./pages/admin/Insights'))
+const Moderation=lazy(()=>import('./pages/admin/Moderation'))
+const Promotions=lazy(()=>import('./pages/admin/Promotions'))
+const Cart=lazy(()=>import('./pages/Cart'));
 const AdminLogin = lazy(() =>
     import("./pages/admin/Login").then((module) => ({
         default: module.AdminLogin,
@@ -165,7 +174,11 @@ function HistoricalCatalog() {
     return <Navigate to={historicalLink(new URLSearchParams(search), category, reference.data ?? undefined)} replace />;
 }
 
-export function AppRoutes() {
+// The server supplies eager components to renderToString. Browser users download
+// product ordering code only when they visit a product or start a print order.
+export function AppRoutes({ProductDetail = DetailPage, Enquiry = EnquiryPage, Profile = Developer}: {
+    ProductDetail?: React.ComponentType; Enquiry?: React.ComponentType; Profile?: React.ComponentType;
+} = {}) {
     const { pathname } = useLocation();
     const kind = routeKind(pathname, shopPages);
     useEffect(() => {
@@ -182,6 +195,7 @@ export function AppRoutes() {
                 }
             >
                 <Routes>
+                    <Route path="/developer" element={<Profile />} />
                     {/* Public Routes with Layout */}
                     <Route element={<MainLayout />}>
                         <Route path="/" element={<Home />} />
@@ -198,6 +212,7 @@ export function AppRoutes() {
                         />
                         <Route path="/gallery/:sample" element={<HistoricalCatalog />} />
                         <Route path="/categories/:category" element={<HistoricalCatalog />} />
+                        <Route path="/cart" element={<Cart/>}/>
                         <Route path="/enquiry" element={<Enquiry />} />
                         <Route
                             path="/account/orders"
@@ -220,6 +235,9 @@ export function AppRoutes() {
                     {/* Admin Routes */}
                     <Route path="/admin/login" element={<AdminLogin />} />
                     <Route element={<AdminLayout />}>
+                        <Route path="/admin/insights" element={<Insights/>}/>
+                        <Route path="/admin/reviews" element={<Moderation/>}/>
+                        <Route path="/admin/promotions" element={<Promotions/>}/>
                         <Route path="/admin" element={<Dashboard />} />
                         <Route
                             path="/admin/catalog"
@@ -263,10 +281,28 @@ function consumeInitialData(): AppInitialData | undefined {
 }
 
 function SessionNotice() {
+    const {pathname} = useLocation();
+    const standalone = pathname.startsWith("/developer");
+    const [waking,setWaking]=useState(false);
+    const t=useWords();
+    useEffect(()=>{
+        if(standalone) return;
+        const abort=new AbortController();
+        const listener=(e:Event)=>setWaking((e as CustomEvent).detail);
+        window.addEventListener('afa:wake',listener);
+        const slow=setTimeout(()=>setWaking(true),3000);
+        void apiClient.get('/v1/health',{signal:abort.signal}).catch(()=>undefined).finally(()=>{
+            clearTimeout(slow);
+            if(!abort.signal.aborted) setWaking(false);
+        });
+        return ()=>{clearTimeout(slow); abort.abort();window.removeEventListener('afa:wake',listener)};
+    },[standalone]);
     const notice = useAuthStore(state => state.notice);
     const session = useAuthStore(state => state.session);
     const retry = useAuthStore(state => state.retryCleanup);
     const dismiss = useAuthStore(state => state.dismissNotice);
+    if(standalone) return null;
+    if(waking) return <p className="text-center bg-background p-3" role="status">{t("The shop is waking up. We’ll keep trying…","दुकान खुल रही है। कृपया प्रतीक्षा करें…","دکان کھل رہی ہے، براہ کرم انتظار کریں…")}</p>;
     return notice ? (
         <div role="alert" className="bg-amber-100 p-4 text-center text-stone-900">
             {notice}

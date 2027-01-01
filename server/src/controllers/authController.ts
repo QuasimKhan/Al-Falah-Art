@@ -29,7 +29,7 @@ export const completeGoogleSignIn = (req: Request, res: Response, next: NextFunc
         return next(new AppError('Google account is not authorized', 403));
     }
 
-    const token = signAppToken(req.user._id.toString(), req.user.role, serverEnvironment.JWT_SECRET);
+    const token = signAppToken(req.user._id.toString(), req.user.role, serverEnvironment.JWT_SECRET,req.user.sessionVersion);
     const csrfToken = createCsrfToken(req.user._id.toString(), serverEnvironment.csrfSecret);
     const destination = afterLogin(res.locals.googleOAuthReturnTo, req.user.role);
     res.cookie('jwt', token, authCookieOptions());
@@ -54,6 +54,7 @@ export const getMe = (req: Request, res: Response) => {
                 id: req.user._id,
                 name: req.user.name,
                 email: req.user.email,
+                assistance:req.user.assistance,
                 pictureUrl: req.user.pictureUrl,
                 role: req.user.role,
                 csrfToken: csrf,

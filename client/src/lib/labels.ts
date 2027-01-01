@@ -2,6 +2,10 @@ import { useCallback } from "react";
 import { useLanguage, type Locale } from "./studio";
 
 const labels: Record<string, [string, string]> = {
+    "Pay balance at the shop":["दुकान पर शेष राशि दें","بقیہ رقم دکان پر ادا کریں"],
+    "View order":["ऑर्डर देखें","آرڈر دیکھیں"],
+    "Order again":["फिर से ऑर्डर करें","دوبارہ آرڈر کریں"],
+    "Cart":["कार्ट","کارٹ"],
     "Home": ["होम","ہوم"],
     "Print catalog": ["प्रिंट कैटलॉग","پرنٹ کیٹلاگ"],
     "About us": ["हमारे बारे में","ہمارے بارے میں"],

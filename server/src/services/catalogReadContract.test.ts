@@ -113,6 +113,7 @@ test('product list handler serves active products without an authenticated user'
     });
 
     Category.find = (() => ({
+        limit() {return this;},
         sort() { return this; },
         lean() { return Promise.resolve([category]); },
     })) as unknown as typeof Category.find;
@@ -194,6 +195,7 @@ test('product list uses stable cursor pagination and returns a next-page token',
         lean() { return Promise.resolve(rows); },
     });
     Category.find = (() => ({
+        limit() {return this;},
         sort() { return this; },
         lean() { return Promise.resolve([category]); },
     })) as unknown as typeof Category.find;

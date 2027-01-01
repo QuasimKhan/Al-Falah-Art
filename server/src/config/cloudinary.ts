@@ -1,5 +1,6 @@
 import { v2 as cloudinary } from 'cloudinary';
 
+import { spool } from '../services/spool';
 import multer from 'multer';
 import { serverEnvironment } from './env';
 
@@ -17,12 +18,12 @@ const fileFilter: multer.Options['fileFilter'] = (_req, file, callback) => {
 };
 
 export const privateReferenceUpload = multer({
-    storage: multer.memoryStorage(),
+    storage: spool,
     fileFilter,
     limits: { fields: 40, parts: 45, fieldNameSize: 80, fieldSize: 128 * 1024, fileSize: 20 * 1024 * 1024, files: 5 },
 });
 export const catalogImageUpload = multer({
-    storage: multer.memoryStorage(),
+    storage: spool,
     fileFilter: (_req, file, callback) => {
         if (!['image/jpeg', 'image/png','image/webp'].includes(file.mimetype))
             return callback(new multer.MulterError('LIMIT_UNEXPECTED_FILE', file.fieldname));

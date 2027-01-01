@@ -1,3 +1,4 @@
+import {Saving} from './PriceDetails'
 import { useLabels } from "../../lib/labels";
 import type { CatalogProduct } from "../../lib/catalog";
 import type { PrintOptions } from "../../../../shared/print";
@@ -63,7 +64,7 @@ export function PriceTiers({ product }: { product: CatalogProduct }) {
                     <span>
                         {s.minQty}
                         {s.maxQty ? "–" + s.maxQty : "+"} {tr("copies")}</span>
-                    <strong><bdi dir="ltr">{formatRupees(s.unitPricePaise)}</bdi> {tr("each")}</strong>
+                    <Saving price={s.unitPricePaise} before={product.compareAtPaise} label={product.offerLabel}/><strong><bdi dir="ltr">{formatRupees(s.unitPricePaise)}</bdi> {tr("each")}</strong>
                 </div>
             ))}
         </details>

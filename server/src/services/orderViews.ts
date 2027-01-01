@@ -48,8 +48,8 @@ type Sale = {
 
 export function summaryView(order: Sale) {
     return {
-        ...fields(order, '_id orderNumber quantity state createdAt'),
-        productSnapshot: fields(order.productSnapshot, 'productId productName imageUrl'),
+        ...fields(order, '_id orderNumber quantity state createdAt checkoutId fulfillmentType'),
+        productSnapshot: fields(order.productSnapshot, 'productId productName imageUrl sku compareAtPaise offerLabel'),
         priceSnapshot: fields(order.priceSnapshot, 'totalPaise'),
     };
 }
@@ -70,9 +70,9 @@ export function detailView(order: Sale, staff = false) {
     if (tracking) tracking.trackingUrl = carrierDestination(tracking.trackingUrl) ?? undefined;
     return {
         ...summaryView(order),
-        ...fields(order, 'trackingToken fulfillmentMode estimatedReadyDate estimatedDeliveryDate'),
+        ...fields(order, 'feeBreakdownSnapshot promotionId promotionDiscountPaise trackingToken fulfillmentMode estimatedReadyDate estimatedDeliveryDate'),
         deliveryTracking: tracking,
-        productSnapshot: fields(order.productSnapshot, 'productId productName imageUrl categoryName sizeLabel'),
+        productSnapshot: fields(order.productSnapshot, 'productId productName imageUrl sku compareAtPaise offerLabel categoryName sizeLabel'),
         priceSnapshot: fields(order.priceSnapshot, price),
         printChoice: order.printChoice && fields(order.printChoice, 'label basis'),
         recordSnapshot: snapshot && {

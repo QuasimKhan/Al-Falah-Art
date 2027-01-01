@@ -1,3 +1,6 @@
+import {track,flush} from '../../lib/activity'
+import {ReviewPrompt} from '../Reviews'
+import {Offers} from '../Offers'
 import { useShellInsets } from "./useShellInsets";
 import { useLanguage } from "../../lib/studio";
 import { useLabels } from "../../lib/labels";
@@ -26,6 +29,14 @@ export const MainLayout = () => {
         html.dir = direction;
         return () => { [html.lang, html.dir] = previous; };
     }, [locale, direction]);
+    useEffect(()=>{
+        track('page_view')
+        if(location.pathname==='/cart')track('checkout_started')
+        const click=(e:MouseEvent)=>{if(e.target instanceof Element&&e.target.closest('a[href^="https://wa.me/"]'))track('whatsapp_click')}
+        const leave=()=>flush(true)
+        document.addEventListener('click',click);window.addEventListener('pagehide',leave)
+        return ()=>{document.removeEventListener('click',click);window.removeEventListener('pagehide',leave)}
+    },[location.pathname])
     const checkAuth = useAuthStore((state) => state.checkAuth);
     const [searchParams] = useSearchParams();
     const signInFailed = searchParams.get("auth") === "failed";
@@ -60,6 +71,8 @@ export const MainLayout = () => {
             <main id="content" tabIndex={-1} className="flex-grow">
                 <Outlet />
             </main>
+            {['/','/catalog','/account/orders'].includes(location.pathname)&&<ReviewPrompt key={'review'+location.key}/>}
+            <Offers key={"offer"+location.key}/>
             <StudioNavigation phone={content?.shop?.phone} />
             <footer className="mt-10 border-t border-stone-300 bg-inverse text-primary-foreground wrap-anywhere">
                 <div className="mx-auto max-w-7xl px-(--gutter) py-8">
@@ -104,7 +117,7 @@ export const MainLayout = () => {
                             © {new Date().getFullYear()} {content?.shop?.name || "Al-Falah Art"}
                         </span>
                         <span>
-                            {tr("Developed by")} <a href="https://linkedin.com/in/quasimkhan">Quasim</a> ·{" "}
+                            <Link to="/developer" className="inline-flex items-center min-h-11 underline underline-offset-4 hover:text-white">{tr("Developed by")} Quasim</Link> ·{" "}
                             {SITE_VERSION}
                         </span>
                     </div>

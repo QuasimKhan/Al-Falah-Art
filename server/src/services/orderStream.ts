@@ -7,6 +7,9 @@ import Order from '../models/Order';
 const listeners = new Map<Response, string>();
 let active = false;
 let closeCursor: (() => Promise<void>) | undefined;
+export function closeUserStreams(userId:string) {
+    for (const [response, recipient] of listeners) if (userId===recipient) response.end();
+}
 export async function closeOrderStreams() {
     for (const response of listeners.keys()) response.end();
     await closeCursor?.();

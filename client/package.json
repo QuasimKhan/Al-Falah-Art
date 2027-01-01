@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build && vite build --ssr src/entry-server.tsx --outDir dist/server",
     "build:vercel": "VERCEL=1 npm run build && node scripts/package-vercel.mjs && node tests/vercel.mjs",
-    "test": "node --test src/lib/access.test.js src/lib/orderDraft.test.js src/lib/catalogPresentation.test.js src/lib/productRendering.test.js src/lib/ssrDocument.test.js src/lib/whatsapp.test.js src/lib/orderContact.test.js src/lib/artwork.test.js src/lib/catalogEdit.test.js src/lib/adminPages.test.js src/lib/refresh.test.js src/lib/submissionReference.test.js src/lib/checkout.test.js src/lib/origins.test.js src/lib/session.test.js src/components/forms/FormSchemaRenderer.test.js src/components/forms/DirectionalInput.test.js src/components/admin/pricingSlabs.test.js src/components/admin/questionLabels.test.js",
+    "test:commerce": "node tests/commerce.mjs",
+    "test": "node --test src/lib/report.test.js src/lib/access.test.js src/lib/orderDraft.test.js src/lib/catalogPresentation.test.js src/lib/productRendering.test.js src/lib/ssrDocument.test.js src/lib/whatsapp.test.js src/lib/orderContact.test.js src/lib/artwork.test.js src/lib/catalogEdit.test.js src/lib/adminPages.test.js src/lib/refresh.test.js src/lib/submissionReference.test.js src/lib/checkout.test.js src/lib/origins.test.js src/lib/session.test.js src/components/forms/FormSchemaRenderer.test.js src/components/forms/DirectionalInput.test.js src/components/admin/pricingSlabs.test.js src/components/admin/questionLabels.test.js",
     "lint": "eslint .",
     "preview": "vite preview"
   },

@@ -1,3 +1,6 @@
+import Developer from "./pages/Developer";
+import { ProductDetail } from "./pages/ProductDetail";
+import { Enquiry } from "./pages/Enquiry";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { StaticRouter } from "react-router";
@@ -14,7 +17,7 @@ export function render(url: string, initialData?: AppInitialData) {
             createElement(
                 StaticRouter,
                 { location: url },
-                createElement(AppRoutes),
+                <AppRoutes ProductDetail={ProductDetail} Enquiry={Enquiry} Profile={Developer} />,
             ),
         ),
     );

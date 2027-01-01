@@ -1,3 +1,4 @@
+import { installment } from '../services/fees';
 import { pendingGateway } from '../services/paymentAttempts';
 import { rupeesToPaise } from '../services/money';
 import type { Request, Response, NextFunction } from 'express';
@@ -53,6 +54,7 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
                     {
                         enquiryId: job._id,
                         customerId: job.customerId,
+                        feeBreakdownSnapshot: installment(job.feeBreakdownSnapshot, paid < advance, amountPaise, paid),
                         purpose: target < total ? 'advance' : paid ? 'balance' : 'full',
                         amountPaise,
                         method: 'razorpay',

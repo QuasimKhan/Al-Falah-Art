@@ -1,3 +1,5 @@
+import {promote} from './promotions';
+import {feeSchedule} from './fees';
 import { requireAvailableStock } from './stockKeys';
 import { checkedPaise, legacyRupees, percentageOf, slabPrice } from './money';
 import { evaluateCouponEligibility } from './catalogAdminContract';
@@ -11,6 +13,7 @@ import { readQuoteSettings } from '../models/SiteSettings';
 import { AppError, QuoteChanged } from '../utils/AppError';
 
 type PriceProduct = {
+    compareAtPaise?:number; offerLabel?:Quote['offerLabel'];
     isActive: boolean;
     pricingSlabs: Array<{ minQty: number; maxQty?: number | null; unitPricePaise?: number; pricePerUnit?: number }>;
     shippingWeightGrams?: number;
@@ -35,6 +38,8 @@ type PriceSettings = {
     weightRatePaisePerKg?: number;
     minimumDeliveryChargePaise: number;
     maximumDeliveryChargePaise?: number;
+    feeConfig?:import('../../../shared/print').FeeConfig;
+    updatedAt?:Date;
     advancePaymentPercent: number;
 };
 
@@ -54,9 +59,12 @@ export function calculateOrderPrice(input: {
     fulfillmentMode: 'pickup' | 'courier';
     coupon?: PriceCoupon;
     settings: PriceSettings;
+    offlineBalance?:boolean;
     now?: Date;
 }): CalculatedOrderPrice {
     const { product, quantity, fulfillmentMode, settings } = input;
+    if (input.offlineBalance && fulfillmentMode !== 'pickup')
+        throw new AppError('Counter payment requires shop pickup', 400);
     if (!product.isActive) throw new AppError('Product is unavailable', 404);
     const slab = product.pricingSlabs.find(
         (item) => quantity >= item.minQty && (item.maxQty == null || quantity <= item.maxQty),
@@ -99,20 +107,11 @@ export function calculateOrderPrice(input: {
         deliveryChargePaise = Math.min(maximum, Math.max(minimum, deliveryChargePaise));
     }
 
-    const platformFeePaise = 0;
-    const totalPaise = subtotalPaise - discountPaise + deliveryChargePaise + platformFeePaise;
-    if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) throw new AppError('Order amount is too large', 400);
-    const advancePaise = Math.min(totalPaise, percentageOf(totalPaise, settings.advancePaymentPercent));
     return {
-        quantity,
-        unitPricePaise,
-        subtotalPaise,
-        discountPaise,
-        deliveryChargePaise,
-        platformFeePaise,
-        totalPaise,
-        advancePaise,
-        balancePaise: totalPaise - advancePaise,
+        ...(product.compareAtPaise && product.compareAtPaise>unitPricePaise ?
+            {compareAtPaise:product.compareAtPaise,offerLabel:product.offerLabel}:{}),
+        quantity,unitPricePaise,subtotalPaise,discountPaise,deliveryChargePaise,
+        ...feeSchedule(subtotalPaise,discountPaise,deliveryChargePaise,settings,input.offlineBalance),
         couponSnapshot,
         shippingWeightGrams: product.shippingWeightGrams,
     };
@@ -142,6 +141,9 @@ export async function confirmQuoteSettings(expected: string, session: mongoose.C
 }
 
 export async function estimateOrderPrice(input: {
+    offlineBalance?:boolean;
+    deferPromotion?:boolean;
+    buyer?:string;
     choice?: SizeChoice;
     stockVariant?: unknown;
     productId: string;
@@ -170,6 +172,7 @@ export async function estimateOrderPrice(input: {
         if (!coupon) throw new AppError('Coupon is invalid, expired, or fully redeemed', 400);
     }
     const settings = await readQuoteSettings();
+    if (product.fulfillmentType==='READY_TO_SHIP' && input.choice) throw new AppError('Print sizes are unavailable',400);
     const chosen = priceVariant(product.variants, product.customSizing, input.choice, quantity);
     if (input.stockVariant !== undefined &&
         (typeof input.stockVariant !== 'string' || !input.stockVariant.trim() || input.stockVariant.length > 64))
@@ -178,13 +181,14 @@ export async function estimateOrderPrice(input: {
     if (stock) await requireAvailableStock(product._id, stock, quantity);
     const priced = chosen
         ? {
+              compareAtPaise:product.compareAtPaise,offerLabel:product.offerLabel,
               isActive: product.isActive,
               shippingWeightGrams: product.shippingWeightGrams,
               pricingSlabs: [{ minQty: 1, maxQty: null, unitPricePaise: chosen.unitPricePaise }],
           }
         : product;
     const result = {
-        ...calculateOrderPrice({ product: priced, quantity, fulfillmentMode: input.fulfillmentMode, coupon, settings }),
+        ...calculateOrderPrice({ product: priced, quantity, fulfillmentMode: input.fulfillmentMode, coupon, settings, offlineBalance:input.offlineBalance }),
         printChoice: chosen?.printChoice,
         ...promises(
             product.estimatedDays ?? settings.processingDays,
@@ -193,11 +197,13 @@ export async function estimateOrderPrice(input: {
         ),
     };
     const revision = createHash('sha256')
-        .update(JSON.stringify([product.id, product.categoryId, product.designSourcePolicy, product.briefType,
+        .update(JSON.stringify([product.id,product.fulfillmentType, product.categoryId, product.designSourcePolicy, product.briefType,
             product.printSpecificationOptions, settingsVersion(settings), input.fulfillmentMode,
             stock ?? 'default', input.choice?.variantId, input.choice?.width, input.choice?.height, input.choice?.unit, result]))
         .digest('hex');
-    return { product, settingsAt: settingsVersion(settings), revision, ...result };
+    const quote={product,settingsAt:settingsVersion(settings),revision,...result};
+    if(!input.deferPromotion)await promote([quote],settings,input.buyer);
+    return quote;
 }
 
 export function requireQuote(input: Record<string, unknown>, quote: CalculatedOrderPrice & { revision: string },

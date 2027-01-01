@@ -23,7 +23,7 @@ import Proof from '../models/Proof';
 import { createCustomerOrder, recoverCustomerOrder, listMyOrders, getMyOrder } from './orderController';
 
 function query<T>(data: T) {
-    return { populate() { return this; }, sort() { return this; }, select() { return this; }, session() { return this; }, lean() { return data; },
+    return { skip(){return this;},limit(){return this;},populate() { return this; }, sort() { return this; }, select() { return this; }, session() { return this; }, lean() { return data; },
         then(resolve: (value: T) => unknown) { return resolve(data); } };
 }
 

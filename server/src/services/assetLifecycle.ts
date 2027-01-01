@@ -5,6 +5,8 @@ import mongoose, { type ClientSession, Schema, model } from 'mongoose';
 import { privateCloudinary } from '../config/cloudinary';
 import { AppError } from '../utils/AppError';
 import Category from '../models/Category';
+import {Review} from '../models/Review';
+import {Promotion} from './promotions';
 import Product from '../models/Product';
 import DesignTemplate from '../models/DesignTemplate';
 import DesignSample from '../models/DesignSample';
@@ -85,7 +87,7 @@ async function referenced(id: string, delivery: string) {
     // Generated IDs contain only letters, digits, slashes and hyphens. Also
     // recognize transformed public URLs and snapshots retained by inactive jobs.
     const match = new RegExp(id);
-    return await Product.exists({ $or: [{ imageUrl: match }, { gallery: match }] }) ||
+    return await Review.exists({mediaUrls:match}) || await Promotion.exists({$or:[{"rule.imageUrl":match},{"rule.mobileImage":match}]}) || await Product.exists({ $or: [{ imageUrl: match }, { gallery: match }] }) ||
         await Category.exists({ imageUrl: match }) || await DesignSample.exists({ imageUrl: match }) ||
         await DesignTemplate.exists({ previewUrl: match }) ||
         await SiteSettings.exists({ $or: [{ shopLogoUrl: match }, { heroImageUrl: match }, { managerPhotoUrl: match }] }) ||

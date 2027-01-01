@@ -1,3 +1,4 @@
+import { installment } from '../services/fees';
 import { availablePoll, pollLease, runPaymentCheck } from '../services/paymentWorker';
 import { workerControl } from '../services/workerControl';
 import { pendingGateway, pendingStatuses, hasUncertainReference } from '../services/paymentAttempts';
@@ -44,6 +45,8 @@ export async function createOrderPayment(req: Request, res: Response, next: Next
                     ? order.state === 'PENDING_ADVANCE'
                     : order.state === 'READY_FOR_DISPATCH' ||
                       (order.fulfillmentMode === 'pickup' && order.state === 'READY_FOR_PICKUP');
+            if(purpose==='balance' && order.feeBreakdownSnapshot?.offlineBalance)
+                throw new AppError('This balance is payable at the counter',409);
             if (!allowed) throw new AppError('Payment is not due at this stage', 409);
             if (await GatewayEvent.exists({ orderId: order._id, outcome: 'review' }).session(session))
                 throw new AppError('A payment is under review. Please do not pay again.', 409);
@@ -79,6 +82,7 @@ export async function createOrderPayment(req: Request, res: Response, next: Next
                         amountPaise,
                         currency: 'INR',
                         purpose,
+                        feeBreakdownSnapshot: installment(order.feeBreakdownSnapshot,purpose==='advance',amountPaise,paid),
                         provider: 'razorpay',
                         method: 'razorpay',
                         status: 'pending',
@@ -184,6 +188,8 @@ export async function recordOfflinePayment(req: Request, res: Response, next: Ne
                     409,
                 );
             const settled = await totalPaid(order._id, session);
+            if(order.feeBreakdownSnapshot?.onlineOnly && order.feeBreakdownSnapshot.balanceFeePaise)
+                throw new AppError('This balance includes an online fee. Use the online checkout.',409);
             if (amountPaise > order.priceSnapshot.totalPaise - settled)
                 throw new AppError('Payment exceeds the outstanding balance', 400);
             [payment] = await Payment.create(
@@ -196,6 +202,7 @@ export async function recordOfflinePayment(req: Request, res: Response, next: Ne
                         currency: 'INR',
                         purpose: 'balance',
                         provider: 'offline',
+                        feeBreakdownSnapshot:installment(order.feeBreakdownSnapshot,false,amountPaise,settled),
                         idempotencyKey: key,
                         method,
                         status: 'verified',
@@ -398,7 +405,7 @@ async function settle(entity: Capture, kind: string, eventId: string) {
                 if (stock && (stock.state !== 'held' || !stock.expiresAt || stock.expiresAt <= now))
                     return review('Inventory hold expired');
                 await confirmOrderStock(order._id, session, now);
-                transitionOrder(order, 'ARTWORK_REVIEW', { type: 'system' }, 'Razorpay advance verified');
+                transitionOrder(order, order.fulfillmentType==='READY_TO_SHIP'?'CONFIRMED':'ARTWORK_REVIEW', { type: 'system' }, 'Razorpay advance verified');
             }
             await Payment.updateMany(
                 { orderId: order._id, _id: { $ne: payment._id }, ...pendingGateway },

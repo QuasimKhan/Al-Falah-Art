@@ -1,3 +1,4 @@
+import { MemoryCache, type CacheAdapter } from '../services/catalogCache';
 import { catalogPath, productPath } from '../../../shared/returnPath.mjs';
 import type { CatalogCategory, CatalogProduct } from '../../../shared/print';
 import { customFormSchema, effectiveVersion } from '../services/customFormSchema';
@@ -44,11 +45,17 @@ export function categoryData(category: ICategory): CatalogCategory {
     };
 }
 
+import {Review,visible,publicFields} from '../models/Review';
 export function productData(product: IProduct, category: ICategory): CatalogProduct {
     const title = product.seoTitle || product.localizedName?.en || product.name;
     const description = product.seoDescription || product.localizedDescription?.en || product.description || '';
     const slug = product.slug || product._id.toString();
     return {
+        ratingCount:product.ratingCount??0,ratingAvg:product.ratingAvg??0,ratingDistribution:product.ratingDistribution,
+        fulfillmentType:product.fulfillmentType??'PRINT_CUSTOM',sku:product.sku,
+        requiresArtwork: false, // Printing allows studio work or a template without a customer upload.
+        requiresProofApproval:product.fulfillmentType!=='READY_TO_SHIP',
+        compareAtPaise:product.compareAtPaise,offerLabel:product.offerLabel,
         id: product._id.toString(),
         slug,
         name: product.name,
@@ -110,10 +117,15 @@ function activeBanner(
 
 type ICatalogSiteSettings = Pick<ISiteSettings, 'offerBanner' | 'heroTitle' | 'heroSummary'>;
 
+const navigation: CacheAdapter|undefined = serverEnvironment.CACHE_STORE==='memory' && serverEnvironment.NODE_ENV==='production' ? new MemoryCache():undefined;
 export const getCategories = async (_req: Request, res: Response, next: NextFunction) => {
     try {
-        const categories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
-        res.status(200).json({ success: true, data: (categories as unknown as ICategory[]).map(categoryData) });
+        const cached = await navigation?.get('categories');
+        if (cached) return res.type('json').send(cached);
+        const categories = await Category.find({ isActive: true }).sort({ name: 1 }).limit(500).lean();
+        const payload = { success: true, data: (categories as unknown as ICategory[]).map(categoryData) };
+        if (navigation) await navigation.set('categories', JSON.stringify(payload), 10000);
+        res.status(200).json(payload);
     } catch (error) {
         next(error);
     }
@@ -134,7 +146,7 @@ async function productStock(productIds: mongoose.Types.ObjectId[]) {
 
 export const getProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const activeCategories = await Category.find({ isActive: true }).sort({ name: 1 }).lean();
+        const activeCategories = await Category.find({ isActive: true }).sort({ name: 1 }).limit(500).lean();
         const categories = activeCategories as unknown as ICategory[];
         const requestedSlug = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : undefined;
         const selectedCategory = requestedSlug ? categories.find((category) => category.slug === requestedSlug) : undefined;
@@ -226,6 +238,7 @@ export const getProductBySlug = async (req: Request, res: Response, next: NextFu
             success: true,
             data: {
                 ...productData(product as unknown as IProduct, category as unknown as ICategory),
+                reviews:product.ratingCount ? await Review.find({productId:product._id,...visible}).select(publicFields).sort({createdAt:-1}).limit(3).lean():[],
                 variants: (await productStock([product._id])).get(String(product._id)) ?? [],
             },
         });
@@ -266,59 +279,31 @@ export const getProductTemplates = async (req: Request, res: Response, next: Nex
 
 export const getSamples = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const activeCategories = await Category.find({ isActive: true }).lean();
+        const activeCategories = await Category.find({ isActive: true }).limit(500).lean();
         const categories = activeCategories as unknown as ICategory[];
         const activeCategoryIds = categories.map((category) => category._id);
-        const products = await Product.find(buildPublicProductFilter(activeCategoryIds)).lean();
-        const activeProducts = products as unknown as IProduct[];
-        const productParam = typeof req.query.product === 'string' ? req.query.product.trim() : undefined;
-        const categoryParam = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : undefined;
-        let filter: Record<string, unknown>;
-
-        if (productParam) {
-            const selectedProduct = activeProducts.find((product) =>
-                mongoose.Types.ObjectId.isValid(productParam)
-                    ? product._id.toString() === productParam
-                    : product.slug === productParam.toLowerCase(),
-            );
-            if (!selectedProduct) return res.status(200).json({ success: true, data: [] });
-            filter = {
-                isActive: true,
-                $or: [
-                    { productId: selectedProduct._id },
-                    { categoryId: selectedProduct.categoryId },
-                ],
-            };
-        } else if (categoryParam) {
-            const selectedCategory = categories.find((category) => category.slug === categoryParam);
-            if (!selectedCategory) return res.status(200).json({ success: true, data: [] });
-            const categoryProductIds = activeProducts
-                .filter((product) => product.categoryId.toString() === selectedCategory._id.toString())
-                .map((product) => product._id);
-            filter = {
-                isActive: true,
-                $or: [
-                    { categoryId: selectedCategory._id },
-                    { productId: { $in: categoryProductIds } },
-                ],
-            };
-        } else {
-            filter = {
-                isActive: true,
-                $or: [
-                    { categoryId: { $in: activeCategoryIds } },
-                    { productId: { $in: activeProducts.map((product) => product._id) } },
-                ],
-            };
-        }
-
-        // Apply the public visibility filter before limiting historical sample lookups.
-        if (typeof req.query.sample === 'string') {
-            const key = req.query.sample.toLowerCase();
-            filter = { $and: [filter, mongoose.isObjectIdOrHexString(key)
-                ? { $or: [{ slug: key }, { _id: key, slug: { $in: [null, ''] } }] } : { slug: key }] };
-        }
-        const samples = await DesignSample.find(filter as never).sort({ createdAt: -1 }).limit(100).lean();
+        const visibility = buildPublicProductFilter(activeCategoryIds);
+        const {product, category, sample} = req.query;
+        const byKey = (key: string) => mongoose.isObjectIdOrHexString(key)
+            ? { _id: new mongoose.Types.ObjectId(key) } : { slug: key.toLowerCase() };
+        const chosen = typeof product === 'string' ? await Product.findOne({ ...visibility, ...byKey(product) })
+            .select('categoryId').lean() : null;
+        const group = categories.find(c => c.slug === category);
+        if ((product && !chosen) || (!product && category && !group))
+            return res.json({ success: true, data: [] });
+        const samples = await DesignSample.aggregate<IDesignSample>([
+            { $match: { isActive:true, ...(typeof sample === 'string' && { $or:[
+                {slug:sample.toLowerCase()}, {...byKey(sample), ...(mongoose.isObjectIdOrHexString(sample) && {slug:{$in:[null,'']}})}
+            ] }) } },
+            { $sort: { createdAt:-1,_id:-1 } },
+            { $lookup: { from:Product.collection.name, localField:'productId', foreignField:'_id',
+                pipeline:[{$match:visibility},{$project:{categoryId:1,name:1,slug:1}}], as:'linked' } },
+            { $set: { effective: { $ifNull:['$categoryId',{$first:'$linked.categoryId'}] } } },
+            { $match: { effective: chosen?.categoryId ?? group?._id ?? {$in:activeCategoryIds},
+                $or:[{productId:null},{'linked.0':{$exists:true}}] } },
+            { $limit:100 }
+        ]);
+        const activeProducts = samples.flatMap(row => (row as IDesignSample & {linked:IProduct[]}).linked);
         const productById = new Map(activeProducts.map((product) => [product._id.toString(), product]));
         const categoryById = new Map(categories.map((category) => [category._id.toString(), category]));
         const visibleSamples = (samples as unknown as IDesignSample[]).filter((sample) => {

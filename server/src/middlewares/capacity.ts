@@ -18,6 +18,10 @@ const windowMs = 60000;
 const leaseMs = 90000;
 
 function operation(path: string, method: string): keyof Limits {
+    if (path === '/events/batch') return 'analytics';
+    if (path.startsWith('/reviews') && method !== 'GET') return 'reviews';
+    if (path === '/cart') return 'checkout';
+    if (path === '/cart/estimate') return 'estimate';
     if (path === '/auth/google') return 'signIn';
     if (path === '/auth/google/callback') return 'callback';
     if (path === '/orders/estimate' || path === '/enquiries/calculate-price') return 'estimate';
@@ -67,7 +71,26 @@ function busy(res: Response, seconds: number) {
 }
 const unavailable = () => new AppError('Service temporarily busy. Please retry shortly.', 503);
 
-export function requestBudget(store = sharedCapacity, limits = env.REQUESTS_PER_MINUTE, clock = Date.now): RequestHandler {
+export interface RateStore { increment(id: string, expiresAt: Date): Promise<number> }
+export class MemoryAdapter implements RateStore {
+    private windows = new Map<string, {count: number; expires: number}>();
+    async increment(id: string, expiresAt: Date) {
+        const now = Date.now();
+        for (const [key,row] of this.windows) {
+            if (row.expires > now) break;
+            this.windows.delete(key);
+        }
+        let row = this.windows.get(id);
+        if (!row) {
+            if (this.windows.size >= 10000) throw unavailable();
+            row = {count: 0, expires: +expiresAt};
+            this.windows.set(id,row);
+        }
+        return ++row.count;
+    }
+}
+const rateStore: RateStore = env.RATE_STORE === 'mongo' ? sharedCapacity : new MemoryAdapter();
+export function requestBudget(store: RateStore = rateStore, limits = env.REQUESTS_PER_MINUTE, clock = Date.now): RequestHandler {
     return async (req, res, next) => {
         const path = req.path.toLowerCase().replace(/\/$/, '');
         // Logout must be available even when temporary storage is offline.

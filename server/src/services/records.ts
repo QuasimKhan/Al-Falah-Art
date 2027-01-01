@@ -1,6 +1,5 @@
 import { rupeesToPaise } from './money';
 import { readFileSync, existsSync } from 'node:fs';
-import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import type { IOrder } from '../models/Order';
 import type { IEnquiry } from '../models/Enquiry';
@@ -82,7 +81,9 @@ export async function records(jobs: (IOrder | IEnquiry)[], settings: ISiteSettin
             : (job.stages ?? []).map((h) => [h.at, h.status]);
         const proofs = modern ? approvals.orders.get(id) ?? [] : [];
         return {
-            ref,
+            ref,offerLabel: modern ? job.productSnapshot.offerLabel?.en : undefined,compareAtPaise: modern ? job.productSnapshot.compareAtPaise : undefined,
+            fee:job.feeBreakdownSnapshot,
+            fulfillmentType:modern ? job.fulfillmentType : undefined,
             recordKind: modern ? 'Order' : 'Enquiry',
             created: job.createdAt,
             stage: modern ? job.state : job.status,
@@ -315,10 +316,12 @@ export async function printHtml(rows: RecordData[], title: string, audit = false
             </div></div>
             <div class="item"><b dir="auto">${e(r.product)}</b><p dir="auto">${e(r.details)}</p></div>
             <table><tbody>
+                ${r.fulfillmentType==='READY_TO_SHIP'?line('Fulfillment','Ready to ship'):''}
+                ${r.compareAtPaise && r.compareAtPaise>p.unitPricePaise?line('Compare at / unit' + (r.offerLabel ? ' · ' + r.offerLabel : ''),rs(r.compareAtPaise)+' · Save '+rs(r.compareAtPaise-p.unitPricePaise)):''}
                 ${line('Subtotal · ' + r.quantity + ' × ' + rs(p.unitPricePaise), rs(p.subtotalPaise))}
                 ${line('Discount' + (r.coupon ? ' · ' + r.coupon : ''), (p.discountPaise ? '−' : '') + rs(p.discountPaise))}
                 ${line(r.pickup ? 'Shop Pickup' : 'Home Delivery', r.pickup ? 'Free (₹0)' : rs(p.deliveryChargePaise))}
-                ${line('Platform fee', rs(p.platformFeePaise))}
+                ${line(r.fee?.label.en??'Platform fee', rs(p.platformFeePaise))}
             </tbody><tfoot>
                 ${line(closed ? 'Original order total' : 'Total', rs(p.totalPaise), 'total')}
                 ${line('Paid', rs(r.summary.amountPaid))}
@@ -346,9 +349,11 @@ export async function printHtml(rows: RecordData[], title: string, audit = false
 }
 let active = 0;
 export async function pdf(html: string) {
-    if (active >= 2) throw new AppError('PDF service busy. Use the print view or retry shortly.', 503);
+    if (serverEnvironment.SERVER_PDF === 'off') throw new AppError('Use the print view and choose Save as PDF.', 503);
+    if (active >= 1) throw new AppError('PDF service busy. Use the print view or retry shortly.', 503);
     active++;
     try {
+        const { chromium } = await import('playwright-core');
         const browser = await chromium.launch({
             executablePath: ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'].find(
                 existsSync,

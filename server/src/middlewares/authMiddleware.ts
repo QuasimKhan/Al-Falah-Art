@@ -1,3 +1,5 @@
+import {Audit} from '../models/Activity';
+import {serviceEvent} from '../services/diagnostics';
 import crypto from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { serverEnvironment } from '../config/env';
@@ -28,7 +30,7 @@ export function createAuthMiddleware(dependencies: AuthMiddlewareDependencies) {
         if (!claims) throw new SessionError('AUTH_REQUIRED');
 
         const user = await dependencies.findUserById(claims.sub);
-        if (!user || !user.isActive) throw new SessionError('AUTH_REQUIRED');
+        if (!user || !user.isActive || (claims.sessionVersion??0)!==(user.sessionVersion??0)) throw new SessionError('AUTH_REQUIRED');
 
         // The current allowlist is authoritative so removing an admin takes effect
         // without waiting for the browser's signed session to expire.
@@ -41,7 +43,7 @@ export function createAuthMiddleware(dependencies: AuthMiddlewareDependencies) {
 
         // Refresh a signed role claim after a legitimate allowlist change.
         if (claims.role !== role) {
-            res.cookie(AUTH_COOKIE_NAME, signAppToken(user._id.toString(), role, dependencies.jwtSecret), authCookieOptions());
+            res.cookie(AUTH_COOKIE_NAME, signAppToken(user._id.toString(), role, dependencies.jwtSecret,user.sessionVersion), authCookieOptions());
         }
         return user;
     };
@@ -71,6 +73,17 @@ export function createAuthMiddleware(dependencies: AuthMiddlewareDependencies) {
             return next(new SessionError('CSRF_MISMATCH'));
         }
 
+        if(req.user?.role==='admin'&&/^(?:\/api\/v1\/(admin|records|mail|enquiries\/admin))/.test(req.originalUrl)){
+            const target=req.params.id||req.body?.id||req.body?.productId;
+            const requestId=String(_res.getHeader('X-Request-ID')??'');
+            const record={actor:req.user._id,requestId,target:typeof target==='string'&&/^[a-f0-9]{24}$/i.test(target)?target:undefined,
+                action:req.method+' '+_res.locals.mount+req.route.path};
+            void Audit.create(record).then(()=>{
+                _res.once('finish',()=>{void Audit.create({...record,status:_res.statusCode}).catch(()=>serviceEvent('AUDIT_FAILED','error'))});
+                next()
+            },next);
+            return;
+        }
         next();
     };
 

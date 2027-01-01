@@ -126,7 +126,14 @@ const variant = z
         ),
     })
     .strict();
+import {feeConfig,localized} from './fees';
 const productFields = {
+    fulfillmentType:z.enum(['PRINT_CUSTOM','READY_TO_SHIP']).optional(),
+    sku:z.string().trim().max(64).optional(),
+    shippingDimensionsCm:z.array(z.number().int().positive().max(1000)).length(3).nullable().optional(),
+    compareAtPaise:z.number().int().positive().nullable().optional(),
+    offerLabel:localized.refine(v=>Object.values(v).every(text=>!/[\p{N}%₹]|stock|hurry|limited|last|only|जल्दी|स्टॉक|सीमित|اسٹاک|محدود/iu.test(text)),
+        'Savings are calculated automatically. Use a descriptive label without urgency.').nullable().optional(),
     estimatedDays: z.number().int().min(0).max(365).nullable().optional(),
     formSchema: formSchema.nullable().optional(),
     gallery: z.array(httpsUrl).max(12).optional(),
@@ -398,6 +405,7 @@ const settingsFields = {
     tagline: z.string().trim().max(200),
     processingDays: z.number().int().min(0).max(365),
     deliveryDays: z.number().int().min(0).max(365),
+    autoPublishVerified:z.boolean(), feeConfig,
     advancePaymentPercent: z.number().int().min(1).max(100),
     deliveryChargeMode: z.enum(['flat', 'weight']),
     flatDeliveryChargePaise: z.number().int().min(0),

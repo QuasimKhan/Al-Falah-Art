@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "test": "export ENV_FILE=/dev/null MONGO_URI=mongodb://127.0.0.1:27017/al-falah-test JWT_SECRET=al-falah-test-secret-that-is-at-least-32-characters && node --import tsx src/config/environment.test.ts && node --import tsx src/auth/authService.test.ts && node --import tsx src/auth/oauthAttempts.test.ts && node --import tsx src/auth/handshake.test.ts && node --import tsx src/middlewares/authMiddleware.test.ts && node --import tsx src/middlewares/requestDiagnostics.test.ts && node --import tsx src/middlewares/capacity.test.ts && node --import tsx src/middlewares/apiInputs.test.ts && node --import tsx src/models/catalogModels.test.ts && node --import tsx src/models/orderModels.test.ts && node --import tsx src/models/enquiryFormSnapshot.test.ts && node --import tsx src/migrations/legacyMigrationPlan.test.ts && node --import tsx src/services/catalogReadContract.test.ts && node --import tsx src/services/catalogAdminContract.test.ts && node --import tsx src/services/printArtworkValidation.test.ts && node --import tsx src/services/stockReservations.test.ts && node --import tsx src/services/idempotency.test.ts && node --import tsx src/services/customFormSchema.test.ts && node --import tsx src/services/curatedPrintForms.test.ts && node --import tsx src/services/variants.test.ts && node --import tsx src/services/finance.test.ts && node --import tsx src/services/orderViews.test.ts && node --import tsx src/services/assetLifecycle.test.ts && node --import tsx src/services/outbox.test.ts && node --import tsx src/services/delivery.test.ts && node --import tsx src/services/workerControl.test.ts && node --import tsx src/services/refunds.test.ts && node --import tsx src/controllers/financialViews.test.ts && node --import tsx src/controllers/paymentRecovery.test.ts && node --import tsx src/controllers/submission.test.ts && node --import tsx src/controllers/fulfillment.test.ts && node --import tsx src/services/orderPricing.test.ts && node --import tsx src/services/orderTransitions.test.ts && node --import tsx src/controllers/adminCatalogController.test.ts && node --import tsx src/controllers/orderArtworkPolicy.test.ts",
+    "test": "export ENV_FILE=/dev/null MONGO_URI=mongodb://127.0.0.1:27017/al-falah-test JWT_SECRET=al-falah-test-secret-that-is-at-least-32-characters && node --import tsx src/config/environment.test.ts && node --import tsx src/auth/authService.test.ts && node --import tsx src/auth/oauthAttempts.test.ts && node --import tsx src/auth/handshake.test.ts && node --import tsx src/middlewares/authMiddleware.test.ts && node --import tsx src/middlewares/requestDiagnostics.test.ts && node --import tsx src/middlewares/capacity.test.ts && node --import tsx src/middlewares/apiInputs.test.ts && node --import tsx src/models/catalogModels.test.ts && node --import tsx src/models/orderModels.test.ts && node --import tsx src/models/enquiryFormSnapshot.test.ts && node --import tsx src/migrations/legacyMigrationPlan.test.ts && node --import tsx src/services/catalogReadContract.test.ts && node --import tsx src/services/catalogAdminContract.test.ts && node --import tsx src/services/printArtworkValidation.test.ts && node --import tsx src/services/stockReservations.test.ts && node --import tsx src/services/idempotency.test.ts && node --import tsx src/services/customFormSchema.test.ts && node --import tsx src/services/curatedPrintForms.test.ts && node --import tsx src/services/variants.test.ts && node --import tsx src/services/finance.test.ts && node --import tsx src/services/orderViews.test.ts && node --import tsx src/services/assetLifecycle.test.ts && node --import tsx src/services/outbox.test.ts && node --import tsx src/services/delivery.test.ts && node --import tsx src/services/workerControl.test.ts && node --import tsx src/services/refunds.test.ts && node --import tsx src/controllers/financialViews.test.ts && node --import tsx src/controllers/paymentRecovery.test.ts && node --import tsx src/controllers/submission.test.ts && node --import tsx src/controllers/fulfillment.test.ts && node --import tsx src/services/commerce.test.ts && node --import tsx src/services/orderPricing.test.ts && node --import tsx src/services/orderTransitions.test.ts && node --import tsx src/controllers/adminCatalogController.test.ts && node --import tsx src/controllers/orderArtworkPolicy.test.ts",
     "migrate:legacy": "node dist/migrations/migrateLegacyData.js",
     "start": "node dist/server.js",
+    "test:commerce": "node tests/commerce.cjs",
     "test:journey": "node tests/journey.cjs"
   },
   "keywords": [],
@@ -19,6 +20,7 @@
     "@fontsource/noto-sans": "^5.3.1",
     "@fontsource/noto-sans-devanagari": "^5.3.2",
     "cloudinary": "^1.41.3",
+    "compression": "^1.8.2",
     "connect-mongo": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -41,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",

@@ -41,9 +41,10 @@ export function inspectPrintArtwork(
     buffer: Buffer,
     declaredMimeType: string,
     minimumResolution?: { width: number; height: number },
+    size = buffer.length,
 ): PrintArtworkMetadata {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new AppError('Uploaded artwork is empty', 400);
-    if (buffer.length > MAX_FILE_BYTES) throw new AppError('Each artwork file must be 20 MiB or smaller', 413);
+    if (size > MAX_FILE_BYTES) throw new AppError('Each artwork file must be 20 MiB or smaller', 413);
 
     let metadata: PrintArtworkMetadata | undefined;
     if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
@@ -61,7 +62,7 @@ export function inspectPrintArtwork(
         metadata = { mimeType: 'image/jpeg', ...dimensions };
     } else if (buffer.length>=30 && buffer.toString('ascii',0,4)==='RIFF' && buffer.toString('ascii',8,12)==='WEBP'){
         const kind=buffer.toString('ascii',12,16);
-        if(buffer.readUInt32LE(4)+8!==buffer.length)throw new AppError('Incomplete WebP image',400);
+        if(buffer.readUInt32LE(4)+8!==size)throw new AppError('Incomplete WebP image',400);
         const packed=buffer.readUInt32LE(21);
         if(kind==='VP8X')metadata={mimeType:'image/webp',width:buffer.readUIntLE(24,3)+1,height:buffer.readUIntLE(27,3)+1};
         else if(kind==='VP8L'&&buffer[20]===47)metadata={mimeType:'image/webp',width:(packed&16383)+1,height:((packed>>>14)&16383)+1};

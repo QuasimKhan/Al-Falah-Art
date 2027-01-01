@@ -2,6 +2,8 @@ import { catalogPath, productPath } from "../../../shared/returnPath.mjs";
 import { startingPrint } from "./catalogPresentation.js";
 
 const privateTitles = {
+    "/cart": "Your cart", "/admin/insights": "Business insights", "/admin/reviews": "Customer reviews",
+    "/admin/promotions": "Promotions",
     "/admin": "Studio dashboard", "/admin/login": "Staff sign-in", "/admin/orders": "Production orders",
     "/admin/customers": "Customers", "/admin/catalog": "Manage catalog", "/admin/settings": "Studio settings",
     "/account/profile": "Your profile", "/account/orders": "Your orders", "/enquiry": "Custom print order",
@@ -35,7 +37,8 @@ function offerFor(product, url) {
     if (!tier || !Number.isSafeInteger(tier.unitPricePaise) || tier.unitPricePaise <= 0 ||
         !Number.isSafeInteger(tier.minQty) || tier.minQty < 1 ||
         (tier.maxQty != null && (!Number.isSafeInteger(tier.maxQty) || tier.maxQty < tier.minQty))) return;
-    const basis = { unitCode: "C62", unitText: "copy" };
+    if(product.fulfillmentType==='READY_TO_SHIP'&&!product.variants?.some(v=>v.available>=tier.minQty))return;
+    const basis = { unitCode: "C62", unitText: product.fulfillmentType === "READY_TO_SHIP" ? "item" : "copy" };
     const price = (tier.unitPricePaise / 100).toFixed(2);
     return {
         "@type": "Offer", url, availability: "https://schema.org/InStock",
@@ -77,6 +80,11 @@ export function pageHead({ origin, path, storefront, category, product, page, lo
     });
     if (product && name) graph.push({
         "@type": "Product", name, url: canonicalUrl, description: product.description || undefined, image,
+        ...(product.ratingCount>0 && product.ratingAvg>0 && {
+            aggregateRating:{"@type":"AggregateRating",ratingValue:product.ratingAvg,ratingCount:product.ratingCount},
+            review:product.reviews?.map(r=>({"@type":"Review",reviewBody:r.body,datePublished:r.createdAt,
+                author:{"@type":"Person",name:"Verified buyer"},reviewRating:{"@type":"Rating",ratingValue:r.rating}}))
+        }),
         offers: offerFor(product, canonicalUrl),
     });
     if (path !== "/") {
@@ -89,3 +97,9 @@ export function pageHead({ origin, path, storefront, category, product, page, lo
     return { title, description, canonicalUrl, social,
         schema: graph.length ? { "@context": "https://schema.org", "@graph": graph } : undefined };
 }
+
+export const developerHead = {
+    title: "Quasim Khan — Full-Stack Engineer",
+    description: "Full-Stack Software Engineer. Selected work includes Al-Falah Art, FocusGuard and Bunchly.",
+    noindex: false,
+};

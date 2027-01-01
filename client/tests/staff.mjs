@@ -90,6 +90,7 @@ async function session(id) {
         }
         if (path === "/admin/customers") searches.push(q);
         const values = {
+            "/health":{status:"ok"},
             "/auth/me":{id,role:"admin",name:"Staff "+id,csrfToken:"test"},
             "/notifications":[], "/catalog/offers":{shop:{name:settings.shopName},offers:[]},
             "/admin/orders/operations":{states:{PRINTING:orders},issues:[],holds:[],refunds:matrix?[{id:job._id,job:"ACT1",orderId:job._id,refundId:"fixture",amountPaise:100}]:[],emails:[],revenue:0,stock:0},
@@ -253,7 +254,8 @@ try {
     await visit(first,"");
     await first.locator(".queue-list a").first().waitFor();
     const queues = await first.locator(".queue-list a").evaluateAll(links => links.map(a => a.href));
-    assert.equal(new Set(queues).size,8);
+    assert.equal(new Set(queues).size,9);
+    assert.ok(queues.some(href=>new URL(href).searchParams.get("state")==="CONFIRMED"));
     for (const url of queues) {
         await second.goto(url);
         await second.getByText("No orders found in this queue.").waitFor();
@@ -280,7 +282,7 @@ try {
     await prompt(second,button(second,"Renew tracking link"),/previous tracking/,true);
     await second.waitForFunction(() => !document.body.textContent.includes("Renewing…"));
     assert.deepEqual(writes.at(-1).body,{legacy:true,expectedVersion:5});
-    console.log("Eight dashboard queues, reconnect, 500/501 export preview and legacy renewal passed");
+    console.log("Nine dashboard queues, reconnect, 500/501 export preview and legacy renewal passed");
     await visit(second,"/settings");
     await second.getByText("Payments, delivery & processing time").click();
     await second.getByLabel(/Maximum delivery charge/).fill("");

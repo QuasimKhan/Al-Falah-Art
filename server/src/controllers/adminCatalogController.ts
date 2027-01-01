@@ -1,9 +1,11 @@
+import { slabPrice } from '../services/money';
 import { adminWindow, adminSort, searchPattern } from '../services/adminPages';
 import { checkAdjustment, transferStock } from '../services/stockKeys';
 import type { StockMove } from '../../../shared/stockKeys.mjs';
 import type { PrintVariant } from '../../../shared/print';
 import { productFormRevision, sameQuestions } from '../services/customFormSchema';
 import { stageAsset, finishAsset, saveWithAssets } from '../services/assetLifecycle';
+import { uploadSource } from '../services/spool';
 import { validateContent, uploadPrivateArtwork, cleanupPrivateArtworkAssets } from '../services/privateAssets';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import mongoose from 'mongoose';
@@ -194,6 +196,16 @@ function crudHandlers(
 }
 
 async function validateProductCategory(data: Record<string, unknown>, existing?: any) {
+    if ((data.fulfillmentType ?? existing?.fulfillmentType) === 'READY_TO_SHIP') {
+        if (existing?.variants?.length || (Array.isArray(data.variants) && data.variants.length))
+            throw new AppError('Reconcile size stock and remove print sizes before switching fulfillment.',409);
+        for (const key of ['formSchema','customSizing','briefType','printSpecificationOptions','designSourcePolicy'])
+            data[key]=undefined;
+    }
+    if (existing?.pricingSlabs?.length && Array.isArray(data.pricingSlabs)) {
+        const prior=slabPrice(existing.pricingSlabs[0]);
+        if (prior!==slabPrice(data.pricingSlabs[0])) data.priorPricePaise=prior;
+    }
     if (data.shippingWeightGrams === null) data.shippingWeightGrams = undefined;
     if (Array.isArray(data.gallery)) data.imageUrl = data.gallery[0];
     else if (typeof data.imageUrl === 'string' && existing?.gallery?.length && data.imageUrl !== existing.imageUrl) {
@@ -488,7 +500,7 @@ export const uploadCatalogImage: RequestHandler = endpoint(async (req) => {
                     : resolve({ imageUrl: result.secure_url, publicId: result.public_id }),
         );
         stream.once('error', reject);
-        stream.end(req.file!.buffer);
+        uploadSource(req.file!).once('error', reject).pipe(stream);
     });
     await finishAsset(staged.id, publicId, imageUrl);
     return { status: 201, data: { imageUrl } };

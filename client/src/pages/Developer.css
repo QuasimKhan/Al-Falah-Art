@@ -1,0 +1,113 @@
+.developer {
+    --signal: #ffab86;
+    --rule: 1px solid #494741;
+    background: #171816;
+    color: #f9f4e9;
+    min-height: 100dvh;
+    font-family: 'Geist Variable', system-ui, sans-serif;
+    font-size: clamp(1rem, 1.3vw, 1.25rem);
+    line-height: 1.65;
+}
+.dev-sheet {
+    width: min(89%, 70rem);
+    margin-inline: auto;
+    padding-block: 1.5rem 4rem;
+}
+.developer a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+    text-decoration-thickness: 1px;
+}
+.developer a:hover,
+.developer a:focus-visible {
+    color: var(--signal);
+    outline-color: currentColor;
+}
+.dev-sheet > a {
+    font-size: 0.875rem;
+    text-decoration: none;
+}
+.dev-title {
+    padding-block: clamp(3rem, 7vw, 6rem);
+}
+.dev-title h1 {
+    font-size: clamp(2rem, 13.7vw, 10.5rem);
+    font-weight: 450;
+    letter-spacing: -0.067em;
+    line-height: 1.12;
+}
+.dev-title em {
+    font-family: var(--font-serif);
+    color: var(--signal);
+    letter-spacing: -0.045em;
+}
+.dev-title p {
+    font-size: clamp(1rem, 2vw, 1.65rem);
+    margin-top: 0.8rem;
+}
+.developer section {
+    display: grid;
+    grid-template-columns: 26% 1fr;
+    border-top: var(--rule);
+    padding-block: 1.6rem;
+}
+.developer h2,
+.developer small {
+    color: var(--signal);
+    text-transform: uppercase;
+    font:
+        500 0.8rem/1.6 ui-monospace,
+        monospace;
+    letter-spacing: 0.105em;
+}
+.developer h2 {
+    padding-block: 0.5rem;
+}
+.developer li {
+    display: grid;
+    grid-template-columns: 3rem minmax(11rem, 40%) auto;
+    align-items: center;
+    padding-block: 0.7rem;
+}
+.developer li:first-child {
+    padding-top: 0;
+}
+.developer li + li {
+    border-top: var(--rule);
+}
+.developer li p {
+    font-size: 0.95rem;
+    color: #cecac1;
+}
+.developer h3 {
+    font-size: clamp(1.3rem, 2vw, 1.75rem);
+    letter-spacing: -0.035em;
+}
+.developer h3 a {
+    text-decoration: none;
+}
+.developer h3 span {
+    color: var(--signal);
+    font-size: 0.65em;
+}
+.dev-links {
+    display: flex;
+    gap: 0 2rem;
+    flex-wrap: wrap;
+}
+@media (max-width: 48rem) {
+    .developer section {
+        grid-template-columns: 100%;
+        padding-block: 1rem;
+    }
+    .developer li {
+        grid-template-columns: 2.25rem auto;
+    }
+    .developer li p {
+        grid-column: 2;
+    }
+}

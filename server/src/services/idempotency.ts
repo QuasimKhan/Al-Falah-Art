@@ -10,8 +10,8 @@ function canonicalize(value: unknown, legacy = false): unknown {
     );
 }
 
-function identities(buffers: readonly Buffer[]) {
-    return buffers.map(buffer => ({
+function identities(buffers: readonly (Buffer | {size:number;sha256:string})[]) {
+    return buffers.map(buffer => !Buffer.isBuffer(buffer) ? buffer : ({
         size: buffer.length,
         sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
     }));
@@ -29,7 +29,7 @@ export function createRequestFingerprint(body: Record<string, unknown>, fileBuff
 
 // Multipart encodes nested objects as JSON strings. Normalize their key order,
 // keep array and file order, and accept the exact older format on replay only.
-export function submissionFingerprints(body: Record<string, unknown>, buffers: readonly Buffer[]) {
+export function submissionFingerprints(body: Record<string, unknown>, buffers: readonly (Buffer | {size:number;sha256:string})[]) {
     const normalized = { ...body };
     for (const field of ['choice', 'designSelection', 'printSpecifications', 'customizationData', 'shippingAddress', 'formData']) {
         const value = body[field];

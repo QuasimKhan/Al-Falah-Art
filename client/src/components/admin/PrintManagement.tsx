@@ -24,6 +24,7 @@ interface CategoryRecord {
 }
 import { VariantEditor, type Setup } from "./VariantEditor";
 interface ProductRecord extends Setup {
+    fulfillmentType?:string;
     briefType?: string;
     _id: string;
     name: string;
@@ -134,8 +135,9 @@ export function PrintManagement({ section, onDraftChange, dirty }: { onDraftChan
             encodeURIComponent(requested!), { signal })).data.data as ProductRecord,
     });
     const picked = selectedProduct.data;
-    const products = { ...productList, data: picked && !productList.data.some(p => p._id === picked._id)
+    const choices = { ...productList, data: picked && !productList.data.some(p => p._id === picked._id)
         ? [picked, ...productList.data] : productList.data };
+    const products={...choices,data:choices.data.filter(p=>section==='stock'||p.fulfillmentType!=='READY_TO_SHIP')};
     const chosen = requested ? products.data.find(p => p._id === requested)?._id || "" : products.data[0]?._id || "";
     const templateProduct = section === "print" ? chosen : productId;
     const templates = useQuery({

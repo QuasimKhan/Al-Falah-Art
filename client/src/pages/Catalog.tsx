@@ -1,8 +1,10 @@
+import {track} from '../lib/activity'
 import { CatalogSkeleton, ResultPanel } from "../components/ui/Feedback";
 import { localized, useLabels } from "../lib/labels";
 import { catalogParams } from "../../../shared/returnPath.mjs";
 import { useWords, useLanguage } from "../lib/studio";
-import { useState } from "react";
+import {demand} from '../../../shared/demand.mjs'
+import { useEffect,useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { Search, SlidersHorizontal } from "lucide-react";
@@ -72,6 +74,11 @@ export function Catalog() {
         getNextPageParam: page => page.hasMore ? page.nextCursor : null,
         staleTime: 60_000,
     });
+    const resultCount=products.data?.pages[0]?.items.length
+    useEffect(()=>{
+        const term=demand(searchTerm)
+        if(term&&resultCount!==undefined)track('search_query',{term,resultCount})
+    },[searchTerm,resultCount])
     const loadedProducts = distinctProducts(products.data?.pages ?? []);
     function reset() {
         if (invalid) setSearchParams(filters, { replace: true });

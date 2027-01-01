@@ -3,6 +3,7 @@ import type { IEnquiry } from '../models/Enquiry';
 import { randomUUID } from 'node:crypto';
 
 const milestones: Record<string, string> = {
+    CONFIRMED:'Order confirmed. Ready to pack',
     ARTWORK_REVIEW: 'Artwork in review',
     DESIGNING: 'Design in progress',
     PROOF_SHARED: 'Your proof is ready',

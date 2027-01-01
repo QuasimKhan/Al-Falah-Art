@@ -49,7 +49,7 @@ test('reject malformed route inputs before business handlers and keep private re
         for (const path of [
             'auth/google?returnTo=a&returnTo=b', 'auth/google/callback?state=a&state=b', 'payments/verify?id=x',
             'customers/me?fields=*', 'notifications?limit=99', 'mail/status?id=1', 'mail/status?page=0', 'mail/status?campaignPage=1&campaignPage=2', 'enquiries/admin?sort=x',
-            'orders/me?page=2', 'admin/metrics?month=2026-13', 'admin/inventory?history=maybe',
+            'orders/me?page=0', 'admin/metrics?month=2026-13', 'admin/inventory?history=maybe',
             'records/export?from=2026-02-29', 'records/export?from=2026-03-02&to=2026-03-01',
             'records/export?scope=all&state=PRINTING', 'records/export?scope=enquiries&state=PRINTING',
             'records/export?scope=all&q=customer', 'records/export?scope=invalid',
@@ -96,6 +96,8 @@ test('all mounted API boundaries match the expected role and CSRF policy', async
     const { createCsrfToken, signAppToken } = await import('../auth/authService');
     const { default: User } = await import('../models/User');
     const { default: Allowlist } = await import('../models/AdminAllowlist');
+    const {Audit}=await import('../models/Activity');
+    t.mock.method(Audit,'create',async()=>({}));
     t.mock.method(sharedCapacity, 'increment', async () => 1);
     t.mock.method(console, 'log', () => {});
     const people = ['guest','customer','other','disabled','admin','revoked'];
@@ -108,7 +110,7 @@ test('all mounted API boundaries match the expected role and CSRF policy', async
         lean: async () => ({ isActive: email === 'admin@example.test' }),
     }));
     const mounts = ['mail','records','catalog','admin','enquiries','auth','payments','orders','admin/orders',
-        'notifications','customers','admin'];
+        'notifications','customers','admin','cart','','',''];
     type Layer = {
         handle: express.RequestHandler & { stack?: Layer[] };
         route?: { path: string; methods: Record<string,boolean>; stack: Layer[] };
@@ -120,7 +122,7 @@ test('all mounted API boundaries match the expected role and CSRF policy', async
         const { path, methods, stack } = layer.route;
         const full = (prefix+path).replace(/\/$/,'');
         const staff = /^\/api\/v1\/(admin\/|enquiries\/admin|mail\/(status|retry|resolve|campaigns)|records\/(renew|export|:id))/.test(full);
-        const user = /^\/api\/v1\/(customers|notifications|mail\/preference|auth\/me|payments\/verify|enquiries$|orders(?!\/estimate))/.test(full);
+        const user = /^\/api\/v1\/(customers|notifications|mail\/preference|auth\/me|payments\/verify|enquiries$|reviews(?!\/product)|cart$|orders(?!\/estimate))/.test(full);
         const route = full.replace(/:id|:proofId/g, ids[1]).replace(':slug','cards').replace(':index','0')
             .replace(':trackingToken','valid_reference').replace(':token',prefix.endsWith('/mail') ? ids[1]+'.'+'b'.repeat(64) : 'valid_reference')
             + (full.endsWith('/catalog/recent') ? '?ids='+ids[1] : '');
@@ -134,12 +136,12 @@ test('all mounted API boundaries match the expected role and CSRF policy', async
     for (const layer of app.router.stack as unknown as Layer[]) {
         if (layer.route) register(layer,'');
         else if (layer.handle.stack) {
-            const prefix = '/api/v1/'+mounts.shift();
+            const prefix = ('/api/v1/'+mounts.shift()).replace(/\/$/,'');
             for (const item of layer.handle.stack) register(item,prefix);
         }
     }
     assert.equal(mounts.length,0);
-    assert.equal(requests.length,99); // Baseline 95 plus four new registrations.
+    assert.equal(requests.length,123);
     const listener = app.listen(0,'127.0.0.1');
     try {
         await once(listener, 'listening');

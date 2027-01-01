@@ -1,4 +1,4 @@
-import { pageHead, privateHead } from './src/lib/pageHead.js';
+import { developerHead, pageHead, privateHead } from './src/lib/pageHead.js';
 import { buildSitemap } from './src/lib/sitemap.js';
 import { catalogLink, catalogParams, historicalLink } from '../shared/returnPath.mjs';
 import { routeKind } from './src/lib/routePolicy.js';
@@ -104,6 +104,13 @@ export function createRenderer({ dist, render, shopPages, index, webOrigin, inte
 
         const kind = routeKind(url.pathname, shopPages);
         if (kind === 'missing') return missing();
+        if (/^\/developer\/?$/.test(url.pathname)) {
+            response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=0, s-maxage=300' });
+            return response.end(renderDocument(index, {
+                ...developerHead, origin: webOrigin, canonicalUrl: webOrigin + '/developer',
+                contentHtml: render('/developer').html,
+            }));
+        }
         const productMatch = url.pathname.match(/^\/products\/([^/]+)\/?$/);
         const shopPage = shopPages.find(page => page.path === url.pathname.replace(/\/$/, ''));
         if (productMatch || legacy || shopPage || ['/', '/catalog', '/catalog/'].includes(url.pathname)) {

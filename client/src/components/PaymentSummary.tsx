@@ -1,3 +1,4 @@
+import { Saving } from "./checkout/PriceDetails";
 import { localDate, stateLabel } from "../lib/orderMessages";
 import { useLanguage } from "../lib/studio";
 import { useLabels } from "../lib/labels";
@@ -6,6 +7,7 @@ import { apiBase } from "../lib/axios";
 import { formatRupees } from "../lib/catalog";
 
 type RecordSummary = {
+    feeBreakdownSnapshot?:import('../../../shared/print').FeeSnapshot;
     state?: string;
     status?: string;
     trackingToken?: string;
@@ -18,7 +20,8 @@ type RecordSummary = {
     amountPaid?: number;
     balanceDue?: number;
     paymentSummary?: { settledPaise: number; outstandingPaise: number };
-    priceSnapshot?: { totalPaise: number; deliveryChargePaise?: number };
+    productSnapshot?: {compareAtPaise?: number; offerLabel?:import("../../../shared/print").LocalText;productName?:string};
+    priceSnapshot?: { unitPricePaise?:number;totalPaise: number; deliveryChargePaise?: number };
     pricingSnapshot?: { totalPayable: number; deliveryCharge?: number };
     fulfillmentMode?: string;
     deliveryMode?: string;
@@ -61,6 +64,8 @@ export function PaymentSummary({ order }: { order: RecordSummary }) {
                 </strong>
             </div>
             {order.paymentReview && <p role="alert">{tr("Payment under review. Do not pay or collect again.")}</p>}
+            {order.priceSnapshot?.unitPricePaise !== undefined && <Saving price={order.priceSnapshot.unitPricePaise} before={order.productSnapshot?.compareAtPaise} label={order.productSnapshot?.offerLabel} />}
+            {order.feeBreakdownSnapshot && <p>{order.feeBreakdownSnapshot.label[locale]} · {formatRupees(order.feeBreakdownSnapshot.platformFeeTotalPaise)} {order.feeBreakdownSnapshot.offlineBalance && tr("Pay balance at the shop")}</p>}
             <dl className="flex flex-wrap justify-between gap-2 py-3 tabular-nums">
                 {Object.entries({ Total: total, Paid: paid,
                     ...(order.waivedPaise ? { Waived: order.waivedPaise } : {}),

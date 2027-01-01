@@ -21,7 +21,7 @@ import { records, csv } from '../services/records';
 
 function query<T>(data: T) {
     return {
-        select() { return this; }, limit() { return this; }, session() { return this; }, sort() { return this; },
+        skip(){return this;}, select() { return this; }, limit() { return this; }, session() { return this; }, sort() { return this; },
         lean() { return data; }, then(resolve: (v: T) => unknown) { return resolve(data); },
     };
 }

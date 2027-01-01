@@ -56,3 +56,9 @@ export function shutdownHandler(options: {
     }
     return () => draining ??= drain();
 }
+
+export interface JobRunner { start(passes:WorkerPass[]): {stop:()=>Promise<void>} }
+export const runners:Record<'inline'|'disabled', JobRunner>={
+    inline:{start:scheduleWorkers},
+    disabled:{start:()=>({stop:async()=>{workerControl.stopping=true}})}
+}

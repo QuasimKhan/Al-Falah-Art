@@ -10,7 +10,7 @@ export function requestDiagnostics(production: boolean, write = (line: string) =
         if (!req.path.startsWith('/api/v1/catalog/')) res.set('Cache-Control', 'private, no-store');
         res.once('finish', () => {
             const route = typeof req.route?.path === 'string'
-                ? (res.locals.mount ?? '') + req.route.path
+                ? (req.route.path.startsWith('/api/') ? '' : res.locals.mount ?? '') + req.route.path
                 : 'unmatched';
             const status = res.statusCode;
             const ms = Math.round(performance.now() - started);

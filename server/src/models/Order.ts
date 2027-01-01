@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 
 export const ORDER_STATES = [
     'PENDING_ADVANCE',
+    'CONFIRMED',
     'ARTWORK_REVIEW',
     'DESIGNING',
     'PROOF_SHARED',
@@ -55,7 +56,14 @@ export interface IOrder extends Document, FinancialFields {
     idempotencyKey?: string;
     requestFingerprint?: string;
     customerId?: mongoose.Types.ObjectId;
+    fulfillmentType?:'READY_TO_SHIP'|'PRINT_CUSTOM';
+    reviewPromptDismissedAt?:Date;reviewSnoozeUntil?:Date;reviewedAt?:Date;
+    checkoutId?:string;
+    feeBreakdownSnapshot?:import('../../../shared/print').FeeSnapshot;
+    promotionGroupSize?: number;
+    promotionId?:string;promotionDiscountPaise?:number;
     productSnapshot: {
+        compareAtPaise?:number;offerLabel?:import('../../../shared/print').LocalText;sku?:string;
         productId: mongoose.Types.ObjectId;
         categoryId: mongoose.Types.ObjectId;
         productSlug: string;
@@ -182,9 +190,16 @@ const OrderSchema = new Schema<IOrder>(
         idempotencyKey: { type: String, trim: true, minlength: 8, maxlength: 128, immutable: true },
         requestFingerprint: { type: String, match: /^[a-f\d]{64}$/i, immutable: true },
         customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
+        reviewPromptDismissedAt:Date,reviewSnoozeUntil:Date,reviewedAt:Date,
+        checkoutId:{type:String,immutable:true,index:true},
+        fulfillmentType:{type:String,enum:['PRINT_CUSTOM','READY_TO_SHIP'],default:'PRINT_CUSTOM',immutable:true},
+        feeBreakdownSnapshot:{type:Schema.Types.Mixed,immutable:true},
+        promotionGroupSize: { type: Number, immutable: true, min: 2, max: 10 },
+        promotionId:{type:String,immutable:true},promotionDiscountPaise:{type:Number,immutable:true},
         productSnapshot: {
             type: new Schema(
                 {
+                    sku:String,compareAtPaise:Number,offerLabel:Schema.Types.Mixed,
                     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
                     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
                     productSlug: { type: String, required: true },
@@ -350,6 +365,9 @@ const OrderSchema = new Schema<IOrder>(
     { timestamps: true, minimize: false, optimisticConcurrency: true },
 );
 
+OrderSchema.index({createdAt:-1,'productSnapshot.productId':1});
+OrderSchema.index({userId:1,state:1,reviewedAt:1,createdAt:-1,_id:-1});
+OrderSchema.index({customerId:1,_id:1});
 OrderSchema.index({ userId: 1, createdAt: -1 });
 OrderSchema.index(
     { userId: 1, idempotencyKey: 1 },

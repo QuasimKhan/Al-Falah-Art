@@ -21,6 +21,7 @@ import { queues } from "../../lib/workQueues";
 import { PrintJobSheet, type PrintJobOrder } from "../../components/admin/PrintJobSheet";
 
 type Job = PrintJobOrder & {
+    fulfillmentType?: string;
     paymentReview?: boolean;
     hasReceipt?: boolean;
     trackingToken: string;
@@ -57,6 +58,7 @@ function nextAction(order: Job): [string, string] | undefined {
             return ["PRINTING", "Start printing"];
         case "PRINTING":
             return ["QUALITY_CHECK", "Start quality check"];
+        case "CONFIRMED":
         case "QUALITY_CHECK":
             return fulfillmentMode === "pickup"
                 ? ["READY_FOR_PICKUP", "Ready for pickup"]
@@ -195,7 +197,7 @@ function ProductionQueue() {
                         <div className="flex justify-between flex-wrap gap-3">
                             <div>
                                 <p className="text-sm">
-                                    {order.orderNumber} ·{" "}
+                                    {order.orderNumber} · {order.fulfillmentType === "READY_TO_SHIP" ? "Ready to ship" : "Custom print"} ·{" "}
                                     {new Date(order.createdAt).toLocaleDateString("en-IN")}
                                 </p>
                                 <h2>
@@ -256,9 +258,9 @@ function ProductionQueue() {
                                     {next[1]}
                                 </button>
                             )}
-                            <button className="secondary" onClick={() => setPrint(order)}>
+                            {order.fulfillmentType !== "READY_TO_SHIP" && <button className="secondary" onClick={() => setPrint(order)}>
                                 Job sheet
-                            </button>
+                            </button>}
                             {order.state === "ARTWORK_REVIEW" &&
                                 order.designSourceSnapshot?.source === "customer_artwork" && (
                                     <button
