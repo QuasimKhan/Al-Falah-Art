@@ -1,3 +1,4 @@
+import {FeeFields} from '../../components/admin/CommerceFields';
 import { mayDiscard, useDraftGuard } from "../../components/admin/useDraftGuard";
 import { refreshViews } from "../../lib/refresh";
 import { useAdminList } from "../../components/admin/useAdminList";
@@ -37,6 +38,8 @@ interface SiteSettingsData {
     gstNumber?: string;
     processingDays?: number;
     deliveryDays?: number;
+    feeConfig?:import('../../../../shared/print').FeeConfig;
+    autoPublishVerified?:boolean;
     advancePaymentPercent: number;
     deliveryChargeMode: "flat" | "weight";
     flatDeliveryChargePaise: number;
@@ -163,6 +166,7 @@ export function AdminSettings() {
             method: "put",
             path: "/v1/admin/site-settings",
             body: {
+                feeConfig:settings.feeConfig,autoPublishVerified:settings.autoPublishVerified,
                 advancePaymentPercent: Number(settings.advancePaymentPercent),
                 deliveryChargeMode: settings.deliveryChargeMode,
                 flatDeliveryChargePaise: Math.round(Number(settings.flatDeliveryChargePaise)),
@@ -691,6 +695,8 @@ export function AdminSettings() {
                                         />
                                     </label>
                                 ))}
+                                <FeeFields value={settings.feeConfig} onChange={feeConfig=>updateSettings({feeConfig})}/>
+                                <label className="text-sm"><input type="checkbox" checked={!!settings.autoPublishVerified} onChange={e=>updateSettings({autoPublishVerified:e.target.checked})}/> Publish verified reviews automatically</label>
                                 <label className="text-sm">
                                     Advance payment (%)
                                     <input

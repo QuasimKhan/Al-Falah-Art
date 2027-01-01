@@ -2,7 +2,10 @@ import { stageAsset, finishAsset, abandonAssets } from './assetLifecycle';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
 import { AppError } from '../utils/AppError';
-import { Readable } from 'node:stream';
+import { uploadSource } from './spool';
+import { readFile } from 'node:fs/promises';
+sharp.cache(false);
+sharp.concurrency(1);
 import { privateCloudinary } from '../config/cloudinary';
 import { inspectPrintArtwork } from './printArtworkValidation';
 
@@ -15,13 +18,14 @@ export async function cleanupPrivateArtworkAssets(assets: readonly UploadedArtwo
 
 export async function validateContent(file: ArtworkFile, publicImage = false) {
     try {
-        const { mimeType } = inspectPrintArtwork(file.buffer, file.mimetype);
+        const { mimeType } = inspectPrintArtwork(file.buffer, file.mimetype, undefined, file.size);
         if (mimeType === 'application/pdf') {
-            if (publicImage || !file.buffer.subarray(-2048).includes('%%EOF')) throw Error();
-            const pdf = await PDFDocument.load(file.buffer, { updateMetadata: false, throwOnInvalidObject: true });
+            const bytes = file.path ? await readFile(file.path) : file.buffer;
+            if (publicImage || !bytes.subarray(-2048).includes('%%EOF')) throw Error();
+            const pdf = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
             if (!pdf.getPageCount()) throw Error();
         } else {
-            const image = sharp(file.buffer, { limitInputPixels: 64_000_000, failOn: 'warning' });
+            const image = sharp(file.path || file.buffer, { limitInputPixels: 64_000_000, failOn: 'warning' });
             const meta = await image.metadata();
             if ((meta.pages ?? 1) > 1 || !meta.width || !meta.height) throw Error();
             await image.resize({ width: 16, height: 16, fit: 'inside' }).toBuffer();
@@ -39,7 +43,7 @@ export async function validateContent(file: ArtworkFile, publicImage = false) {
 export async function uploadPrivateArtwork(
     file: ArtworkFile,
     owner: import('mongoose').Types.ObjectId,
-    mimeType = inspectPrintArtwork(file.buffer, file.mimetype).mimeType,
+    mimeType = inspectPrintArtwork(file.buffer, file.mimetype, undefined, file.size).mimeType,
 ) {
     await validateContent(file);
     const resourceType: 'raw' | 'image' = mimeType === 'application/pdf' ? 'raw' : 'image';
@@ -63,7 +67,7 @@ export async function uploadPrivateArtwork(
             },
         );
         uploadStream.once('error', reject);
-        Readable.from(file.buffer).pipe(uploadStream);
+        uploadSource(file).once('error', reject).pipe(uploadStream);
     });
     await finishAsset(staged.id, uploaded.publicId);
     return { ...uploaded, resourceType };

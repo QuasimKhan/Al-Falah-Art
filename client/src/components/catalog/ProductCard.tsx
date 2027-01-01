@@ -1,3 +1,4 @@
+import {Saving} from '../checkout/PriceDetails';
 import { localized } from "../../lib/labels";
 import { catalogLink } from "../../../../shared/returnPath.mjs";
 import { CardPhotoSlider } from "./CardPhotoSlider";
@@ -41,16 +42,17 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
                     <ProductImage src={photos[0]} alt={name} illustration={illustration} className="h-full w-full" />
                 </div>}
                 <div className="print-card-copy">
-                    <small dir="auto">{category}</small>
+                    <small dir="auto">{category} {product.fulfillmentType==='READY_TO_SHIP'&&t('· Ready to ship','· भेजने के लिए तैयार','· ترسیل کے لیے تیار')}</small>
+                    {!!product.ratingCount&&<small>★ {product.ratingAvg?.toFixed(1)} ({product.ratingCount})</small>}
                     <h3 dir="auto" className="card-title line-clamp-2">{name}</h3>
                     <p dir="auto" className="line-clamp-2">
                         {product.sizeLabel ||
                             localized(product.localizedDescription, product.description, locale) ||
-                            t(
+                            (product.fulfillmentType==="READY_TO_SHIP"?t("Ready to ship","भेजने को तैयार","ترسیل کے لیے تیار"):t(
                                 "Made to order",
                                 "ऑर्डर पर तैयार",
                                 "آرڈر پر تیار",
-                            )}
+                            ))}
                     </p>
                     <div className="print-card-price">
                         {first ? (
@@ -59,6 +61,7 @@ export function ProductCard({ product }: { product: CatalogProduct }) {
                                 {area
                                     ? t("/ sq ft", "/ वर्ग फ़ुट", "/ مربع فٹ")
                                     : t("each", "प्रति नग", "فی عدد")}
+                                {!area&&<Saving price={first.unitPricePaise} before={product.compareAtPaise} label={product.offerLabel}/>}
                                 <small>
                                     <bdi dir="ltr">{first.minQty}
                                     {first.maxQty

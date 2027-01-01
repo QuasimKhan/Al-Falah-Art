@@ -46,6 +46,11 @@ const byPath: Record<string, z.ZodType> = {
         status: optional(z.enum(ENQUIRY_STATES)), payment, q: text(100).optional(),
         page: pageNumber,
     }),
+    '/admin/users':z.strictObject({q:text(80).optional(),page:pageNumber,segment:z.enum(['all','top','repeat','new','abandoned','pending','suspended']).optional()}),
+    '/admin/analytics':z.strictObject({from:date,to:date}),
+    '/admin/audit':z.strictObject({page:pageNumber}),
+    '/admin/reviews':z.strictObject({page:pageNumber,status:z.enum(['PENDING','PUBLISHED','REJECTED','HIDDEN','flagged']).optional()}),
+    '/orders/me': z.strictObject({page:pageNumber}),
     '/admin/orders': z.strictObject({
         state: optional(state), payment, page: pageNumber,
         q: text(100).optional(),
@@ -80,7 +85,7 @@ const receipt = z.strictObject({ format: z.enum(['pdf', 'print']).optional() });
 const download = z.strictObject({ download: flag });
 export const validateQuery: RequestHandler = (req, res, next) => {
     const path = req.path.toLowerCase().replace(/\/$/, '');
-    const rule = path.startsWith('/records/receipt/') ? receipt :
+    const rule = /^\/reviews\/product\/[a-f0-9]{24}$/.test(path) ? z.strictObject({page:pageNumber,sort:z.enum(['recent','highest','lowest','helpful','verified']).optional()}) : path.startsWith('/records/receipt/') ? receipt :
         /^\/(?:admin\/)?orders\/[^/]+\/(?:template|(?:attachments|proofs)\/[^/]+)\/url$/.test(path)
             ? download : byPath[path] ?? empty;
     if (req.url.length > 8192 || Object.keys(req.query).length > 16 || !rule.safeParse(req.query).success)

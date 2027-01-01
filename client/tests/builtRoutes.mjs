@@ -17,6 +17,7 @@ const product = {id,slug:"دعوت",name:"Invitation",description:"Sample",categ
 const encoded = encodeURIComponent(product.slug);
 const sample = {id,category,product};
 const data = new Map([
+    ["/health",{}],["/promotions",[]],["/events/batch",{}],["/reviews/product/"+id,[]],
     ["/catalog/categories",[category]], ["/catalog/products",[product]], ["/catalog/samples",[sample]],
     ["/catalog/products/"+encoded,product], ["/catalog/products/"+id,product], ["/catalog/products/old",product],
     ["/catalog/offers",{shop:{name:"Sample",phone:"9876543210"},offers:[]}],

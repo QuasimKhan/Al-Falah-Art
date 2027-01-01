@@ -25,6 +25,7 @@ const ReversalSchema = new Schema<Reversal>({
 }, { _id: false });
 
 export interface IPayment extends Document {
+    feeBreakdownSnapshot?:import('../../../shared/print').FeeSnapshot;
     createdAt: Date;
     verificationPending?: boolean;
     debitClaim?: 'checking' | 'review' | 'refunded';
@@ -64,6 +65,7 @@ export interface IPayment extends Document {
 
 const PaymentSchema = new Schema<IPayment>(
     {
+        feeBreakdownSnapshot:{type:Schema.Types.Mixed,immutable:true},
         verificationPending: Boolean,
         debitClaim: { type: String, enum: ['checking', 'review', 'refunded'] },
         leaseUntil: Date,
@@ -103,6 +105,10 @@ const PaymentSchema = new Schema<IPayment>(
     { timestamps: true },
 );
 
+PaymentSchema.index({status:1,verifiedAt:1});
+PaymentSchema.index({status:1,refundedAt:1});
+PaymentSchema.index({status:1,'reversals.at':1});
+PaymentSchema.index({userId:1,createdAt:-1});
 PaymentSchema.index({ 'reversals.refundId': 1 }, { unique: true, sparse: true });
 PaymentSchema.index({ refundCheckAfter: 1, status: 1 });
 PaymentSchema.index({ orderId: 1, status: 1, createdAt: -1 });

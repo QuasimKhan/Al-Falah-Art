@@ -22,7 +22,7 @@ export const errorHandler = (
     } else if (parserError.type === 'entity.too.large') {
         statusCode = 413;
         message = 'Request exceeds the allowed size';
-    } else if (parserError.name === 'ValidationError' || parserError.name === 'CastError') {
+    } else if (parserError.name === 'ZodError' || parserError.name === 'ValidationError' || parserError.name === 'CastError') {
         statusCode = 400;
         message = 'Check the submitted fields and identifiers.';
     } else if (parserError.name === 'VersionError') {

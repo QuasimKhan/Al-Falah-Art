@@ -793,11 +793,14 @@ html {
 footer, .print-process, aside:has(nav[aria-label="Admin navigation"]) {
     --ring: var(--primary-foreground);
 }
-@media (min-width: 90rem) and (min-height: 36rem) {
-    .shop-shell:not(:has(input:focus, textarea:focus, select:focus)) .chat-link {
+@media (min-height: 32rem) {
+    .shop-shell .chat-link[data-search-visible],
+    body:has(dialog[open]) .chat-link,
+    .shop-shell:has(input:focus, textarea:focus, select:focus, header [aria-expanded="true"]) .chat-link { display: none; }
+    .shop-shell .chat-link {
         position: fixed;
         inset-inline-end: max(1rem, env(safe-area-inset-right));
-        inset-block-end: calc(1rem + env(safe-area-inset-bottom));
+        inset-block-end: calc(1rem + max(var(--dock-height, 0px), env(safe-area-inset-bottom)));
         z-index: var(--layer-chat);
         margin: 0;
     }
@@ -957,3 +960,26 @@ html[data-studio-rtl] .shop-shell { direction: rtl; }
     scroll-margin-block: 1rem;
 }
 .admin-main [aria-busy="true"] { cursor: progress; }
+
+.commerce-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:1rem;min-width:0}
+.commerce-fields legend{font-weight:650;padding-block:1rem}
+.commerce-fields label{font-size:.875rem;min-width:0}
+.commerce-fields :is(input:not([type=checkbox]),select,textarea),.commerce-input{display:block;width:100%;min-width:0;border:1px solid var(--input);background:var(--card);border-radius:.5rem;min-height:44px;font-size:1rem;padding:.55rem .7rem}
+.commerce-action{display:inline-flex;align-items:center;justify-content:center;background:var(--primary);color:white;border-radius:999px;min-height:44px;padding:.65rem 1.25rem;font-weight:600}
+.commerce-action:disabled{opacity:.55}
+
+dialog.offer{border-radius:1rem;max-width:min(28rem,calc(100% - 2rem));animation:offer-in .22s ease-out}
+dialog.offer.floating-bottom-card{margin:auto auto max(6rem,env(safe-area-inset-bottom));max-height:calc(100dvh - 7rem)}
+dialog.offer.corner-offer-drawer{margin:auto 1rem 6rem auto}
+dialog.offer.centered-promo-modal{margin:auto}
+[dir=rtl] dialog.offer.corner-offer-drawer{margin-inline:auto 1rem}
+@keyframes offer-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@media (prefers-reduced-motion:reduce){dialog.offer{animation:none}}
+
+@media print{
+ body:has(.insights) :is(aside,nav,header){display:none!important}
+ .insights table{font-size:9pt;table-layout:fixed;overflow-wrap:anywhere}
+ .insights :is(td,th){padding:3pt}
+ .insights tr{break-inside:avoid}
+ .insights .overflow-auto{overflow:visible}
+}

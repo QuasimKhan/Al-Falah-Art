@@ -1,7 +1,7 @@
 // Shared by browser links and the server. Rebuild destinations from exact
 // paths and typed query parameters before redirecting or storing a return.
 const states = new Set([
-    "PENDING_ADVANCE", "ARTWORK_REVIEW", "DESIGNING", "PROOF_SHARED", "REVISION_REQUESTED",
+    "CONFIRMED","PENDING_ADVANCE", "ARTWORK_REVIEW", "DESIGNING", "PROOF_SHARED", "REVISION_REQUESTED",
     "APPROVED_FOR_PRINT", "PRINTING", "QUALITY_CHECK", "READY_FOR_PICKUP", "READY_FOR_DISPATCH",
     "DISPATCHED", "COMPLETED", "CANCELLED", "ARTWORK_CHANGES_REQUIRED", "CANCELLATION_REQUESTED",
     "REFUND_PENDING", "REFUNDED",
@@ -18,12 +18,12 @@ const filters = {
     intent: value => value === "custom",
 };
 const checkout = {
-    ...filters, designId: id, designSampleId: id,
+    ...filters, reviews:value=>value==="1", designId: id, designSampleId: id,
     quantity: value => /^[1-9]\d{0,6}$/.test(value),
 };
 const routes = new Map([
-    ["/", {}], ["/account/orders", {}], ["/account/profile", {}],
-    ["/admin", {}], ["/admin/login", {}], ["/admin/settings", {}], ["/admin/customers", {}],
+    ["/cart", {}], ["/", {}], ["/account/orders", {}], ["/account/profile", {}],
+    ["/admin/insights", {}],["/admin/reviews", {}],["/admin/promotions", {}],["/admin", {}], ["/admin/login", {}], ["/admin/settings", {}], ["/admin/customers", {}],
     ["/admin/orders", {
         queue: value => value === "legacy",
         status: value => enquiryStates.includes(value),

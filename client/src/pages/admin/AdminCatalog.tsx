@@ -39,7 +39,9 @@ interface FormField {
     type: "text" | "textarea" | "number" | "date" | "time" | "checkbox";
     required?: boolean;
 }
-interface RecordItem {
+import {Saving} from '../../components/checkout/PriceDetails';
+import {ProductFields,type ProductTerms} from '../../components/admin/CommerceFields'
+interface RecordItem extends ProductTerms {
     __v: number;
     categoryId?: string;
     designSourcePolicy?: string;
@@ -149,6 +151,8 @@ function CatalogEditor({ tab, params, setParams }: {
     const [createPricingSlabs, setCreatePricingSlabs] = useState<
         PricingSlabInput[]
     >([{ minQty: "100", maxQty: "", unitPriceRupees: "" }]);
+    const [terms,setTerms]=useState<ProductTerms>({});
+    const [editTerms,setEditTerms]=useState<ProductTerms>({});
     const [sizeLabel, setSizeLabel] = useState("");
     const [shippingWeight, setShippingWeight] = useState("");
     const [editingId, setEditingId] = useState("");
@@ -285,7 +289,7 @@ function CatalogEditor({ tab, params, setParams }: {
             );
             if (
                 !category?.isActive ||
-                (!newDesign && !category.designSourcePolicy)
+                (terms.fulfillmentType!=="READY_TO_SHIP" && !newDesign && !category.designSourcePolicy)
             ) {
                 setNotice("Choose an active category and a design method.");
                 return;
@@ -298,7 +302,7 @@ function CatalogEditor({ tab, params, setParams }: {
                 path: "/v1/admin/catalog/products",
                 body: {
                     categoryId,
-                    ...(newDesign ? { designSourcePolicy: newDesign } : {}),
+                    ...terms,...(newDesign && terms.fulfillmentType!=="READY_TO_SHIP" ? { designSourcePolicy: newDesign } : {}),
                     name: productName,
                     sizeLabel,
                     pricingSlabs,
@@ -318,7 +322,7 @@ function CatalogEditor({ tab, params, setParams }: {
             setCreating(false);
             setProductName("");
             setProductImageFile(null);
-            setSizeLabel("");
+            setTerms({});setSizeLabel("");
             setShippingWeight("");
             if (productImageInputRef.current)
                 productImageInputRef.current.value = "";
@@ -337,6 +341,8 @@ function CatalogEditor({ tab, params, setParams }: {
         setEditingId(item._id);
         setEditName(item.name || "");
         setEditDescription(item.description || "");
+        const {fulfillmentType,sku,compareAtPaise,offerLabel,shippingDimensionsCm}=item;
+        setEditTerms({fulfillmentType,sku,compareAtPaise,offerLabel,shippingDimensionsCm});
         setEditSize(item.sizeLabel || "");
         setEditShippingWeight(
             item.shippingWeightGrams === undefined
@@ -399,7 +405,7 @@ function CatalogEditor({ tab, params, setParams }: {
             body = {
                 name: editName,
                 description: editDescription,
-                sizeLabel: editSize,
+                ...editTerms,sizeLabel: editSize,
                 pricingSlabs,
                 shippingWeightGrams: weight ?? null,
             };
@@ -636,7 +642,8 @@ function CatalogEditor({ tab, params, setParams }: {
                                                 ))}
                                         </select>
                                     </label>
-                                    <label className="text-sm">
+                                    <ProductFields value={terms} onChange={setTerms}/>
+                                    {terms.fulfillmentType!=="READY_TO_SHIP" && <label className="text-sm">
                                         How will customers provide artwork?
                                         <select
                                             className={fieldClass}
@@ -659,7 +666,7 @@ function CatalogEditor({ tab, params, setParams }: {
                                                 Choose a template only
                                             </option>
                                         </select>
-                                    </label>
+                                    </label>}
                                     <label className="text-sm">
                                         Everyday size or format
                                         <input
@@ -835,7 +842,8 @@ function CatalogEditor({ tab, params, setParams }: {
                                                                 .filter(Boolean)
                                                                 .join(" · ")}
                                                         </p>
-                                                        {tab === "products" &&
+                                                        {tab==="products" && rate && <Saving price={rate.unitPricePaise??rupeesToPaise(rate.pricePerUnit??0)} before={item.compareAtPaise??undefined} label={item.offerLabel??undefined}/>}
+                                                        {tab === "products" && item.fulfillmentType !== "READY_TO_SHIP" &&
                                                             category &&
                                                             (!category.isActive ||
                                                                 !(
@@ -1058,12 +1066,13 @@ function CatalogEditor({ tab, params, setParams }: {
                                                         </div>
                                                     )}
                                                     {tab === "products" && (
+                                                        <><ProductFields value={editTerms} onChange={next=>{setEdited(true);setEditTerms(next)}}/>
                                                         <PricingSlabEditor
                                                             rows={
                                                                 editPricingSlabs
                                                             }
                                                             onChange={next => { setEdited(true); setEditPricingSlabs(next); }}
-                                                        />
+                                                        /></>
                                                     )}
                                                     {tab === "products" && (
                                                         <label className="text-sm">

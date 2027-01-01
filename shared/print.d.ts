@@ -30,6 +30,7 @@ export interface SizeChoice {
     unit?: 'inch' | 'ft';
 }
 export interface EstimateRequest {
+    offlineBalance?:boolean;
     stockVariant?: string;
     choice?: SizeChoice;
     productId: string;
@@ -37,7 +38,28 @@ export interface EstimateRequest {
     fulfillmentMode: 'pickup' | 'courier';
     couponCode?: string;
 }
+export type LocalText = {en:string;hi:string;ur:string};
+export interface FeeConfig {
+    enabled:boolean; label:LocalText; feeMode:'ABSORB'|'ADDITIVE_PERCENT'|'GROSS_UP'|'FLAT'|'HYBRID';
+    percentBps:number; gstOnFeePercentBps:number; flatFeePaise:number; minFeePaise:number;
+    maxFeePaise:number|null; appliesToOnlineOnly:boolean; partialInstallmentBehavior:'EACH'|'ADVANCE_ONLY';
+    refundable:boolean;
+}
+export interface FeeSnapshot {
+    subtotalPaise:number;discountPaise:number;shippingPaise:number;taxPaise:number;
+    platformFeeBasePaise:number;platformFeeGstPaise:number;platformFeeTotalPaise:number;
+    grandTotalPaise:number;feeConfigVersion:string;label:LocalText;refundable:boolean;
+    advanceTotalPaise?:number;advanceFeePaise:number;balanceFeePaise:number;onlineOnly:boolean;offlineBalance:boolean;
+    percentBps:number;gstOnFeePercentBps:number;
+}
 export interface Quote {
+    feeBreakdownSnapshot?:FeeSnapshot;
+    compareAtPaise?:number;
+    offerLabel?:LocalText;
+    promotionGroupSize?:number;
+    promotionVersion?:number;
+    promotionId?:string;
+    promotionDiscountPaise?:number;
     revision?: string;
     estimatedReadyDate?: string;
     estimatedDeliveryDate?: string;
@@ -131,6 +153,13 @@ export interface CatalogFormField {
 }
 
 export interface CatalogProduct {
+    fulfillmentType?:'READY_TO_SHIP'|'PRINT_CUSTOM';
+    requiresArtwork?:boolean;
+    requiresProofApproval?:boolean;
+    sku?:string;
+    compareAtPaise?:number;
+    offerLabel?:LocalText;
+    ratingAvg?:number;ratingCount?:number;ratingDistribution?:Record<string,number>;
     shippingWeightGrams?: number;
     gallery?: string[];
     printVariants?: PrintVariant[];

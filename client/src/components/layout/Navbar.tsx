@@ -40,8 +40,11 @@ const mobileLinkClass = ({ isActive }: { isActive: boolean }) =>
             : "text-foreground hover:bg-secondary hover:text-foreground"
     }`;
 
+import {ShoppingBag} from 'lucide-react'
+import {useCart} from '../../lib/cart'
 export const Navbar = ({ name, logo }: { name?: string; logo?: string }) => {
     const tr = useLabels();
+    const count=useCart(s=>s.lines.length);
     const [broken, setBroken] = useState("");
     const { user, isAuthenticated, logout } = useAuthStore();
     const [showNotifications, setShowNotifications] = useState(false);
@@ -228,6 +231,7 @@ export const Navbar = ({ name, logo }: { name?: string; logo?: string }) => {
                     </div>
                 </Link>
 
+                <Link to="/cart" aria-label={tr('Cart')} className="flex items-center justify-center min-h-11 min-w-11 text-primary"><ShoppingBag size={19}/>{count||''}</Link>
                 {/* Desktop navigation */}
                 <nav
                     className="hidden items-center gap-5 xl:gap-8 lg:flex"

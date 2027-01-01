@@ -18,7 +18,7 @@ export async function reserveCoupon(estimate: CalculatedOrderPrice, session: Cli
             discountValue: estimate.couponSnapshot.discountValue,
         }).session(session);
         const eligibility = coupon && evaluateCouponEligibility(coupon, estimate.subtotalPaise, now);
-        if (!coupon || !eligibility?.eligible || eligibility.discountPaise !== estimate.discountPaise) {
+        if (!coupon || !eligibility?.eligible || eligibility.discountPaise !== estimate.discountPaise - (estimate.promotionDiscountPaise??0)) {
             throw new AppError('Coupon is no longer available. Recalculate the order total.', 409);
         }
         const couponId = coupon._id;

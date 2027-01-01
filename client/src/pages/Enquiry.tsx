@@ -1,3 +1,4 @@
+import {track} from '../lib/activity'
 import { DesignPreview } from "../components/catalog/DesignPreview";
 import { deliveryAddress } from "../../../shared/address.mjs";
 import { localDate } from "../lib/orderMessages";
@@ -21,6 +22,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Upload, ShieldCheck } from "lucide-react";
 import { isAxiosError } from "axios";
 import { apiClient } from "../lib/axios";
+import {Reviews} from '../components/Reviews'
+import {Ready} from '../components/checkout/Ready'
+import {Charges} from '../components/checkout/PriceDetails'
+import {useCart} from '../lib/cart'
 import { getProduct, formatRupees, type CatalogProduct } from "../lib/catalog";
 import {
     clearOrderDraft,
@@ -88,7 +93,7 @@ function OrderEntry({ slug }: { slug?: string }) {
         } else if (slug && !query.data) {
             setPageMetadata(privateHead("", query.error ? "Unable to load this print" : "Loading your print"));
         } else if (query.data) {
-            rememberProduct(query.data.id);
+            track("product_view",{productId:query.data.id});rememberProduct(query.data.id);
             if (slug && query.data.slug && slug !== query.data.slug) {
                 cache.setQueryData(["catalog-product", query.data.slug], query.data);
                 navigate(catalogLink(params, query.data.slug), { replace: true, state: { catalog: back } });
@@ -111,7 +116,8 @@ function OrderEntry({ slug }: { slug?: string }) {
                     {tr("Choose another print")}</Link>
             </div>
         );
-    return (
+    if(query.data.fulfillmentType==="READY_TO_SHIP")return <><Ready p={query.data}/><Reviews p={query.data}/></>;
+    return (<>
         <Journey
             key={query.data.id}
             product={query.data}
@@ -119,7 +125,7 @@ function OrderEntry({ slug }: { slug?: string }) {
             returning={Boolean(nonce)}
             back={back}
             initialQty={catalogParams(params, true).get("quantity")}
-        />
+        /></>
     );
 }
 
@@ -232,7 +238,9 @@ function Journey({
     });
     const posting = useRef(false);
     const customSheet = choice?.width !== undefined && p.customSizing?.method === "sheet";
+    const [offlineBalance,setOfflineBalance]=useState(false);
     const request: EstimateRequest = {
+        offlineBalance:!courier&&offlineBalance,
         productId: p.id,
         stockVariant: choice ? undefined : variant,
         quantity: Number(quantity),
@@ -368,7 +376,7 @@ function Journey({
                 setShowSignIn(true);
                 return;
             }
-            go(2);
+            track("checkout_started",{productId:p.id});go(2);
             return;
         }
         if (step === 2) {
@@ -438,6 +446,12 @@ function Journey({
             go(2);
             setError("Choose your artwork first.");
             return;
+        }
+        if((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="cart" && user){
+            if(!useCart.getState().add({name:p.name,payload,files:isArtwork?files:[],owner:user.id})){
+                setError("A cart holds up to 10 items and 5 files.");return
+            }
+            navigate("/cart");return
         }
         posting.current = true;
         setBusy(true);
@@ -518,6 +532,8 @@ function Journey({
                         </span>
                         <span><bdi dir="ltr">{formatRupees(price.subtotalPaise)}</bdi></span>
                     </div>
+                    <Charges quote={price}/>
+                    {!courier&&price.feeBreakdownSnapshot?.onlineOnly&&<label><input type="checkbox" checked={offlineBalance} onChange={e=>setOfflineBalance(e.target.checked)}/>{t('Pay balance at pickup','शेष राशि दुकान पर दें','باقی رقم دکان پر ادا کریں')}</label>}
                     {price.discountPaise > 0 && (
                         <div className="price-row">
                             <span><bdi dir="ltr">{code}</bdi></span>
@@ -1139,9 +1155,11 @@ function Journey({
                             </button>
                         )}
                     </div>
+                    {step===4&&user&&<button type="submit" value="cart" className="secondary" disabled={busy||!!reference}>{t('Add to cart','कार्ट में डालें','کارٹ میں ڈالیں')}</button>}
                     {user && <small>{tr("Signed in as")} <bdi dir="ltr">{user.email}</bdi></small>}
                 </aside>
             </form>
+            {step === 1 && <Reviews p={p} />}
         </div>
     );
 }

@@ -1,3 +1,4 @@
+import {track} from '../lib/activity'
 import { pollEvery } from "../lib/requestPolicy";
 import { localDate } from "../lib/orderMessages";
 import { useLabels } from "../lib/labels";
@@ -98,7 +99,7 @@ export function CustomerOrderDetail() {
     const proofsQuery = useQuery({
         queryKey: ["order-proofs", user?.id, id],
         queryFn: async () => (await apiClient.get(`/v1/orders/${id}/proofs`)).data.data,
-        enabled: Boolean(query.data) && !permanentFailure(query.error),
+        enabled: Boolean(query.data) && query.data?.fulfillmentType !== "READY_TO_SHIP" && !permanentFailure(query.error),
         refetchInterval: pollEvery(20000),
     });
     const currentId = proofsQuery.data?.[0]?._id;
@@ -148,9 +149,9 @@ export function CustomerOrderDetail() {
     });
     const pay = async (purpose: "advance" | "balance") => {
         setNotice("");
-        setPaying(true);
+        track("payment_initiated");setPaying(true);
         try {
-            setNotice(await runCheckout({
+            const outcome=await runCheckout({
                 scope: [user?.id, id, purpose].join(":"),
                 name: query.data?.recordSnapshot?.shop?.shopName || tr("Print studio"),
                 description: `${tr(purpose)} · ${query.data?.orderNumber}`,
@@ -174,7 +175,8 @@ export function CustomerOrderDetail() {
                         attempt.current = "";
                     }
                 },
-            }));
+            });
+            if(outcome.startsWith("Payment failed"))track("payment_failed");setNotice(outcome);
         } catch (error) {
             if ((error as { response?: { status: number } }).response?.status === 409) attempt.current = "";
             setNotice(messageFor(error, "Payment checkout could not be started. Try again."));
@@ -273,7 +275,7 @@ export function CustomerOrderDetail() {
                         <bdi>{order.productSnapshot.productName}</bdi>
                     </h1>
                     <p className="mt-2">
-                        {stateLabel(order.state, locale)} · {order.quantity} {tr("copies")}</p>
+                        {stateLabel(order.state, locale)} · {order.quantity} {order.fulfillmentType === "READY_TO_SHIP" ? "" : tr("copies")}</p>
                     {order.state === "CANCELLED" && (
                         <p className="mt-2 text-sm text-muted-foreground">
                             {tr("This order was cancelled and its inventory hold was released.")}</p>
@@ -287,7 +289,7 @@ export function CustomerOrderDetail() {
                             order.quantity
                         }
                     >
-                        {tr("Order this print again")}</Link>
+                        {tr(order.fulfillmentType === "READY_TO_SHIP" ? "Order again" : "Order this print again")}</Link>
                 </div>
             </header>
 
@@ -338,7 +340,7 @@ export function CustomerOrderDetail() {
                     {tr("Checkout started. If you already paid, wait for verification. Otherwise you can resume checkout below.")}</p>
             )}
 
-            <section className={order.state === "PROOF_SHARED" ? "panel border-warning" : "panel order-1"}>
+            {order.fulfillmentType!=="READY_TO_SHIP" && <section className={order.state === "PROOF_SHARED" ? "panel border-warning" : "panel order-1"}>
                 <h2 className="font-serif text-xl">{tr("Design proofs")}</h2>
                 {proofsQuery.isLoading && (
                     <p role="status" className="mt-3 text-sm text-muted-foreground">
@@ -427,7 +429,7 @@ export function CustomerOrderDetail() {
                         </div>
                     </div>
                 )}
-            </section>
+            </section>}
             <div className="grid gap-5 sm:grid-cols-2">
                 <article className="rounded-xl border bg-white p-5">
                     <h2 className="font-serif text-xl">{tr("Payment summary")}</h2>
@@ -452,7 +454,7 @@ export function CustomerOrderDetail() {
                                 {tr("Pay advance securely")} · <bdi dir="ltr">₹{(order.priceSnapshot.advancePaise / 100).toFixed(2)}</bdi>
                             </Button>
                         )}
-                    {balanceReady &&
+                    {balanceReady && !order.feeBreakdownSnapshot?.offlineBalance &&
                         (order.paymentSummary?.outstandingPaise ?? order.priceSnapshot.balancePaise) > 0 && (
                             <Button
                                 className="mt-4 w-full min-h-12"

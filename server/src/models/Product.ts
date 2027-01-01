@@ -25,6 +25,10 @@ export interface IPrintSpecificationOptions {
 }
 
 export interface IProduct extends Document {
+    fulfillmentType?:'PRINT_CUSTOM'|'READY_TO_SHIP';
+    ratingCount?:number;ratingAvg?:number;ratingRevision?:number;ratingDistribution?:Record<string,number>;
+    sku?:string; shippingDimensionsCm?:number[];
+    compareAtPaise?:number;priorPricePaise?:number;offerLabel?:import('../../../shared/print').LocalText;
     categoryId: mongoose.Types.ObjectId;
     name: string;
     slug?: string;
@@ -113,6 +117,11 @@ function slugify(value: string): string {
 
 const ProductSchema = new Schema<IProduct>(
     {
+        fulfillmentType: {type:String,enum:['PRINT_CUSTOM','READY_TO_SHIP'],default:'PRINT_CUSTOM'},
+        ratingCount:Number,ratingAvg:Number,ratingDistribution:Schema.Types.Mixed,ratingRevision:Number,
+        sku:String, shippingDimensionsCm:{type:[Number],default:undefined},
+        compareAtPaise:{type:Number,min:1,validate:Number.isSafeInteger},priorPricePaise:Number,
+        offerLabel:Schema.Types.Mixed,
         categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
         name: { type: String, required: true, trim: true },
         slug: { type: String, lowercase: true, trim: true, sparse: true, unique: true, index: true },

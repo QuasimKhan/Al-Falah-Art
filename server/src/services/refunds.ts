@@ -1,4 +1,5 @@
 import { availablePoll, pollLease, runPaymentCheck } from './paymentWorker';
+import { verifiedRetention } from './fees';
 import { workerControl } from './workerControl';
 import mongoose, { type ClientSession, type Types } from 'mongoose';
 import { bounded, getRazorpayInstance } from '../config/razorpay';
@@ -158,7 +159,7 @@ export async function reconcileReceipt(initial: IPayment, claim?: string) {
 }
 
 function canRecollect(stage: string) {
-    return ['ARTWORK_REVIEW', 'ARTWORK_CHANGES_REQUIRED', 'DESIGNING', 'PROOF_SHARED',
+    return ['CONFIRMED','ARTWORK_REVIEW', 'ARTWORK_CHANGES_REQUIRED', 'DESIGNING', 'PROOF_SHARED',
         'REVISION_REQUESTED', 'APPROVED_FOR_PRINT', 'PRINTING', 'QUALITY_CHECK',
         'READY_FOR_DISPATCH', 'READY_FOR_PICKUP', 'Awaiting Payment', 'Payment Confirmed'].includes(stage);
 }
@@ -216,7 +217,7 @@ export async function reconcileRefunds(limit = 8) {
 }
 
 // Cancellation remains a separate, explicit staff action. No decision on an
-// unexpected refund can replace proof that every receipt was fully reversed.
+// unexpected refund can replace provider evidence for every refundable paise.
 export async function verifyCancellation(id: string, actor: Types.ObjectId) {
     if (!mongoose.isObjectIdOrHexString(id) || !await Order.exists({ _id: id, state: 'REFUND_PENDING' }))
         throw new AppError('A pending cancellation is required', 409);
@@ -236,17 +237,20 @@ export async function verifyCancellation(id: string, actor: Types.ObjectId) {
         for (const receipt of current) {
             const movements = receiptMovements(receipt);
             if (!movements || receipt.refundIssue || receipt.refundSignals?.length || !receipt.reversals?.length ||
-                movements.reduce((sum, m) => sum + m.amountPaise, 0) !== 0)
-                throw new AppError('Every payment needs a verified full refund', 409);
+                !verifiedRetention(receipt.feeBreakdownSnapshot,movements.reduce((sum, m) => sum + m.amountPaise, 0)))
+                throw new AppError('Verify the refundable amount on every payment', 409);
             for (const r of receipt.reversals) {
                 if (r.outcome === 'review') Object.assign(r, { outcome: 'cancellation',
                     decidedBy: actor, decidedAt: now, reason: 'Full cancellation verified' });
             }
-            receipt.status = 'refunded';
-            receipt.refundedAt = now;
+            // A retained charge is still a net cash receipt with a partial reversal.
+            if (movements.reduce((sum,m)=>sum+m.amountPaise,0) === 0) {
+                receipt.status = 'refunded';
+                receipt.refundedAt = now;
+            }
             await receipt.save({ session });
         }
-        transitionOrder(order, 'REFUNDED', { type: 'admin', id: actor.toString() }, 'Full refund verified with Razorpay');
+        transitionOrder(order, 'REFUNDED', { type: 'admin', id: actor.toString() }, 'Refund verified with Razorpay');
         refreshSummary(order, await ledger({ orderId: order._id }, session));
         await order.save({ session });
     });

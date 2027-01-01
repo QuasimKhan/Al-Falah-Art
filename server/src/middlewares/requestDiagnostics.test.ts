@@ -83,7 +83,7 @@ test('both proxy profiles log only allowlisted fields on every virtual host', ()
 });
 
 import { registerHealth } from './health';
-test('lost database leaves process liveness up and rejects readiness without caching', async () => {
+test('lost database rejects both readiness aliases without caching', async () => {
     let connected = false;
     const app = express();
     app.use(requestDiagnostics(true, () => {}));
@@ -94,7 +94,7 @@ test('lost database leaves process liveness up and rejects readiness without cac
         const addr = listener.address();
         assert(addr && typeof addr !== 'string');
         const origin = 'http://127.0.0.1:' + addr.port;
-        assert.equal((await fetch(origin + '/api/health')).status, 200);
+        assert.equal((await fetch(origin + '/api/health')).status, 503);
         const failed = await fetch(origin + '/api/v1/health');
         assert.equal(failed.status, 503);
         assert.equal(failed.headers.get('cache-control'), 'private, no-store');

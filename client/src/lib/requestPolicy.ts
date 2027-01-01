@@ -14,6 +14,7 @@ export function responseStatus(error: unknown): number | undefined {
 }
 
 export function retryRead(attempt: number, error: unknown) {
+    if (isAxiosError(error) && error.config && ("wakeAttempts" in error.config || error.config.method !== "get")) return false;
     if (attempt >= 1 || offline() || isCancel(error) || permanentFailure(error) || responseStatus(error) === 429)
         return false;
     // A timeout has already used the read budget. Keep the next retry user-driven.

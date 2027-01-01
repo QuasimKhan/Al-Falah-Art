@@ -1,4 +1,5 @@
 export const queues = [
+    ["Ready to pack", "CONFIRMED"],
     ["Review artwork", "ARTWORK_REVIEW,ARTWORK_CHANGES_REQUIRED"],
     ["Design & revisions", "DESIGNING,REVISION_REQUESTED"],
     ["Awaiting approval", "PROOF_SHARED"],

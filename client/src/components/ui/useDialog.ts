@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 type Layer = { dialog: HTMLDialogElement; trigger: HTMLElement | null };
+let originalOverflow = '';
 const layers: Layer[] = [];
 
 // Native modal semantics own inertness, Escape and the top layer. Track only
@@ -13,6 +14,8 @@ export function useDialog(open = true) {
         const trigger = document.activeElement;
         const layer = { dialog, trigger: trigger instanceof HTMLElement ? trigger : null };
         dialog.showModal();
+        if (!layers.length) originalOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
         layers.push(layer);
         function wrap(event: KeyboardEvent) {
             if (event.key !== "Tab" || layers.at(-1) !== layer) return;
@@ -34,6 +37,7 @@ export function useDialog(open = true) {
             if (child) child.trigger = layer.trigger;
             layers.splice(index, 1);
             dialog.close();
+            if (!layers.length) document.body.style.overflow = originalOverflow;
             if (!child) {
                 const target = layer.trigger;
                 if (target?.isConnected && !target.matches(":disabled")) target.focus({ preventScroll: true });

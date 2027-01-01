@@ -23,6 +23,9 @@ const adminNavigation = [
     { to: "/admin/orders", label: "Orders", icon: ClipboardList },
     { to: "/admin/customers", label: "Customers", icon: Users },
     { to: "/admin/catalog", label: "Catalog", icon: FileText },
+    {to:"/admin/insights",label:"Insights",icon:LayoutDashboard},
+    {to:"/admin/reviews",label:"Reviews",icon:FileText},
+    {to:"/admin/promotions",label:"Promotions",icon:FileText},
     { to: "/admin/settings", label: "Settings", icon: Settings },
 ];
 

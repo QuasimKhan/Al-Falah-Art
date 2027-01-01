@@ -17,6 +17,7 @@ export interface ModalProps {
     size?: ModalSize;
     closeOnBackdrop?: boolean;
     closeOnEscape?: boolean;
+    closeLabel?:string;
     showCloseButton?: boolean;
     showAccentBar?: boolean;
     tone?: "ivory" | "white";
@@ -43,6 +44,7 @@ export function Modal({
     size = "md",
     closeOnBackdrop = true,
     closeOnEscape = true,
+    closeLabel,
     showCloseButton = true,
     showAccentBar = false,
     tone = "white",
@@ -115,7 +117,7 @@ export function Modal({
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label={t("Close", "बंद करें", "بند کریں")}
+                            aria-label={closeLabel??t("Close", "बंद करें", "بند کریں")}
                             className="flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition hover:border-primary hover:bg-primary hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                         >
                             <X className="h-4 w-4" />

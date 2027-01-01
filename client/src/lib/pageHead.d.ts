@@ -18,4 +18,5 @@ export interface Head {
 export function pageHead(details: PageDetails & {
     origin: string; locale: Locale; storefront?: StorefrontContent; catalogTitle: string;
 }): Head;
+export const developerHead: Head;
 export function privateHead(path: string, title?: string): Head;

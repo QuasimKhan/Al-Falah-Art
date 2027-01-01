@@ -35,6 +35,18 @@ export function StudioNavigation({ phone }: { phone?: string }) {
     const tr = useLabels();
     const t = useWords();
     const { pathname } = useLocation();
+    // Keep the contact shortcut clear of the storefront search while scrolling.
+    useLayoutEffect(() => {
+        const chat = document.querySelector<HTMLElement>(".chat-link");
+        if (!chat) return;
+        const search = document.querySelector(".studio-search");
+        if (!search) return;
+        const observer = new IntersectionObserver(([entry]) => {
+            chat.toggleAttribute("data-search-visible",entry.isIntersecting);
+        },{rootMargin:"12px"});
+        observer.observe(search);
+        return () => { observer.disconnect(); chat.removeAttribute("data-search-visible"); };
+    },[phone,pathname]);
     const chat = chatLink(import.meta.env.VITE_SHOP_WHATSAPP || phone);
     const links = [
         ["/", t("Home", "होम", "ہوم"), Home],
@@ -45,7 +57,7 @@ export function StudioNavigation({ phone }: { phone?: string }) {
     if (pathname === "/enquiry" || pathname.startsWith("/products/")) return null;
     return (
         <>
-            {chat && !pathname.startsWith("/account") && (
+            {chat && pathname !== "/cart" && !pathname.startsWith("/account") && (
                 <a
                     href={chat}
                     target="_blank"

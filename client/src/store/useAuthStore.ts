@@ -1,3 +1,4 @@
+import { useCart } from '../lib/cart';
 import { isAxiosError } from 'axios';
 import { sessionWarning } from '../lib/origins';
 import { create } from 'zustand';
@@ -8,6 +9,7 @@ export interface AuthUser {
     id: string;
     name: string;
     email: string;
+    assistance?:string;
     pictureUrl?: string;
     role: 'customer' | 'admin';
     csrfToken?: string;
@@ -146,6 +148,8 @@ export function bindSessionCache(cache: QueryClient) {
                 !['catalog-product', 'catalog-products', 'catalog-product-templates', 'catalog-categories',
                     'storefront-content', 'quote'].includes(String(query.queryKey[0])) });
             cache.getMutationCache().clear();
+            const cart=useCart.getState();
+            if (cart.lines.some(line=>line.owner)) cart.replace(cart.lines.filter(line=>!line.owner));
         }
     });
 }

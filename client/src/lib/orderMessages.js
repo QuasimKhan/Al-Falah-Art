@@ -1,5 +1,6 @@
 const states = {
     "PENDING_ADVANCE": ["Advance due","अग्रिम भुगतान बाकी","پیشگی ادائیگی باقی"],
+    "CONFIRMED": ["Confirmed","पुष्टि हुई","تصدیق ہو گئی"],
     "ARTWORK_REVIEW": ["Artwork review","फ़ाइल की जाँच","فائل کی جانچ"],
     "DESIGNING": ["Design in progress","डिज़ाइन बन रहा है","ڈیزائن بن رہا ہے"],
     "PROOF_SHARED": ["Review your proof","प्रूफ़ जाँचें","پروف دیکھیں"],

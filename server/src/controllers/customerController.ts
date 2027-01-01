@@ -1,3 +1,4 @@
+import { checkedPaise } from '../services/money';
 import { businessMonth, monthWindow } from '../../../shared/businessTime.mjs';
 import { adminWindow, adminSort } from '../services/adminPages';
 import { addressView, customerView, fields, summaryView } from '../services/orderViews';
@@ -18,7 +19,7 @@ function escapeRegex(value: string) {
 export async function getMyCustomerProfile(req: Request, res: Response, next: NextFunction) {
     try {
         const customer = await Customer.findOne({ userId: req.user?._id });
-        const orders = await Order.find({ userId: req.user?._id }).sort({ createdAt: -1 }).lean();
+        const orders = await Order.find({ userId: req.user?._id }).sort({ createdAt: -1 }).select('orderNumber quantity state createdAt productSnapshot priceSnapshot fulfillmentType').limit(100).lean();
         const { orders: receipts } = groupByParent(await Payment.find({ orderId: { $in: orders.map(o => o._id) } }).lean());
         res.json({
             success: true,
@@ -63,6 +64,30 @@ export async function saveMyAddress(req: Request, res: Response, next: NextFunct
     }
 }
 
+// Fold the whole ledger in bounded pages. Only the display history is truncated.
+async function customerTotals(ids: mongoose.Types.ObjectId[]) {
+    const totals = new Map(ids.map(id => [String(id), accountTotals([], new Map())]));
+    let after: mongoose.Types.ObjectId | undefined;
+    while (ids.length) {
+        const orders = await Order.find({ customerId: { $in: ids }, ...(after && { _id: { $gt: after } }) })
+            .sort({ _id: 1 }).limit(100)
+            .select('customerId state priceSnapshot.totalPaise priceSnapshot.advancePaise').lean();
+        if (!orders.length) break;
+        const receipts = groupByParent(await Payment.find({ orderId: { $in: orders.map(o => o._id) } }).lean());
+        for (const order of orders) {
+            const entry = accountTotals([order], receipts.orders);
+            const total = totals.get(String(order.customerId))!;
+            total.orderCount++;
+            total.settledPaise = checkedPaise(total.settledPaise + entry.settledPaise);
+            total.duesPaise = checkedPaise(total.duesPaise + entry.duesPaise);
+            total.paymentReview ||= entry.paymentReview;
+        }
+        if (orders.length < 100) break;
+        after = orders[orders.length - 1]._id;
+    }
+    return totals;
+}
+
 export async function listCustomers(req: Request, res: Response, next: NextFunction) {
     try {
         const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
@@ -78,21 +103,12 @@ export async function listCustomers(req: Request, res: Response, next: NextFunct
         const window = adminWindow('customers', req.query, filter);
         const { data: customers, pagination } = window.page(await Customer.find(window.where).sort(adminSort).limit(window.limit).lean());
         const ids = customers.map((customer) => customer._id);
-        const orders = await Order.find({ customerId: { $in: ids } })
-            .select('customerId state priceSnapshot.totalPaise priceSnapshot.advancePaise').lean();
-        const byCustomer = new Map<string, typeof orders>();
-        for (const order of orders) {
-            const id = String(order.customerId);
-            const group = byCustomer.get(id) ?? [];
-            group.push(order);
-            byCustomer.set(id, group);
-        }
-        const receipts = groupByParent(await Payment.find({ orderId: { $in: orders.map(o => o._id) } }).lean());
+        const totals = await customerTotals(ids);
         res.json({
             success: true,
             pagination,
             data: customers.map(customer => ({
-                ...customerView(customer), ...accountTotals(byCustomer.get(String(customer._id)) ?? [], receipts.orders),
+                ...customerView(customer), ...totals.get(String(customer._id)),
             })),
         });
     } catch (error) {
@@ -106,7 +122,7 @@ export async function getCustomerProfile(req: Request, res: Response, next: Next
         if (!mongoose.Types.ObjectId.isValid(customerId)) throw new AppError('Customer not found', 404);
         const customer = await Customer.findById(customerId).lean();
         if (!customer) throw new AppError('Customer not found', 404);
-        const orders = await Order.find({ customerId: customer._id }).sort({ createdAt: -1 }).lean();
+        const orders = await Order.find({ customerId: customer._id }).sort({ createdAt: -1 }).select('orderNumber quantity state createdAt productSnapshot priceSnapshot fulfillmentType').limit(100).lean();
         const payments = await Payment.find({ orderId: { $in: orders.map(o => o._id) } }).sort({ verifiedAt: -1 }).lean();
         const receipts = groupByParent(payments).orders;
         res.json({
@@ -117,7 +133,7 @@ export async function getCustomerProfile(req: Request, res: Response, next: Next
                     ...summaryView(order), ...orderAmounts(order, summarizeLedger(receipts.get(String(order._id)) ?? [])),
                 })),
                 payments: payments.flatMap(p => receiptStatuses.includes(p.status) ? receiptMovements(p) ?? [] : []),
-                ...accountTotals(orders, receipts),
+                ...orders.length < 100 ? accountTotals(orders, receipts) : (await customerTotals([customer._id])).get(customerId),
             },
         });
     } catch (error) {

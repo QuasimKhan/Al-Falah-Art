@@ -1,3 +1,4 @@
+import { uploadIdentity } from '../services/spool';
 import { checkUpload, canShareProof, decideProof, proofVersion, shareProof } from '../services/legacyProof';
 import { jobFilter } from '../services/jobFilters';
 import { paymentPage } from '../services/paymentReporting';
@@ -37,11 +38,11 @@ async function presentEnquiry(document: IEnquiry, tracking = false) {
                   _id: document._id,
                   quantity: document.quantity,
                   deliveryMode: document.deliveryMode,
-                  pricingSnapshot: document.pricingSnapshot,
+                  pricingSnapshot: document.pricingSnapshot, feeBreakdownSnapshot: document.feeBreakdownSnapshot,
                   estimatedReadyDate: document.estimatedReadyDate,
                   estimatedDeliveryDate: document.estimatedDeliveryDate,
               }
-            : fields(data, '_id __v trackingToken customerId quantity deliveryMode pricingSnapshot estimatedReadyDate estimatedDeliveryDate formData formSchemaSnapshot adminNotes revisionNote recordSnapshot printChoice createdAt type')),
+            : fields(data, '_id __v trackingToken customerId quantity deliveryMode pricingSnapshot feeBreakdownSnapshot estimatedReadyDate estimatedDeliveryDate formData formSchemaSnapshot adminNotes revisionNote recordSnapshot printChoice createdAt type')),
         ...summary,
         transactionHistory: result.history,
         ...checkoutState(result, document.status, summary.balanceDue),
@@ -88,6 +89,7 @@ async function legacyQuote(body: Request['body']) {
     const quote = await estimateOrderPrice({ productId, quantity, couponCode: offerCode,
         fulfillmentMode: deliveryMode === 'Delivery' ? 'courier' : 'pickup' });
     const product = quote.product;
+    if(quote.promotionId||product.fulfillmentType==='READY_TO_SHIP')throw new AppError('Use direct checkout for this item',409);
     const category = await Category.findById(product.categoryId);
     if (!category?.isActive) throw new AppError('Product category is unavailable', 404);
     await requireAvailableStock(product._id, 'default', quote.quantity);
@@ -99,7 +101,7 @@ async function legacyQuote(body: Request['body']) {
 export const getPriceEstimate = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { pricing, quote } = await legacyQuote(req.body);
-        res.status(200).json({ success: true, data: { ...pricing, revision: quote.revision } });
+        res.status(200).json({ success: true, data: { ...pricing, feeBreakdownSnapshot:quote.feeBreakdownSnapshot, revision: quote.revision } });
     } catch (error) {
         next(error);
     }
@@ -116,7 +118,7 @@ export const submitEnquiry = async (req: Request, res: Response, next: NextFunct
     const reference = { submittedBy: user._id, idempotencyKey };
     const findReceipt = (session?: mongoose.ClientSession) => Enquiry.findOne(reference)
         .select('trackingToken requestFingerprint privateFiles').session(session ?? null).lean();
-    const fingerprint = submissionFingerprints(req.body, files.map(file => file.buffer));
+    const fingerprint = submissionFingerprints(req.body, files.map(uploadIdentity));
     function respond(receipt: Receipt, created = false) {
         if (!fingerprint.matches(receipt.requestFingerprint))
             throw new AppError('This reference was used for a different enquiry', 409);
@@ -180,7 +182,7 @@ export const submitEnquiry = async (req: Request, res: Response, next: NextFunct
         const parsed = { ...(curated?.data ?? brief), categoryFields: validation.data, textDirections: directions.data };
         const snapshot = createFormSnapshot(version, fields);
         const metadata = files.map(file => inspectPrintArtwork(file.buffer, file.mimetype,
-            product.printSpecificationOptions?.minimumImageResolutionPx));
+            product.printSpecificationOptions?.minimumImageResolutionPx, file.size,));
         const privateFiles: PrivateFile[] = [];
         for (const [index, file] of files.entries()) {
             const { mimeType } = metadata[index];
@@ -208,7 +210,7 @@ export const submitEnquiry = async (req: Request, res: Response, next: NextFunct
             const enquiry = new Enquiry({
                 ...reference, requestFingerprint: fingerprint.current, customerId: customer._id, productId,
                 designId: designId || undefined, type, quantity: quote.quantity, deliveryMode,
-                pricingSnapshot: pricing, couponSnapshot: couponId ? { ...quote.couponSnapshot, couponId } : undefined,
+                pricingSnapshot: pricing, feeBreakdownSnapshot:quote.feeBreakdownSnapshot, couponSnapshot: couponId ? { ...quote.couponSnapshot, couponId } : undefined,
                 estimatedReadyDate: pricing.estimatedReadyDate, estimatedDeliveryDate: pricing.estimatedDeliveryDate,
                 recordSnapshot: { product: product.name, shop: identity(settings), customer: contact },
                 formData: parsed, formSchemaSnapshot: snapshot, privateFiles, status: 'Submitted',

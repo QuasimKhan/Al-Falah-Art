@@ -189,7 +189,23 @@ export async function releaseExpiredStockReservations(now = new Date(), batchSiz
                 transitionOrder(order, 'CANCELLED', { type: 'system' }, 'Advance payment window expired');
                 await clearCommitments(order, session);
                 await order.save({ session });
-                return released;
+                let giftsReleased = 0;
+                if (order.checkoutId && order.promotionGroupSize) {
+                    // The qualifying advance expired. Do not strand a free item's confirmed reservation.
+                    const gifts = await Order.find({
+                        userId: order.userId, checkoutId: order.checkoutId, promotionId: order.promotionId,
+                        promotionGroupSize: order.promotionGroupSize, 'priceSnapshot.totalPaise': 0,
+                        state: { $in: ['CONFIRMED', 'ARTWORK_REVIEW'] },
+                    }).limit(9).session(session);
+                    for (const gift of gifts) {
+                        transitionOrder(gift, 'CANCELLATION_REQUESTED', { type: 'system' }, 'Qualifying advance expired');
+                        transitionOrder(gift, 'CANCELLED', { type: 'system' }, 'Qualifying advance expired');
+                        giftsReleased += await releaseOrderStock(gift._id, session);
+                        await clearCommitments(gift, session);
+                        await gift.save({ session });
+                    }
+                }
+                return released + giftsReleased;
             });
             releasedCount += released ?? 0;
         } catch (error) {

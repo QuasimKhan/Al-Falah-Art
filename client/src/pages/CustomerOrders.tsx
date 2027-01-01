@@ -1,6 +1,7 @@
 import { useLabels } from "../lib/labels";
 import {useLiveOrders} from "../lib/liveOrders";
 import {stateLabel, useLanguage} from "../lib/studio";
+import {useState} from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/axios";
@@ -10,6 +11,7 @@ import { ProductImage } from "../components/catalog/ProductImage";
 import { Loader2 } from "lucide-react";
 
 interface CustomerOrder {
+    fulfillmentType?:string;
     _id: string;
     orderNumber: string;
     paymentSummary: { settledPaise: number; outstandingPaise: number };
@@ -27,6 +29,7 @@ interface CustomerOrder {
 }
 
 export function CustomerOrders() {
+    const [page,setPage] = useState(1);
     const tr = useLabels();
     const { locale } = useLanguage();
     const {
@@ -41,9 +44,9 @@ export function CustomerOrders() {
         isLoading,
         isError,
     } = useQuery<CustomerOrder[]>({
-        queryKey: ["my-orders", user?.id],
+        queryKey: ["my-orders", user?.id,page],
         enabled: authenticated && !authLoading && Boolean(user?.id),
-        queryFn: async () => (await apiClient.get("/v1/orders/me")).data.data,
+        queryFn: async () => (await apiClient.get("/v1/orders/me",{params:page>1?{page}:undefined})).data.data,
     });
     const preference=useQuery({enabled:authenticated,queryKey:['email-preference',user?.id],queryFn:async()=>(await apiClient.get('/v1/mail/preference')).data.data});
     if (!user && session === "offline")
@@ -121,7 +124,7 @@ export function CustomerOrders() {
                                 </span>
                             </div>
                             <p className="mt-2 text-sm text-muted-foreground">
-                                <bdi dir="ltr">{order.orderNumber}</bdi> · {order.quantity} {tr("copies")}</p>
+                                <bdi dir="ltr">{order.orderNumber}</bdi> · {order.quantity} {order.fulfillmentType==="READY_TO_SHIP" ? "" : tr("copies")}</p>
                             <p className="mt-2 font-semibold">
                                 <bdi dir="ltr">₹{(order.priceSnapshot.totalPaise / 100).toFixed(2)}</bdi>
                             </p>
@@ -134,11 +137,13 @@ export function CustomerOrders() {
                                 to={`/account/orders/${order._id}`}
                                 className="mt-3 inline-flex text-sm font-semibold text-primary underline"
                             >
-                                {tr("View order and proofs")}</Link>
+                                {order.fulfillmentType==="READY_TO_SHIP" ? tr("View order") : tr("View order and proofs")}</Link>
                         </div>
                     </article>
                 ))}
             </div>
+            {page>1 && <button className="p-3 underline" onClick={()=>setPage(page-1)}>← {tr("Previous")}</button>}
+            {data.length===40 && <button className="p-3 underline" onClick={()=>setPage(page+1)}>{tr("Next")} →</button>}
         </section>
     );
 }

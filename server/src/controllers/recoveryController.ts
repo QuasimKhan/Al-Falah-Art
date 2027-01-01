@@ -179,7 +179,7 @@ export const reviseArtwork: RequestHandler = async (req, res) => {
     const metadata = inspectPrintArtwork(
         req.file.buffer,
         req.file.mimetype,
-        product?.printSpecificationOptions?.minimumImageResolutionPx,
+        product?.printSpecificationOptions?.minimumImageResolutionPx, req.file.size,
     );
     const asset = await uploadPrivateArtwork(req.file, req.user!._id, metadata.mimeType);
     try {
