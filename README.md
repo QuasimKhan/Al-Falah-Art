@@ -56,6 +56,7 @@ Run both Docker builds from the repository root with `docker build -f client/Doc
 
 ## Deployment and operations
 
+- Use the [production setup guide](PRODUCTION_SETUP.md) for frontend and backend environment variables, Razorpay webhooks and Brevo email.
 - Follow [the EC2 deployment guide](docs/DEPLOYMENT_GUIDE.md) for Atlas, DNS, HTTPS, OAuth, payment, media, mail providers, and CI setup.
 - Follow [the order operations guide](docs/ADMIN_OPERATIONS.md) for proofs, revisions, pickup, courier, balances, and customer records.
 - Run a dry-run migration and retain a verified backup as described in [legacy migration and recovery](docs/LEGACY_MIGRATION.md).
